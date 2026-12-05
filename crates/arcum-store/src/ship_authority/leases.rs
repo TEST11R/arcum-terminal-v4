@@ -13,6 +13,8 @@ use arcum_domain::{
     enrollment::Generation,
     execution_authority::{self as ea, Actor, Capability, CurrentAuthority, Lease},
     inventory::InventoryResource,
+    read_wire::{Receipt, ResultState, SignedReply},
+    typed_read::{ReadDispatch, ReadRequest},
 };
 use serde::{Deserialize, Serialize};
 
@@ -545,6 +547,7 @@ impl ShipLeaseStore {
         request: Uuid,
         old: Stored<Job>,
         signature: &[u8; 64],
+        operation: Option<&ReadRequest>,
     ) -> Result<Job, StoreError> {
         let mut job = old.value;
         if job.phase != Phase::Admitted
@@ -566,6 +569,31 @@ impl ShipLeaseStore {
             job.lease.binding.actor,
             input.now,
         )?];
+        if let Some(operation) = operation {
+            if operation
+                .canonical_bytes()
+                .map_err(|_| StoreError::Denied)?
+                != input.canonical_parameters
+            {
+                return Err(StoreError::Denied);
+            }
+            let envelope = ReadDispatch {
+                lease: job.lease.clone(),
+                operation: operation.clone(),
+                request,
+                job_revision: job.revision,
+                claimed_at: input.now,
+            };
+            envelope.signing_bytes().map_err(|_| StoreError::Denied)?;
+            rows.push(typed_row(
+                format!("@read-dispatch/{}", input.job),
+                format!("@read-dispatch/{}", self.reader().scope.tenant),
+                "READ_DISPATCH_V1",
+                "CLAIMED",
+                job.revision,
+                &envelope,
+            )?);
+        }
         if let Some((challenge, session)) = resolved.challenge {
             rows.push(challenge_row(self.reader().scope, challenge, session)?);
         }
@@ -585,7 +613,7 @@ impl ShipLeaseStore {
         let snap = self.snap(input.expected_fence)?;
         let job = self.job(&snap, input.job)?;
         let resolved = self.resolve_member(&snap, ctx, input, Some(input.job))?;
-        self.dispatch(&snap, input, resolved, request, job, signature)
+        self.dispatch(&snap, input, resolved, request, job, signature, None)
     }
     /// MCP dispatch rechecks identity/delegation and consumes a NEW signed
     /// challenge; the admission challenge cannot be reused for delivery.
@@ -599,7 +627,79 @@ impl ShipLeaseStore {
         let snap = self.snap(input.expected_fence)?;
         let job = self.job(&snap, input.job)?;
         let resolved = self.resolve_mcp(&snap, input, call, Some(input.job))?;
-        self.dispatch(&snap, input, resolved, request, job, signature)
+        self.dispatch(&snap, input, resolved, request, job, signature, None)
+    }
+    pub(super) fn claim_read_member(
+        &self,
+        ctx: &ShipContext,
+        input: &ExecutionInput<'_>,
+        request: Uuid,
+        signature: &[u8; 64],
+        operation: &ReadRequest,
+    ) -> Result<Job, StoreError> {
+        let snap = self.snap(input.expected_fence)?;
+        let job = self.job(&snap, input.job)?;
+        let resolved = self.resolve_member(&snap, ctx, input, Some(input.job))?;
+        self.dispatch(
+            &snap,
+            input,
+            resolved,
+            request,
+            job,
+            signature,
+            Some(operation),
+        )
+    }
+    pub(super) fn claim_read_mcp(
+        &self,
+        input: &ExecutionInput<'_>,
+        call: McpCall<'_>,
+        request: Uuid,
+        signature: &[u8; 64],
+        operation: &ReadRequest,
+    ) -> Result<Job, StoreError> {
+        let snap = self.snap(input.expected_fence)?;
+        let job = self.job(&snap, input.job)?;
+        let resolved = self.resolve_mcp(&snap, input, call, Some(input.job))?;
+        self.dispatch(
+            &snap,
+            input,
+            resolved,
+            request,
+            job,
+            signature,
+            Some(operation),
+        )
+    }
+    /// Reconciliation only. A stored dispatch is evidence, never a resend permit.
+    pub fn inspect_read_dispatch(
+        &self,
+        ctx: &ShipContext,
+        id: Uuid,
+    ) -> Result<(ReadDispatch, u64), StoreError> {
+        let (job, fence) = self.inspect(ctx, id, false)?;
+        let snap = self.snap(fence)?;
+        let (row, rev, state) = self
+            .rows()
+            .read::<ReadDispatch>(
+                &snap,
+                &format!("@read-dispatch/{id}"),
+                &format!("@read-dispatch/{}", self.reader().scope.tenant),
+                "READ_DISPATCH_V1",
+            )?
+            .ok_or(StoreError::Missing)?;
+        let d = row.value;
+        if d.lease != job.lease
+            || d.job_revision != rev
+            || state != "CLAIMED"
+            || job.dispatched_at != Some(d.claimed_at)
+            || d.job_revision > job.revision
+        {
+            return Err(StoreError::Decode);
+        }
+        d.signing_bytes().map_err(|_| StoreError::Decode)?;
+        self.rows().recheck(&snap)?;
+        Ok((d, fence))
     }
     pub fn inspect(
         &self,
@@ -626,6 +726,51 @@ impl ShipLeaseStore {
         }
         self.rows().recheck(&snap)?;
         Ok((job, snap.fence_version))
+    }
+    /// Own-job projection only. Historical jobs are not current grants.
+    /// Do not expose connector keys, lease nonces or operation digests here.
+    pub fn own_jobs(&self, ctx: &ShipContext) -> Result<(Vec<JobSummary>, u64), StoreError> {
+        let scope = self.reader().scope;
+        let snap = self.reader().snapshot(scope)?;
+        snap.domain
+            .revalidate(ctx)
+            .map_err(|_| StoreError::Denied)?;
+        let rows =
+            self.rows()
+                .list::<Job>(&snap, &format!("@job/{}", scope.tenant), "LEASE_JOB_V1")?;
+        let mut jobs = Vec::new();
+        let mut ids = std::collections::HashSet::new();
+        for (key, row, rev, state) in rows {
+            let job = row.value;
+            let b = &job.lease.binding;
+            if key != format!("@job/{}", b.job)
+                || !job.valid(scope.tenant, b.job)
+                || rev != job.revision
+                || state != job.phase.text()
+                || !ids.insert(b.job)
+            {
+                return Err(StoreError::Decode);
+            }
+            if b.actor_kind == Actor::Member
+                && b.actor == ctx.user_id()
+                && b.membership_or_delegation == ctx.membership_id()
+            {
+                jobs.push(JobSummary {
+                    id: b.job,
+                    resource: b.resource,
+                    capability: b.capability,
+                    phase: job.phase,
+                    revision: job.revision,
+                    admitted_at: job.admitted_at,
+                    dispatched_at: job.dispatched_at,
+                    ended_at: job.ended_at,
+                    expires_at: job.lease.expires_at,
+                });
+            }
+        }
+        jobs.sort_by(|a, b| b.admitted_at.cmp(&a.admitted_at).then(a.id.cmp(&b.id)));
+        self.rows().recheck(&snap)?;
+        Ok((jobs, snap.fence_version))
     }
     /// A never-dispatched job can be cancelled locally. A claimed dispatch
     /// retains its slot until confirmed terminal evidence, even after expiry,
@@ -701,6 +846,215 @@ impl ShipLeaseStore {
         terminal_independently_confirmed: bool,
         now: u64,
     ) -> Result<Job, StoreError> {
+        self.finish_outcome(
+            expected_fence,
+            request,
+            evidence,
+            signature,
+            terminal_independently_confirmed,
+            now,
+            None,
+        )
+    }
+    pub(super) fn verify_read_reply(
+        &self,
+        reply: &SignedReply,
+        now: u64,
+    ) -> Result<(), StoreError> {
+        let scope = self.reader().scope;
+        let snap = self.reader().snapshot(scope)?;
+        let id = reply.receipt.job;
+        let job = self.job(&snap, id)?.value;
+        let (row, rev, state) = self
+            .rows()
+            .read::<ReadDispatch>(
+                &snap,
+                &format!("@read-dispatch/{id}"),
+                &format!("@read-dispatch/{}", scope.tenant),
+                "READ_DISPATCH_V1",
+            )?
+            .ok_or(StoreError::Missing)?;
+        let d = row.value;
+        if d.lease != job.lease
+            || d.job_revision != rev
+            || state != "CLAIMED"
+            || job.dispatched_at != Some(d.claimed_at)
+            || job.phase != Phase::DispatchClaimed
+            || job.revision != d.job_revision
+        {
+            return Err(StoreError::Conflict);
+        }
+        reply
+            .verify(&d, &job.connector_key, now)
+            .map_err(|_| StoreError::Denied)?;
+        self.rows().recheck(&snap)
+    }
+    /// Reconcile an exact signed read reply against the durable dispatch.
+    /// The caller independently verifies terminal closure. Output bytes are
+    /// not stored in the authority RACK; only a bounded signed receipt is.
+    pub fn confirm_read_reply(
+        &self,
+        request: Uuid,
+        reply: &SignedReply,
+        terminal_independently_confirmed: bool,
+        now: u64,
+    ) -> Result<Job, StoreError> {
+        if !terminal_independently_confirmed {
+            return Err(StoreError::Denied);
+        }
+        let scope = self.reader().scope;
+        let snap = self.reader().snapshot(scope)?;
+        let id = reply.receipt.job;
+        let job = self.job(&snap, id)?.value;
+        let (row, rev, state) = self
+            .rows()
+            .read::<ReadDispatch>(
+                &snap,
+                &format!("@read-dispatch/{id}"),
+                &format!("@read-dispatch/{}", scope.tenant),
+                "READ_DISPATCH_V1",
+            )?
+            .ok_or(StoreError::Missing)?;
+        let d = row.value;
+        if d.lease != job.lease
+            || d.job_revision != rev
+            || state != "CLAIMED"
+            || job.dispatched_at != Some(d.claimed_at)
+        {
+            return Err(StoreError::Decode);
+        }
+        let sig = reply
+            .verify(&d, &job.connector_key, now)
+            .map_err(|_| StoreError::Denied)?;
+        let r = &reply.receipt;
+        let phase = match r.state {
+            ResultState::Succeeded => Phase::Succeeded,
+            ResultState::Failed => Phase::Failed,
+        };
+        let evidence = OutcomeEvidence {
+            ship: r.ship,
+            job: r.job,
+            nonce: r.nonce,
+            connector: r.connector,
+            generation: r.generation,
+            job_revision: r.job_revision,
+            operation_digest: r.operation_digest,
+            phase,
+            observed_at: r.observed_at,
+            digest: r.output_digest,
+        };
+        let receipt = ReadReceiptRecord {
+            receipt: r.clone(),
+            receipt_signature: reply.receipt_signature.clone(),
+            outcome_signature: reply.outcome_signature.clone(),
+        };
+        // Reconciliation after a lost commit acknowledgement must not
+        // release the slot twice or authorize a second dispatch.
+        if job.phase.terminal() {
+            let (stored, rev, state) = self
+                .rows()
+                .read::<ReadReceiptRecord>(
+                    &snap,
+                    &format!("@read-receipt/{id}"),
+                    &format!("@read-receipt/{}", scope.tenant),
+                    "READ_RECEIPT_V1",
+                )?
+                .ok_or(StoreError::Conflict)?;
+            if stored.value != receipt
+                || rev != job.revision
+                || state != job.phase.text()
+                || job.phase != phase
+                || job.outcome_digest != Some(r.output_digest)
+                || job.ended_at != Some(r.observed_at)
+                || r.job_revision.checked_add(1) != Some(job.revision)
+            {
+                return Err(StoreError::Conflict);
+            }
+            self.rows().recheck(&snap)?;
+            return Ok(job);
+        }
+        self.finish_outcome(
+            snap.fence_version,
+            request,
+            &evidence,
+            &sig,
+            true,
+            now,
+            Some(receipt),
+        )
+    }
+    pub fn inspect_read_receipt(
+        &self,
+        ctx: &ShipContext,
+        id: Uuid,
+    ) -> Result<Option<Receipt>, StoreError> {
+        let (job, fence) = self.inspect(ctx, id, false)?;
+        let snap = self.snap(fence)?;
+        let scope = self.reader().scope;
+        let r = self.rows().read::<ReadReceiptRecord>(
+            &snap,
+            &format!("@read-receipt/{id}"),
+            &format!("@read-receipt/{}", scope.tenant),
+            "READ_RECEIPT_V1",
+        )?;
+        let result = if let Some((r, rev, state)) = r {
+            let record = r.value;
+            let e = &record.receipt;
+            let b = &job.lease.binding;
+            let phase = match e.state {
+                ResultState::Succeeded => Phase::Succeeded,
+                ResultState::Failed => Phase::Failed,
+            };
+            if e.ship != b.ship
+                || e.job != b.job
+                || e.nonce != job.lease.nonce
+                || e.connector != b.connector
+                || e.generation != b.connector_generation
+                || e.operation_digest != b.operation_digest
+                || job.outcome_digest != Some(e.output_digest)
+                || job.ended_at != Some(e.observed_at)
+                || e.job_revision.checked_add(1) != Some(job.revision)
+                || rev != job.revision
+                || state != phase.text()
+                || job.phase != phase
+            {
+                return Err(StoreError::Decode);
+            }
+            let sig = record
+                .receipt_signature
+                .as_slice()
+                .try_into()
+                .map_err(|_| StoreError::Decode)?;
+            let outcome = record
+                .outcome_signature
+                .as_slice()
+                .try_into()
+                .map_err(|_| StoreError::Decode)?;
+            arcum_domain::verify_execution_outcome(&job.connector_key, &e.signing_bytes(), &sig)
+                .map_err(|_| StoreError::Denied)?;
+            arcum_domain::verify_execution_outcome(
+                &job.connector_key,
+                &e.outcome_signing_bytes(),
+                &outcome,
+            )
+            .map_err(|_| StoreError::Denied)?;
+            Some(record.receipt)
+        } else {
+            None
+        };
+        self.rows().recheck(&snap)?;
+        Ok(result)
+    }
+    fn finish_outcome(
+        &self,
+        expected_fence: u64,
+        request: Uuid,
+        evidence: &OutcomeEvidence,
+        signature: &[u8; 64],
+        terminal_independently_confirmed: bool,
+        now: u64,
+        receipt: Option<ReadReceiptRecord>,
+    ) -> Result<Job, StoreError> {
         if !terminal_independently_confirmed
             || evidence.digest == [0; 32]
             || !evidence.phase.terminal()
@@ -736,19 +1090,25 @@ impl ShipLeaseStore {
         job.ended_at = Some(evidence.observed_at);
         job.outcome_digest = Some(evidence.digest);
         job.revision = job.revision.checked_add(1).ok_or(StoreError::Limit)?;
+        let scope = self.reader().scope;
+        let mut inserts = vec![event(scope, request, &job, evidence.connector, now)?];
+        if let Some(record) = receipt {
+            inserts.push(typed_row(
+                format!("@read-receipt/{}", evidence.job),
+                format!("@read-receipt/{}", scope.tenant),
+                "READ_RECEIPT_V1",
+                job.phase.text(),
+                job.revision,
+                &record,
+            )?);
+        }
         self.rows().commit(
             &snap,
             vec![
                 (old.row, old.version, job.row()?),
                 (slot.row, slot.version, released.row()?),
             ],
-            vec![event(
-                self.reader().scope,
-                request,
-                &job,
-                evidence.connector,
-                now,
-            )?],
+            inserts,
         )?;
         Ok(job)
     }
@@ -790,4 +1150,25 @@ pub fn outcome_signing_bytes(e: &OutcomeEvidence) -> Vec<u8> {
     bytes.extend_from_slice(&e.operation_digest);
     bytes.extend_from_slice(&e.digest);
     bytes
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadReceiptRecord {
+    receipt: Receipt,
+    receipt_signature: Vec<u8>,
+    outcome_signature: Vec<u8>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct JobSummary {
+    pub id: Uuid,
+    pub resource: Uuid,
+    pub capability: Capability,
+    pub phase: Phase,
+    pub revision: u64,
+    pub admitted_at: u64,
+    pub dispatched_at: Option<u64>,
+    pub ended_at: Option<u64>,
+    pub expires_at: u64,
 }

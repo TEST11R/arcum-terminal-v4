@@ -672,6 +672,9 @@ impl ShipRuntimeRegistry {
             now: query.now,
         })
     }
+    pub fn access_store(&self) -> ShipAccessStore {
+        self.0.clone()
+    }
     pub fn lease_store(&self) -> ShipLeaseStore {
         ShipLeaseStore(self.0.clone())
     }
@@ -743,6 +746,34 @@ impl ResolvedRead {
             now,
         })
     }
+    pub fn lease_issuer_key(&self) -> [u8; 32] {
+        self.issuer.public_key
+    }
+    pub fn verify_reply(
+        &self,
+        reply: &arcum_domain::read_wire::SignedReply,
+        now: u64,
+    ) -> Result<(), StoreError> {
+        if reply.receipt.job != self.job || reply.receipt.ship != self.resource.ship_id {
+            return Err(StoreError::Denied);
+        }
+        self.store.verify_read_reply(reply, now)
+    }
+    /// Completion is scoped to the exact job resolved by this registry.
+    /// Call only after independently verifying terminal closure.
+    pub fn confirm_reply(
+        &self,
+        request: Uuid,
+        reply: &arcum_domain::read_wire::SignedReply,
+        independently_closed: bool,
+        now: u64,
+    ) -> Result<Job, StoreError> {
+        if reply.receipt.job != self.job || reply.receipt.ship != self.resource.ship_id {
+            return Err(StoreError::Denied);
+        }
+        self.store
+            .confirm_read_reply(request, reply, independently_closed, now)
+    }
     pub fn prepare_member(&self, ctx: &ShipContext) -> Result<CurrentAuthority, StoreError> {
         self.store.prepare_member(ctx, &self.input()?)
     }
@@ -760,9 +791,9 @@ impl ResolvedRead {
         request: Uuid,
         sig: &[u8; 64],
     ) -> Result<ReadDispatch, StoreError> {
-        let job = self
-            .store
-            .claim_dispatch_member(ctx, &self.input()?, request, sig)?;
+        let job =
+            self.store
+                .claim_read_member(ctx, &self.input()?, request, sig, &self.operation)?;
         self.dispatch(job, request)
     }
     pub fn prepare_mcp(&self, call: McpCall<'_>) -> Result<CurrentAuthority, StoreError> {
@@ -784,7 +815,7 @@ impl ResolvedRead {
     ) -> Result<ReadDispatch, StoreError> {
         let job = self
             .store
-            .claim_dispatch_mcp(&self.input()?, call, request, sig)?;
+            .claim_read_mcp(&self.input()?, call, request, sig, &self.operation)?;
         self.dispatch(job, request)
     }
 }

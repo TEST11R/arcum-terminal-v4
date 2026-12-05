@@ -588,6 +588,52 @@ impl ShipAccessStore {
         self.0.recheck(&snap)?;
         Ok((record.grant, snap.fence_version))
     }
+    /// Current member grants only. Scope and policy are checked again at use.
+    pub fn own_grants(&self, ctx: &ShipContext, now: u64) -> Result<(Vec<Grant>, u64), StoreError> {
+        let scope = self.0 .0.scope;
+        let snap = self.0 .0.snapshot(scope)?;
+        snap.domain
+            .revalidate(ctx)
+            .map_err(|_| StoreError::Denied)?;
+        let rows =
+            self.0
+                .list::<GrantRecord>(&snap, &format!("@grant/{}", scope.tenant), "GRANT_V1")?;
+        let mut grants = Vec::new();
+        let mut ids = std::collections::HashSet::new();
+        for (key, row, rev, state) in rows {
+            let rec = row.value;
+            let g = rec.grant;
+            if g.id.is_nil()
+                || key != format!("@grant/{}", g.id)
+                || g.ship != scope.tenant
+                || g.revision != rev
+                || state != active_text(g.active)
+                || g.policy_revision == 0
+                || g.subject_revision == 0
+                || g.expires == 0
+                || !ids.insert(g.id)
+                || match g.subject {
+                    Subject::Member(m) => m.is_nil() || rec.source.is_some(),
+                    Subject::Delegation(d) => {
+                        d.is_nil() || rec.source.is_none_or(|id| id.is_nil() || id == g.id)
+                    }
+                }
+            {
+                return Err(StoreError::Decode);
+            }
+            if g.active
+                && g.subject == Subject::Member(ctx.membership_id())
+                && g.subject_revision == ctx.membership_revision()
+                && g.policy_revision == ctx.policy_revision()
+                && now < g.expires
+            {
+                grants.push(g);
+            }
+        }
+        grants.sort_by_key(|g| g.id);
+        self.0.recheck(&snap)?;
+        Ok((grants, snap.fence_version))
+    }
     pub(super) fn grant(
         &self,
         snap: &Snapshot,

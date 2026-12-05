@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add framed signed connector read delivery, atomic native dispatch/receipt reconciliation, own grants/jobs APIs and opt-in native Bridge read-only UI. No production runtime cutover.
+
 - Implement native resource, relation and read-binding registry; typed signed read dispatch, connector host/file read adapter and grant-filtered native Bridge read routes. Internal/opt-in lab implementation, not a deployed runtime.
 
 - Add native Ship grants, source-bound MCP delegation/session storage and durable exact-lease admission with nonce, concurrency, one-time dispatch and cancellation/outcome transitions. Internal lab adapters; no runtime cutover.

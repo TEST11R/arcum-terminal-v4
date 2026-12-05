@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Arcum Bridge | Ship Inventory</title><link rel="stylesheet" href="/v4/bridge.css"><script defer src="/v4/bridge.js"></script></head>
+<body>
+<header><div><span class="brand">ARCUM / V4</span><h1>Ship Bridge</h1><p>Native inventory &amp; operation history</p></div><button id="reload" type="button">Refresh</button></header>
+<main>
+<p id="status" role="status" aria-live="polite">Loading current Ship…</p>
+<section aria-labelledby="ship-title"><h2 id="ship-title">Active Ship</h2><dl id="ship"></dl></section>
+<section aria-labelledby="inventory-title"><div class="heading"><h2 id="inventory-title">Universal Inventory</h2><div><label for="grant">Inventory grant</label><select id="grant" disabled></select></div></div><p id="inventory-state"></p><div id="resources" class="resources"></div><h3>Visible relationships</h3><ul id="relations"></ul></section>
+<section aria-labelledby="jobs-title"><h2 id="jobs-title">My operations</h2><p>Claimed dispatches may have uncertain outcomes. No automatic retry is available.</p><div class="scroll"><table><thead><tr><th>Job</th><th>Resource</th><th>Capability</th><th>State</th><th>Opened</th><th>Ended</th></tr></thead><tbody id="jobs"></tbody></table></div><p id="jobs-state"></p></section>
+</main>
+<footer>Read-only native Bridge • Ship authority and current grants apply to every request.</footer>
+</body></html>

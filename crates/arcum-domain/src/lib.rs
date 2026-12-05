@@ -408,3 +408,5 @@ pub mod marketplace;
 pub mod finance;
 
 pub mod typed_read;
+
+pub mod read_wire;

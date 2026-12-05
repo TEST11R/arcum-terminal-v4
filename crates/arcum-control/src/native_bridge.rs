@@ -2,13 +2,17 @@
 //! mount only behind qualified account-authentication middleware. Account
 //! identity is an in-process extension, never a header or query parameter.
 use arcum_domain::{
-    common_authority::Issuer,
+    common_authority::{Issuer, Target},
+    execution_authority::Capability,
     inventory::{InventoryResource, RelationRule, ResourceRelation, ResourceType},
     ship::ShipRole,
     typed_read::ReadTool,
 };
 use arcum_store::{
-    ship_authority::runtime_registry::{Catalog, ShipRuntimeRegistry},
+    ship_authority::{
+        leases::JobSummary,
+        runtime_registry::{Catalog, ShipRuntimeRegistry},
+    },
     StoreError,
 };
 use axum::{
@@ -67,6 +71,11 @@ impl NativeBridge {
     /// No legacy fallback. Missing verified account extension fails closed.
     pub fn router(self) -> Router {
         Router::new()
+            .route("/v4/bridge", get(bridge_page))
+            .route("/v4/bridge.js", get(bridge_script))
+            .route("/v4/bridge.css", get(bridge_style))
+            .route("/v4/ship/grants", get(grants))
+            .route("/v4/ship/jobs", get(jobs))
             .route("/v4/ship", get(ship))
             .route("/v4/ship/inventory", get(inventory))
             .with_state(Arc::new(self))
@@ -167,4 +176,114 @@ async fn inventory(
     .await
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
     Ok(private(result))
+}
+
+#[derive(Serialize)]
+struct GrantView {
+    id: Uuid,
+    target: Target,
+    capability: Capability,
+    expires: u64,
+}
+#[derive(Serialize)]
+struct GrantsView {
+    ship: Uuid,
+    fence: u64,
+    grants: Vec<GrantView>,
+}
+#[derive(Serialize)]
+struct JobsView {
+    ship: Uuid,
+    fence: u64,
+    jobs: Vec<JobSummary>,
+}
+async fn grants(
+    State(state): State<Arc<NativeBridge>>,
+    auth: Option<Extension<VerifiedAccount>>,
+) -> Result<Response, StatusCode> {
+    let a = account(auth)?;
+    let result = tokio::task::spawn_blocking(move || {
+        let n = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        let ctx = state.registry.select_member(a.user).map_err(status)?;
+        let (grants, fence) = state
+            .registry
+            .access_store()
+            .own_grants(&ctx, n)
+            .map_err(status)?;
+        let ended = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        if ended >= a.expires {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        let grants = grants
+            .into_iter()
+            .filter(|g| ended < g.expires)
+            .map(|g| GrantView {
+                id: g.id,
+                target: g.target,
+                capability: g.capability,
+                expires: g.expires,
+            })
+            .collect();
+        Ok::<_, StatusCode>(GrantsView {
+            ship: ctx.ship_id(),
+            fence,
+            grants,
+        })
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
+    Ok(private(result))
+}
+async fn jobs(
+    State(state): State<Arc<NativeBridge>>,
+    auth: Option<Extension<VerifiedAccount>>,
+) -> Result<Response, StatusCode> {
+    let a = account(auth)?;
+    let result = tokio::task::spawn_blocking(move || {
+        let ctx = state.registry.select_member(a.user).map_err(status)?;
+        let (jobs, fence) = state
+            .registry
+            .lease_store()
+            .own_jobs(&ctx)
+            .map_err(status)?;
+        if now().is_none_or(|n| n >= a.expires) {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        Ok::<_, StatusCode>(JobsView {
+            ship: ctx.ship_id(),
+            fence,
+            jobs,
+        })
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
+    Ok(private(result))
+}
+fn asset(content_type: &'static str, body: &'static str) -> Response {
+    ([(header::CONTENT_TYPE,content_type),
+        (header::CACHE_CONTROL,"private, no-store"),
+        (header::CONTENT_SECURITY_POLICY,"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"),
+        (header::X_CONTENT_TYPE_OPTIONS,"nosniff"),
+        (header::REFERRER_POLICY,"no-referrer")],body).into_response()
+}
+async fn bridge_page(auth: Option<Extension<VerifiedAccount>>) -> Result<Response, StatusCode> {
+    account(auth)?;
+    Ok(asset(
+        "text/html; charset=utf-8",
+        include_str!("native_bridge_assets/bridge.html"),
+    ))
+}
+async fn bridge_script(auth: Option<Extension<VerifiedAccount>>) -> Result<Response, StatusCode> {
+    account(auth)?;
+    Ok(asset(
+        "text/javascript; charset=utf-8",
+        include_str!("native_bridge_assets/bridge.js"),
+    ))
+}
+async fn bridge_style(auth: Option<Extension<VerifiedAccount>>) -> Result<Response, StatusCode> {
+    account(auth)?;
+    Ok(asset(
+        "text/css; charset=utf-8",
+        include_str!("native_bridge_assets/bridge.css"),
+    ))
 }
