@@ -37,6 +37,7 @@ pub struct Device<'a> {
     pub public_key: [u8; 32],
     pub journal: &'a Path,
     pub file_root: Option<&'a Path>,
+    pub write_root: Option<&'a Path>,
 }
 pub trait AuthorityLoader {
     /// Return fresh scoped authority for this exact dispatch; fail closed if
@@ -98,13 +99,15 @@ pub fn serve_one(
         local_generation: device.generation,
         local_host_identity: device.host_identity,
     };
-    let result = typed_read::execute(
+    let result = typed_read::execute_operation(
         d,
         &lease_sig,
         &dispatch_sig,
         &pin,
         device.journal,
         device.file_root,
+        device.write_root,
+        &request.payload,
     )
     .map_err(WorkerError::Operation)?;
     let receipt = Receipt::new(d, ResultState::Succeeded, &result.bytes, now()?)

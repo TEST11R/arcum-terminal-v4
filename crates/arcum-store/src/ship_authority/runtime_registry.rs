@@ -316,7 +316,7 @@ impl ShipRuntimeRegistry {
         Ok(resource)
     }
     /// Trusted qualified connector binding. All execution policies must be
-    /// bounded read-only policies and refer to this exact current resource.
+    /// declared by the exact type and adapter, and refer to this current resource.
     pub fn put_binding(
         &self,
         ctx: &ShipContext,
@@ -360,7 +360,7 @@ impl ShipRuntimeRegistry {
                 != 1
             || !catalog.issuers.contains(&binding.issuer)
             || binding.policies.is_empty()
-            || binding.policies.len() > 2
+            || binding.policies.len() > 3
         {
             return Err(StoreError::Denied);
         }
@@ -369,7 +369,6 @@ impl ShipRuntimeRegistry {
                 || p.resource != binding.resource
                 || p.policy_revision != scope.policy_revision
                 || p.revision != binding.revision
-                || !p.capability.read_only()
                 || !catalog.tools.iter().any(|t| {
                     t.supports(&r.value.record.resource_type, p.capability)
                         && catalog.tools.iter().filter(|x| x.id == t.id).count() == 1
@@ -391,6 +390,7 @@ impl ShipRuntimeRegistry {
         if fence != snap.fence_version
             || g.connector != binding.connector
             || g.generation != binding.generation
+            || (g.ceiling.read_only && binding.policies.iter().any(|p| !p.capability.read_only()))
             || binding
                 .policies
                 .iter()
@@ -533,6 +533,19 @@ impl ShipRuntimeRegistry {
         catalog: &Catalog<'_>,
         query: &ReadQuery<'_>,
     ) -> Result<ResolvedRead, StoreError> {
+        if !query.operation.capability().read_only() {
+            return Err(StoreError::Denied);
+        }
+        self.resolve_operation(ctx, catalog, query)
+    }
+    /// Current typed operation registry, including explicit filesystem create.
+    /// The original read entry point remains strictly read-only.
+    pub fn resolve_operation(
+        &self,
+        ctx: &ShipContext,
+        catalog: &Catalog<'_>,
+        query: &ReadQuery<'_>,
+    ) -> Result<ResolvedRead, StoreError> {
         let snap = self.reader().snapshot(self.reader().scope)?;
         let scope = self.reader().scope;
         snap.domain
@@ -587,6 +600,7 @@ impl ShipRuntimeRegistry {
             || g.connector != b.connector
             || g.generation != b.generation
             || !g.ceiling.capabilities.contains(&cap)
+            || (g.ceiling.read_only && !cap.read_only())
             || o.id.is_nil()
             || o.ship != scope.tenant
             || o.resource != query.resource
@@ -634,7 +648,7 @@ impl ShipRuntimeRegistry {
             ship: scope.tenant,
             resource: query.resource,
             generation: g.generation,
-            read_only: true,
+            read_only: cap.read_only(),
             capabilities: vec![cap],
             active: true,
             valid_until: o.expires,
@@ -715,6 +729,9 @@ pub struct ResolvedRead {
     now: u64,
 }
 impl ResolvedRead {
+    pub fn operation(&self) -> &ReadRequest {
+        &self.operation
+    }
     fn dispatch(&self, job: Job, request: Uuid) -> Result<ReadDispatch, StoreError> {
         let envelope = ReadDispatch {
             lease: job.lease,
@@ -824,3 +841,6 @@ impl ResolvedRead {
         self.dispatch(job, request)
     }
 }
+
+pub type OperationQuery<'a> = ReadQuery<'a>;
+pub type ResolvedOperation = ResolvedRead;

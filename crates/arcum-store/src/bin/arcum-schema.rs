@@ -1,8 +1,20 @@
+use arcum_store::{
+    commercial::initialize_empty_lab_rack,
+    mapper::{Protection, Purpose, RackIdentity, RackRoute, ScopeKey, Visibility},
+    route_registry::RouteRegistry,
+    ship_authority::bootstrap::{initialize_empty_ship_lab, Bootstrap},
+};
 use arcum_store::{ensure_invoice_schema, InvoiceSchemaStatus, ENROLL_POLICY, TABLES};
+use libssdb::client::Endpoint;
 use serde_json::{json, Value};
-use std::process::ExitCode;
+use std::{
+    path::Path,
+    process::ExitCode,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use uuid::Uuid;
 
-const USAGE: &str = "usage: arcum-schema describe | invoices ABSOLUTE_SSDB_BINARY ENGINE_DIR";
+const USAGE: &str = "usage: arcum-schema describe | invoices ABSOLUTE_SSDB_BINARY ENGINE_DIR | native-ship-init --fresh-exclusive CONNECTION SHIP MASTER MEMBERSHIP GRANT REASON EXPIRES | native-commercial-init --fresh-exclusive CONNECTION SHIP";
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
@@ -11,6 +23,8 @@ fn main() -> ExitCode {
             println!("{}", schema_manifest());
             ExitCode::SUCCESS
         }
+        Some("native-ship-init") => native_init(args.collect(), true),
+        Some("native-commercial-init") => native_init(args.collect(), false),
         Some("invoices") => match (args.next(), args.next(), args.next()) {
             (Some(ssdb), Some(engine), None) => initialize_invoices(ssdb, engine),
             _ => invalid_usage(),
@@ -19,6 +33,75 @@ fn main() -> ExitCode {
     }
 }
 
+fn native_init(args: Vec<std::ffi::OsString>, ship: bool) -> ExitCode {
+    let run = || -> Result<RackRoute, Box<dyn std::error::Error>> {
+        if args.len() != if ship { 8 } else { 3 } || args[0] != "--fresh-exclusive" {
+            return Err("exclusive fresh provisioning required".into());
+        }
+        let path = Path::new(&args[1]);
+        if !path.is_absolute() {
+            return Err("absolute connection path required".into());
+        }
+        let parse = |i: usize| -> Result<Uuid, Box<dyn std::error::Error>> {
+            let id = Uuid::parse_str(args[i].to_str().ok_or("invalid UUID")?)?;
+            if id.is_nil() {
+                return Err("nil UUID".into());
+            }
+            Ok(id)
+        };
+        let scope = ScopeKey {
+            tenant: parse(2)?,
+            purpose: if ship {
+                Purpose::TenantAuthority
+            } else {
+                Purpose::ShipCommercial
+            },
+            policy_revision: 1,
+        };
+        let endpoint = Endpoint::read(path).map_err(|_| "invalid native endpoint")?;
+        let route = RackRoute {
+            scope,
+            visibility: Visibility::Private,
+            protection: Protection::Protected,
+            identity: RackIdentity::from_endpoint(&endpoint),
+        };
+        if ship {
+            let registry = RouteRegistry::validate(vec![route])?;
+            let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+            initialize_empty_ship_lab(
+                &registry,
+                scope,
+                path,
+                Bootstrap {
+                    master: parse(3)?,
+                    membership: parse(4)?,
+                    visibility_grant: parse(5)?,
+                    reason: parse(6)?,
+                    now,
+                    visibility_expires: args[7].to_str().ok_or("invalid expiry")?.parse()?,
+                },
+                true,
+            )?;
+        } else {
+            let registry = RouteRegistry::validate_commercial_lab(vec![route])?;
+            initialize_empty_lab_rack(&registry, scope, path, true)?;
+        }
+        Ok(route)
+    };
+    match run() {
+        Ok(route) => {
+            println!(
+                "{}",
+                serde_json::to_string(&route).expect("route serialization")
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("native bootstrap refused or uncertain: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
 fn schema_manifest() -> Value {
     let tables: Vec<_> = TABLES
         .iter()

@@ -47,6 +47,7 @@ pub struct Workspace {
 fn cap(t: &ReadTool) -> Capability {
     match t.kind {
         ReadKind::HostFacts => Capability::InventoryRead,
+        ReadKind::FileCreate => Capability::FilesWrite,
         ReadKind::FileRead | ReadKind::FileStat | ReadKind::DirectoryList => Capability::FilesRead,
     }
 }
@@ -158,6 +159,7 @@ impl ShipRuntimeRegistry {
                     g.connector == b.connector
                         && g.generation == b.generation
                         && g.ceiling.capabilities.contains(&capability)
+                        && (!g.ceiling.read_only || capability.read_only())
                 }) {
                     Availability::NoEnrollment
                 } else if !b.issuer.active

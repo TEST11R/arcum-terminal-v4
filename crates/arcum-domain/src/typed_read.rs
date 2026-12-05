@@ -1,21 +1,28 @@
-//! Typed, bounded connector read operations. No shell, executable, arbitrary
+//! Typed, bounded connector operations (historical read module). No shell, executable, arbitrary
 //! argument vector or secret locator is accepted by this contract.
 use crate::{execution_authority::Capability, inventory::ResourceType};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub const MAX_FILE_READ: u32 = 32_768;
+pub const MAX_FILE_CREATE: u32 = 2048;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ReadKind {
+pub enum OperationKind {
     HostFacts,
     FileRead,
     FileStat,
     DirectoryList,
+    FileCreate,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "operation", deny_unknown_fields, rename_all = "snake_case")]
-pub enum ReadRequest {
+pub enum OperationRequest {
     HostFacts,
+    FileCreate {
+        path: String,
+        length: u32,
+        content_digest: [u8; 32],
+    },
     DirectoryList {
         path: Option<String>,
         max_entries: u32,
@@ -34,27 +41,64 @@ pub enum Error {
     Invalid,
     Unsupported,
 }
-impl ReadRequest {
-    pub fn kind(&self) -> ReadKind {
+impl OperationRequest {
+    pub fn kind(&self) -> OperationKind {
         match self {
-            Self::HostFacts => ReadKind::HostFacts,
-            Self::DirectoryList { .. } => ReadKind::DirectoryList,
-            Self::FileStat { .. } => ReadKind::FileStat,
-            Self::FileRead { .. } => ReadKind::FileRead,
+            Self::HostFacts => OperationKind::HostFacts,
+            Self::FileCreate { .. } => OperationKind::FileCreate,
+            Self::DirectoryList { .. } => OperationKind::DirectoryList,
+            Self::FileStat { .. } => OperationKind::FileStat,
+            Self::FileRead { .. } => OperationKind::FileRead,
         }
     }
     pub fn capability(&self) -> Capability {
         match self.kind() {
-            ReadKind::HostFacts => Capability::InventoryRead,
-            ReadKind::FileRead | ReadKind::FileStat | ReadKind::DirectoryList => {
+            OperationKind::HostFacts => Capability::InventoryRead,
+            OperationKind::FileCreate => Capability::FilesWrite,
+            OperationKind::FileRead | OperationKind::FileStat | OperationKind::DirectoryList => {
                 Capability::FilesRead
             }
+        }
+    }
+    /// Payload bytes travel on the confidential connector channel, never in
+    /// the durable authority/dispatch record. The signed digest binds them.
+    pub fn validate_payload(&self, payload: &[u8]) -> Result<(), Error> {
+        self.canonical_bytes()?;
+        match self {
+            Self::FileCreate {
+                length,
+                content_digest,
+                ..
+            } if payload.len() == *length as usize
+                && crate::execution_authority::operation_digest(payload) == *content_digest =>
+            {
+                Ok(())
+            }
+            Self::FileCreate { .. } => Err(Error::Invalid),
+            _ if payload.is_empty() => Ok(()),
+            _ => Err(Error::Invalid),
         }
     }
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, Error> {
         let mut b = b"arcum-v4/connector-read/v1\0".to_vec();
         match self {
             Self::HostFacts => b.push(1),
+            Self::FileCreate {
+                path,
+                length,
+                content_digest,
+            } => {
+                validate_path(path)?;
+                if *length > MAX_FILE_CREATE || *content_digest == [0; 32] {
+                    return Err(Error::Invalid);
+                }
+                b.push(5);
+                b.extend_from_slice(&(path.len() as u32).to_be_bytes());
+                b.extend_from_slice(path.as_bytes());
+                b.extend_from_slice(&length.to_be_bytes());
+                b.extend_from_slice(content_digest);
+            }
+
             Self::DirectoryList { path, max_entries } => {
                 if *max_entries == 0 || *max_entries > 32 {
                     return Err(Error::Invalid);
@@ -117,16 +161,16 @@ fn validate_path(path: &str) -> Result<(), Error> {
 /// remain explicit and are bound by the signed operation lease.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ReadTool {
+pub struct OperationTool {
     pub id: Uuid,
     pub resource_type: ResourceType,
     pub version: u64,
     pub adapter: Uuid,
     pub adapter_version: u64,
-    pub kind: ReadKind,
+    pub kind: OperationKind,
     pub active: bool,
 }
-impl ReadTool {
+impl OperationTool {
     pub fn supports(&self, resource_type: &ResourceType, capability: Capability) -> bool {
         self.active
             && !self.id.is_nil()
@@ -135,15 +179,19 @@ impl ReadTool {
             && self.adapter_version != 0
             && &self.resource_type == resource_type
             && match self.kind {
-                ReadKind::HostFacts => {
+                OperationKind::FileCreate => {
+                    matches!(resource_type.id.as_str(), "server" | "storage")
+                        && capability == Capability::FilesWrite
+                }
+                OperationKind::HostFacts => {
                     resource_type.id == "server" && capability == Capability::InventoryRead
                 }
-                ReadKind::FileRead | ReadKind::FileStat | ReadKind::DirectoryList => {
-                    capability == Capability::FilesRead
-                }
+                OperationKind::FileRead
+                | OperationKind::FileStat
+                | OperationKind::DirectoryList => capability == Capability::FilesRead,
             }
     }
-    pub fn matches(&self, resource_type: &ResourceType, request: &ReadRequest) -> bool {
+    pub fn matches(&self, resource_type: &ResourceType, request: &OperationRequest) -> bool {
         self.supports(resource_type, request.capability()) && self.kind == request.kind()
     }
 }
@@ -152,14 +200,14 @@ impl ReadTool {
 // alone is not proof that the job was durably claimed by the control plane.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ReadDispatch {
+pub struct OperationDispatch {
     pub lease: crate::execution_authority::Lease,
-    pub operation: ReadRequest,
+    pub operation: OperationRequest,
     pub request: Uuid,
     pub job_revision: u64,
     pub claimed_at: u64,
 }
-impl ReadDispatch {
+impl OperationDispatch {
     pub fn signing_bytes(&self) -> Result<Vec<u8>, Error> {
         if self.request.is_nil()
             || self.job_revision < 2
@@ -178,3 +226,10 @@ impl ReadDispatch {
         Ok(b)
     }
 }
+
+// Compatibility names for the original read-only implementation. Callers
+// must still use the read-only entry points when accepting arbitrary requests.
+pub type ReadKind = OperationKind;
+pub type ReadRequest = OperationRequest;
+pub type ReadTool = OperationTool;
+pub type ReadDispatch = OperationDispatch;

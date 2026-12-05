@@ -3,6 +3,12 @@ use arcum_domain::Panel;
 
 #[tokio::main]
 async fn main() {
+    if let Some(path) = std::env::var_os("ARCUM_NATIVE_BRIDGE_CONFIG") {
+        arcum_control::native_runtime::serve_native(std::path::Path::new(&path))
+            .await
+            .expect("native Bridge listener");
+        return;
+    }
     let bind = std::env::var("ARCUM_OPERATIONS_BIND").unwrap_or_else(|_| "127.0.0.1:8080".into());
     let bind = bind.parse().expect("ARCUM_OPERATIONS_BIND");
     let mut state = AppState {

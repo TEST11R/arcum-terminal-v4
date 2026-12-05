@@ -18,6 +18,8 @@ pub struct SignedDispatch {
     pub dispatch: ReadDispatch,
     pub lease_signature: Vec<u8>,
     pub dispatch_signature: Vec<u8>,
+    #[serde(default)]
+    pub payload: Vec<u8>,
 }
 impl SignedDispatch {
     pub fn signatures(&self) -> io::Result<([u8; 64], [u8; 64])> {
@@ -32,6 +34,10 @@ impl SignedDispatch {
             .try_into()
             .map_err(|_| invalid())?;
         self.dispatch.signing_bytes().map_err(|_| invalid())?;
+        self.dispatch
+            .operation
+            .validate_payload(&self.payload)
+            .map_err(|_| invalid())?;
         Ok((a, b))
     }
 }
@@ -110,7 +116,9 @@ impl Receipt {
     pub fn matches(&self, d: &ReadDispatch, output: &[u8], now: u64) -> io::Result<()> {
         let b = &d.lease.binding;
         let limit = match &d.operation {
-            ReadRequest::HostFacts | ReadRequest::FileStat { .. } => 1024,
+            ReadRequest::HostFacts
+            | ReadRequest::FileStat { .. }
+            | ReadRequest::FileCreate { .. } => 1024,
             ReadRequest::DirectoryList { .. } => MAX_FILE_READ as usize,
             ReadRequest::FileRead { length, .. } => *length as usize,
         };

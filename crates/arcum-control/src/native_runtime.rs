@@ -1,0 +1,443 @@
+//! Explicit native Bridge listener. A trusted local session issuer provisions
+//! opaque account sessions; the listener never accepts legacy tenant roles.
+//! The reverse proxy must provide HTTPS. Only loopback binding is supported.
+use crate::native_bridge::{BridgeCatalog, NativeBridge, VerifiedAccount};
+use arcum_domain::{
+    common_authority::Issuer,
+    inventory::{RelationKind, RelationRule, ResourceType},
+    same_hash, token_hash,
+    typed_read::ReadTool,
+};
+use arcum_store::{
+    commercial::ship::ShipCommercial,
+    mapper::{Purpose, RackRoute},
+    route_registry::RouteRegistry,
+    ship_authority::runtime_registry::ShipRuntimeRegistry,
+};
+use axum::{
+    extract::{DefaultBodyLimit, Request, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Form, Router,
+};
+use serde::Deserialize;
+use std::{
+    collections::HashSet,
+    fs::{self, File},
+    io::{self, Read},
+    net::SocketAddr,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use uuid::Uuid;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rule {
+    source: ResourceType,
+    target: ResourceType,
+    kind: RelationKind,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    bind: SocketAddr,
+    https_origin: String,
+    route: RackRoute,
+    connection: PathBuf,
+    sessions: PathBuf,
+    types: Vec<ResourceType>,
+    relations: Vec<Rule>,
+    tools: Vec<ReadTool>,
+    issuers: Vec<Issuer>,
+    commercial: Option<CommercialConfig>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommercialConfig {
+    route: RackRoute,
+    connection: PathBuf,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SessionRecord {
+    user: Uuid,
+    ship: Uuid,
+    hash: [u8; 32],
+    expires: u64,
+    active: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SessionFile {
+    sessions: Vec<SessionRecord>,
+}
+struct Auth {
+    path: PathBuf,
+    ship: Uuid,
+    origin: String,
+    registry: ShipRuntimeRegistry,
+    slots: Arc<tokio::sync::Semaphore>,
+}
+fn bad() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "invalid native Bridge configuration",
+    )
+}
+/// The trusted operator must own/control the full directory chain. Reject
+/// symlinks, writable parents, non-private files and replacement during open.
+fn read_private<T: serde::de::DeserializeOwned>(path: &Path, max: u64) -> io::Result<T> {
+    if !path.is_absolute() || path.canonicalize()? != path {
+        return Err(bad());
+    }
+    let parent = path.parent().ok_or_else(bad)?;
+    let uid = rustix::process::geteuid().as_raw();
+    for dir in parent.ancestors() {
+        let m = fs::symlink_metadata(dir)?;
+        if !m.is_dir() || m.mode() & 0o022 != 0 || (m.uid() != 0 && m.uid() != uid) {
+            return Err(bad());
+        }
+    }
+    let m = fs::symlink_metadata(path)?;
+    if !m.is_file() || m.nlink() != 1 || m.uid() != uid || m.mode() & 0o077 != 0 || m.len() > max {
+        return Err(bad());
+    }
+    let f = File::open(path)?;
+    let actual = f.metadata()?;
+    if actual.dev() != m.dev()
+        || actual.ino() != m.ino()
+        || actual.mode() & 0o077 != 0
+        || actual.uid() != uid
+        || actual.nlink() != 1
+    {
+        return Err(bad());
+    }
+    let mut bytes = Vec::new();
+    f.take(max + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max {
+        return Err(bad());
+    }
+    serde_json::from_slice(&bytes).map_err(|_| bad())
+}
+fn now() -> Option<u64> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|n| n.as_secs())
+}
+fn credential(req: &Request) -> Option<Vec<u8>> {
+    let mut tokens = Vec::new();
+    for h in req.headers().get_all(header::AUTHORIZATION) {
+        tokens.push(h.to_str().ok()?.strip_prefix("Bearer ")?.to_owned());
+    }
+    for h in req.headers().get_all(header::COOKIE) {
+        for cookie in h.to_str().ok()?.split(';') {
+            if let Some((k, v)) = cookie.trim().split_once('=') {
+                if k == "__Host-arcum-v4" {
+                    tokens.push(v.to_owned());
+                }
+            }
+        }
+    }
+    if tokens.len() != 1 || tokens[0].len() != 64 {
+        return None;
+    }
+    let raw = hex::decode(&tokens[0]).ok()?;
+    if raw.len() != 32 || raw.iter().all(|b| *b == 0) {
+        return None;
+    }
+    Some(raw)
+}
+fn verify(auth: &Auth, raw: &[u8]) -> io::Result<Option<VerifiedAccount>> {
+    let file: SessionFile = read_private(&auth.path, 262144)?;
+    if file.sessions.len() > 1024 {
+        return Err(bad());
+    }
+    let now = now().ok_or_else(bad)?;
+    let hash = token_hash(raw);
+    let mut found = None;
+    let mut hashes = HashSet::new();
+    for s in file.sessions {
+        if s.user.is_nil()
+            || s.ship != auth.ship
+            || s.hash == [0; 32]
+            || s.expires == 0
+            || !hashes.insert(s.hash)
+        {
+            return Err(bad());
+        }
+        if same_hash(&s.hash, &hash) && s.active && now < s.expires {
+            found = VerifiedAccount::from_authenticated_account(s.user, s.expires);
+        }
+    }
+    Ok(found)
+}
+async fn authenticate(State(auth): State<Arc<Auth>>, mut req: Request, next: Next) -> Response {
+    let Some(raw) = credential(&req) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let Ok(permit) = auth.slots.clone().try_acquire_owned() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let result = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        verify(&auth, &raw)
+    })
+    .await;
+    match result {
+        Ok(Ok(Some(account))) => {
+            req.extensions_mut().insert(account);
+            let mut response = next.run(req).await;
+            response.headers_mut().insert(
+                header::CACHE_CONTROL,
+                header::HeaderValue::from_static("private, no-store"),
+            );
+            response
+        }
+        Ok(Ok(None)) => StatusCode::UNAUTHORIZED.into_response(),
+        _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+fn valid_origin(origin: &str) -> bool {
+    let Some(host) = origin.strip_prefix("https://") else {
+        return false;
+    };
+    !host.is_empty()
+        && host.len() <= 253
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'))
+}
+fn origin_matches(headers: &HeaderMap, auth: &Auth) -> bool {
+    let mut values = headers.get_all(header::ORIGIN).iter();
+    values.next().and_then(|h| h.to_str().ok()) == Some(auth.origin.as_str())
+        && values.next().is_none()
+}
+fn public_response(body: &'static str) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "private, no-store"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+            ),
+            (header::REFERRER_POLICY, "no-referrer"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        body,
+    )
+        .into_response()
+}
+async fn login_page() -> Response {
+    public_response(
+        r#"<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Arcum Bridge access</title><h1>Arcum Bridge</h1><p>Use the account session issued to you by the authorized Ship operator.</p><form method="post" action="/v4/session"><label>Access token <input name="token" type="password" minlength="64" maxlength="64" required autocomplete="off"></label><button type="submit">Open Bridge</button></form></html>"#,
+    )
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Login {
+    token: String,
+}
+async fn login(
+    State(auth): State<Arc<Auth>>,
+    headers: HeaderMap,
+    Form(login): Form<Login>,
+) -> Response {
+    if !origin_matches(&headers, &auth) || login.token.len() != 64 {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Ok(raw) = hex::decode(&login.token) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    if raw.len() != 32 || raw.iter().all(|b| *b == 0) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Ok(permit) = auth.slots.clone().try_acquire_owned() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let result = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let Some(a) = verify(&auth, &raw)? else {
+            return Ok::<_, io::Error>(None);
+        };
+        auth.registry.select_member(a.user()).map_err(|_| bad())?;
+        Ok(Some(a))
+    })
+    .await;
+    let Ok(Ok(Some(a))) = result else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let Some(n) = now() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    if n >= a.expires() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let cookie = format!(
+        "__Host-arcum-v4={}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age={}",
+        login.token,
+        (a.expires() - n).min(3600)
+    );
+    let Ok(value) = HeaderValue::from_str(&cookie) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let mut response = (
+        StatusCode::SEE_OTHER,
+        [
+            (header::LOCATION, "/v4/bridge"),
+            (header::CACHE_CONTROL, "private, no-store"),
+        ],
+    )
+        .into_response();
+    response.headers_mut().insert(header::SET_COOKIE, value);
+    response
+}
+async fn signout(State(auth): State<Arc<Auth>>, headers: HeaderMap) -> Response {
+    if !origin_matches(&headers, &auth) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    (
+        StatusCode::SEE_OTHER,
+        [
+            (header::LOCATION, "/"),
+            (header::CACHE_CONTROL, "private, no-store"),
+            (
+                header::SET_COOKIE,
+                "__Host-arcum-v4=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0",
+            ),
+        ],
+    )
+        .into_response()
+}
+async fn liveness() -> Response {
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        "native-bridge process alive",
+    )
+        .into_response()
+}
+pub async fn serve_native(path: &Path) -> io::Result<()> {
+    let cfg: Config = read_private(path, 262144)?;
+    if !valid_origin(&cfg.https_origin)
+        || !cfg.bind.ip().is_loopback()
+        || cfg.bind.port() == 0
+        || cfg.route.scope.purpose != Purpose::TenantAuthority
+        || cfg.types.is_empty()
+        || cfg.types.len() > 128
+        || cfg.relations.len() > 256
+        || cfg.tools.len() > 256
+        || cfg.issuers.len() > 32
+    {
+        return Err(bad());
+    }
+    let scope = cfg.route.scope;
+    let types: HashSet<_> = cfg.types.iter().cloned().collect();
+    if types.len() != cfg.types.len()
+        || types
+            .iter()
+            .any(|t| t.id.is_empty() || t.id.len() > 64 || t.version == 0)
+    {
+        return Err(bad());
+    }
+    let relations: HashSet<_> = cfg
+        .relations
+        .into_iter()
+        .map(|r| RelationRule {
+            source: r.source,
+            target: r.target,
+            kind: r.kind,
+        })
+        .collect();
+    if relations
+        .iter()
+        .any(|r| !types.contains(&r.source) || !types.contains(&r.target))
+    {
+        return Err(bad());
+    }
+    let mut ids = HashSet::new();
+    for tool in &cfg.tools {
+        if !types.contains(&tool.resource_type)
+            || tool.id.is_nil()
+            || !ids.insert(tool.id)
+            || tool.version == 0
+            || tool.adapter.is_nil()
+            || tool.adapter_version == 0
+        {
+            return Err(bad());
+        }
+    }
+    ids.clear();
+    for issuer in &cfg.issuers {
+        if issuer.ship != scope.tenant
+            || issuer.id.is_nil()
+            || !ids.insert(issuer.id)
+            || issuer.generation == 0
+            || issuer.public_key == [0; 32]
+        {
+            return Err(bad());
+        }
+    }
+    let mut descriptors = vec![cfg.route];
+    if let Some(c) = &cfg.commercial {
+        if c.route.scope.tenant != scope.tenant
+            || c.route.scope.policy_revision != scope.policy_revision
+            || c.route.scope.purpose != Purpose::ShipCommercial
+        {
+            return Err(bad());
+        }
+        descriptors.push(c.route);
+    }
+    let routes = if cfg.commercial.is_some() {
+        RouteRegistry::validate_commercial_lab(descriptors)
+    } else {
+        RouteRegistry::validate(descriptors)
+    }
+    .map_err(|_| bad())?;
+    let commercial = cfg
+        .commercial
+        .as_ref()
+        .map(|c| ShipCommercial::open(&routes, c.route.scope, &c.connection))
+        .transpose()
+        .map_err(|_| bad())?;
+    let registry = ShipRuntimeRegistry::open(&routes, scope, &cfg.connection).map_err(|_| bad())?;
+    let auth = Arc::new(Auth {
+        path: cfg.sessions,
+        ship: scope.tenant,
+        origin: cfg.https_origin,
+        registry: registry.clone(),
+        slots: Arc::new(tokio::sync::Semaphore::new(16)),
+    });
+    // Validate the protected session store before opening the listener.
+    verify(&auth, &[0; 32])?;
+    let bridge = NativeBridge::new(
+        registry,
+        BridgeCatalog {
+            types,
+            relations,
+            tools: cfg.tools,
+            issuers: cfg.issuers,
+        },
+    );
+    let bridge = match commercial {
+        Some(c) => bridge.with_commercial(c),
+        None => bridge,
+    };
+    let app: Router = bridge
+        .router()
+        .layer(middleware::from_fn_with_state(auth.clone(), authenticate));
+    let public = Router::new()
+        .route("/", get(login_page))
+        .route("/health", get(liveness))
+        .route("/v4/session", post(login).layer(DefaultBodyLimit::max(512)))
+        .route("/v4/signout", post(signout))
+        .with_state(auth);
+    let app = app.merge(public);
+    let listener = tokio::net::TcpListener::bind(cfg.bind).await?;
+    axum::serve(listener, app).await
+}

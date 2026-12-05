@@ -598,3 +598,5 @@ pub mod runtime_registry;
 pub mod relations;
 
 pub mod workspace;
+
+pub mod bootstrap;

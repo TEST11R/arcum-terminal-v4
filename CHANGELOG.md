@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Integrate native Bridge account-session launcher, own-acquisition projection, budget/order lifecycle, typed create-only filesystem operation and fresh signed-bundle laboratory provisioning/supervision. No production cutover.
+
 - Add separate native commercial lab RACK adapters for immutable Ship acquisition intents, provider capacity holds and append-only balanced accounting. No live money movement or cross-scope atomicity claim.
 
 - Add type-specific native Inventory workspaces, grant-filtered operation discovery, bounded filesystem metadata/directory preview and plasma Bridge navigation.

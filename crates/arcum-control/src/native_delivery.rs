@@ -57,6 +57,7 @@ fn deliver(
     signer: &mut impl DispatchSigner,
     observer: &mut impl TerminalObserver,
     stream: &mut (impl Read + Write),
+    payload: &[u8],
 ) -> Result<DeliveredRead, DeliveryError> {
     if now()? >= dispatch.lease.expires_at {
         return Err(DeliveryError::Clock);
@@ -72,6 +73,7 @@ fn deliver(
         dispatch: dispatch.clone(),
         lease_signature: lease_signature.to_vec(),
         dispatch_signature: signature.to_vec(),
+        payload: payload.to_vec(),
     };
     // Exactly one send attempt. Any I/O error leaves the native job claimed.
     read_wire::send_dispatch(stream, &request).map_err(|_| DeliveryError::Transport)?;
@@ -95,6 +97,67 @@ fn deliver(
 }
 /// The caller provides an already authenticated confidential channel with
 /// configured I/O deadlines. Never call this with a browser-provided stream.
+pub fn deliver_operation_member(
+    resolved: &ResolvedRead,
+    ctx: &ShipContext,
+    request: Uuid,
+    lease_signature: &[u8; 64],
+    signer: &mut impl DispatchSigner,
+    observer: &mut impl TerminalObserver,
+    stream: &mut (impl Read + Write),
+    payload: &[u8],
+) -> Result<DeliveredRead, DeliveryError> {
+    resolved
+        .operation()
+        .validate_payload(payload)
+        .map_err(|_| DeliveryError::Receipt)?;
+    if signer.public_key() == [0; 32] || signer.public_key() == resolved.lease_issuer_key() {
+        return Err(DeliveryError::Signer);
+    }
+    let d = resolved
+        .claim_member(ctx, request, lease_signature)
+        .map_err(DeliveryError::Claim)?;
+    deliver(
+        resolved,
+        d,
+        lease_signature,
+        signer,
+        observer,
+        stream,
+        payload,
+    )
+}
+pub fn deliver_operation_mcp(
+    resolved: &ResolvedRead,
+    call: McpCall<'_>,
+    request: Uuid,
+    lease_signature: &[u8; 64],
+    signer: &mut impl DispatchSigner,
+    observer: &mut impl TerminalObserver,
+    stream: &mut (impl Read + Write),
+    payload: &[u8],
+) -> Result<DeliveredRead, DeliveryError> {
+    resolved
+        .operation()
+        .validate_payload(payload)
+        .map_err(|_| DeliveryError::Receipt)?;
+    if signer.public_key() == [0; 32] || signer.public_key() == resolved.lease_issuer_key() {
+        return Err(DeliveryError::Signer);
+    }
+    let d = resolved
+        .claim_mcp(call, request, lease_signature)
+        .map_err(DeliveryError::Claim)?;
+    deliver(
+        resolved,
+        d,
+        lease_signature,
+        signer,
+        observer,
+        stream,
+        payload,
+    )
+}
+
 pub fn deliver_member(
     resolved: &ResolvedRead,
     ctx: &ShipContext,
@@ -104,13 +167,19 @@ pub fn deliver_member(
     observer: &mut impl TerminalObserver,
     stream: &mut (impl Read + Write),
 ) -> Result<DeliveredRead, DeliveryError> {
-    if signer.public_key() == [0; 32] || signer.public_key() == resolved.lease_issuer_key() {
-        return Err(DeliveryError::Signer);
+    if !resolved.operation().capability().read_only() {
+        return Err(DeliveryError::Receipt);
     }
-    let d = resolved
-        .claim_member(ctx, request, lease_signature)
-        .map_err(DeliveryError::Claim)?;
-    deliver(resolved, d, lease_signature, signer, observer, stream)
+    deliver_operation_member(
+        resolved,
+        ctx,
+        request,
+        lease_signature,
+        signer,
+        observer,
+        stream,
+        &[],
+    )
 }
 pub fn deliver_mcp(
     resolved: &ResolvedRead,
@@ -121,11 +190,17 @@ pub fn deliver_mcp(
     observer: &mut impl TerminalObserver,
     stream: &mut (impl Read + Write),
 ) -> Result<DeliveredRead, DeliveryError> {
-    if signer.public_key() == [0; 32] || signer.public_key() == resolved.lease_issuer_key() {
-        return Err(DeliveryError::Signer);
+    if !resolved.operation().capability().read_only() {
+        return Err(DeliveryError::Receipt);
     }
-    let d = resolved
-        .claim_mcp(call, request, lease_signature)
-        .map_err(DeliveryError::Claim)?;
-    deliver(resolved, d, lease_signature, signer, observer, stream)
+    deliver_operation_mcp(
+        resolved,
+        call,
+        request,
+        lease_signature,
+        signer,
+        observer,
+        stream,
+        &[],
+    )
 }

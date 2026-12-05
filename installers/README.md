@@ -72,3 +72,24 @@ The packer shares the same cooperative parent-directory lock as the stager. Befo
     python3 installers/bundle.py verify-bundle BUNDLE TRUSTED_PUBLIC_KEY
 
 This confirms the exact signed bundle bytes without staging them. A parent sync error after rename is explicitly uncertain; verification is not a power-loss guarantee. Use an independently trusted public key and do not mix legacy and current packers/stagers in that parent.
+
+## Native Bridge fresh laboratory startup
+
+This opt-in Linux x86_64 launcher uses the existing signed six-binary lab bundle. It does not adopt existing engines or install public/system services. The operator must provide an independently trusted bundle signing public key, a private catalog JSON (exact keys types, relations, tools, issuers), distinct Ship/account UUIDs, a short private state path, and an externally configured HTTPS reverse proxy for the exact origin. The catalog may contain registered type/version metadata with empty tool/issuer arrays; no operational grant is fabricated. Do not use an unqualified tool or issuer.
+
+Example with operator-provided paths and UUIDs (run in an interactive terminal; keep the initial bearer private):
+
+    python3 installers/native_lab.py install BUNDLE PREFIX TRUSTED_PUBLIC_KEY STATE --ship SHIP_UUID --master ACCOUNT_UUID --origin https://bridge.example.org --catalog PRIVATE_CATALOG_JSON --bind 127.0.0.1:8080
+
+The launcher provisions a fresh private SSDB database with independent authority and Ship-commercial apps, then uses arcum-schema native-ship-init/native-commercial-init with explicit exclusive fresh custody. It starts the dedicated engine and Bridge in the foreground. Bootstrap is atomic within each RACK, not across RACKs. Initial policy is LOCKED; only a 30-day explicit InventoryRead visibility grant is seeded. The initial account session lasts 900 seconds; no operational or spending authority is implied. Reverse proxy must use HTTPS and must never expose private engine sockets, credentials, state, tokens or request bodies in logs. /health reports process liveness only. Sign-in is an operator-issued opaque account token, not production OIDC or canonical native SCP-01 account storage. Browser sign-out clears the cookie; operator revoke-user invalidates server-side sessions.
+
+Stop the foreground supervisor with Ctrl-C. Restart using the same exact state path and independently authenticated bundle:
+
+    python3 installers/native_lab.py run BUNDLE PREFIX TRUSTED_PUBLIC_KEY STATE
+
+Issue or revoke a short-lived session from a separate trusted interactive terminal:
+
+    python3 installers/native_bridge.py issue-session STATE/auth/sessions.json SHIP_UUID ACCOUNT_UUID --ttl 900
+    python3 installers/native_bridge.py revoke-user STATE/auth/sessions.json SHIP_UUID ACCOUNT_UUID
+
+The external-engine alternative is native_bridge.py launch BUNDLE PREFIX TRUSTED_PUBLIC_KEY PRIVATE_BRIDGE_CONFIG, which starts only the Bridge after verifying the stage. Do not reuse an existing state after an uncertain fresh bootstrap; inspect native evidence first. The launcher intentionally keeps runtime state outside the signed stage. No backup/restore/migration, automated production upgrade, provider/processor activation or OS service installation is claimed. No native install has been run in this batch; only compilation and syntax checks.

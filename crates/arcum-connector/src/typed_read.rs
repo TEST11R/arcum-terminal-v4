@@ -1,4 +1,4 @@
-//! Connector-side bounded read execution. No shell or mutation path.
+//! Connector-side typed bounded execution. Read-only entry point is preserved.
 //! Requires both a valid operation lease and an independent dispatch signature,
 //! plus trusted fresh local authority. Local replay claims are durable and never
 //! reopened on errors. No network listener or credential-bearing service.
@@ -227,6 +227,83 @@ fn bounded_file(root: &File, path: &str, offset: u64, length: u32) -> Result<Vec
     bytes.truncate(count);
     Ok(bytes)
 }
+/// Publish a new private regular file exactly once. A trusted separately
+/// provisioned write root is required. No overwrite, chmod or arbitrary shell.
+fn create_file(
+    root: &File,
+    path: &str,
+    payload: &[u8],
+    expires: u64,
+) -> Result<Vec<u8>, ReadError> {
+    let (parent, name) = match path.rsplit_once('/') {
+        Some((p, n)) => (pinned_path(root, p)?, n),
+        None => (root.try_clone().map_err(|_| ReadError::Io)?, path),
+    };
+    let m = parent.metadata().map_err(|_| ReadError::Io)?;
+    if !m.is_dir() || m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o077 != 0 {
+        return Err(ReadError::Denied);
+    }
+    // Reopen the pinned directory for fsync; never resolve the caller path again.
+    let dir = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC)
+        .open(format!("/proc/self/fd/{}", parent.as_raw_fd()))
+        .map_err(|_| ReadError::Io)?;
+    let actual = dir.metadata().map_err(|_| ReadError::Io)?;
+    if actual.dev() != m.dev()
+        || actual.ino() != m.ino()
+        || actual.uid() != m.uid()
+        || actual.mode() & 0o077 != 0
+    {
+        return Err(ReadError::Denied);
+    }
+    let name = CString::new(name).map_err(|_| ReadError::Denied)?;
+    let temp =
+        CString::new(format!(".arcum-create-{}", Uuid::new_v4())).map_err(|_| ReadError::Denied)?;
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            temp.as_ptr(),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            0o600,
+        )
+    };
+    if fd < 0 {
+        return Err(ReadError::Io);
+    }
+    let mut file = unsafe { File::from_raw_fd(fd) };
+    let result = (|| {
+        file.write_all(payload).map_err(|_| ReadError::Io)?;
+        file.sync_all().map_err(|_| ReadError::Io)?;
+        if unix_now()? >= expires {
+            return Err(ReadError::Stale);
+        }
+        let rc = unsafe {
+            libc::syscall(
+                libc::SYS_renameat2,
+                dir.as_raw_fd(),
+                temp.as_ptr(),
+                dir.as_raw_fd(),
+                name.as_ptr(),
+                1u32,
+            )
+        }; // RENAME_NOREPLACE
+        if rc != 0 {
+            return Err(ReadError::Io);
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        // Only our uncommitted private temporary name is removed. The target
+        // is never removed or retried. Crash leftovers need operator review.
+        unsafe { libc::unlinkat(dir.as_raw_fd(), temp.as_ptr(), 0) };
+        return result.map(|_| Vec::new());
+    }
+    // Publication may have occurred even when fsync/receipt fails: UNKNOWN.
+    dir.sync_all().map_err(|_| ReadError::Io)?;
+    serde_json::to_vec(&serde_json::json!({"created":true,"size_bytes":payload.len()}))
+        .map_err(|_| ReadError::Io)
+}
 fn proc_text(path: &str) -> Result<String, ReadError> {
     let mut s = String::new();
     File::open(path)
@@ -277,6 +354,36 @@ pub fn execute(
     journal: &Path,
     file_root: Option<&Path>,
 ) -> Result<ReadResult, ReadError> {
+    if !dispatch.operation.capability().read_only() {
+        return Err(ReadError::Denied);
+    }
+    execute_operation(
+        dispatch,
+        lease_signature,
+        dispatch_signature,
+        pin,
+        journal,
+        file_root,
+        None,
+        &[],
+    )
+}
+/// Operation entry point: mutation is available only with a qualified exact
+/// FilesWrite tool, non-read-only authority and independent private root.
+pub fn execute_operation(
+    dispatch: &ReadDispatch,
+    lease_signature: &[u8; 64],
+    dispatch_signature: &[u8; 64],
+    pin: &ReadPin<'_>,
+    journal: &Path,
+    file_root: Option<&Path>,
+    write_root: Option<&Path>,
+    payload: &[u8],
+) -> Result<ReadResult, ReadError> {
+    dispatch
+        .operation
+        .validate_payload(payload)
+        .map_err(|_| ReadError::Denied)?;
     let now = unix_now()?;
     if pin.checked_at > now
         || now - pin.checked_at > 5
@@ -302,8 +409,7 @@ pub fn execute(
         || pin.local_connector != b.connector
         || pin.local_generation != b.connector_generation
         || pin.local_host_identity != pin.connection.host_identity
-        || !pin.authority.read_only
-        || !b.capability.read_only()
+        || (pin.authority.read_only && !b.capability.read_only())
         || b.capability != dispatch.operation.capability()
         || pin.resource.id != b.resource
         || pin.resource.ship_id != b.ship
@@ -349,6 +455,14 @@ pub fn execute(
     let journal_dir = root_dir(journal, true)?;
     let root = match &dispatch.operation {
         ReadRequest::HostFacts => None,
+        ReadRequest::FileCreate { .. } => {
+            let path = write_root.ok_or(ReadError::Denied)?;
+            if path.starts_with(journal) || journal.starts_with(path) {
+                return Err(ReadError::Denied);
+            }
+            Some(root_dir(path, true)?)
+        }
+
         ReadRequest::FileRead { .. }
         | ReadRequest::FileStat { .. }
         | ReadRequest::DirectoryList { .. } => {
@@ -365,6 +479,17 @@ pub fn execute(
     }
     let output = match &dispatch.operation {
         ReadRequest::HostFacts => host_facts()?,
+        ReadRequest::FileCreate { path, .. } => create_file(
+            root.as_ref().ok_or(ReadError::Denied)?,
+            path,
+            payload,
+            dispatch
+                .lease
+                .expires_at
+                .min(pin.dispatch_key_expires)
+                .min(pin.authority.valid_until),
+        )?,
+
         ReadRequest::DirectoryList { path, max_entries } => directory_list(
             root.as_ref().ok_or(ReadError::Denied)?,
             path.as_deref(),

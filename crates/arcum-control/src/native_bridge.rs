@@ -9,6 +9,7 @@ use arcum_domain::{
     typed_read::ReadTool,
 };
 use arcum_store::{
+    commercial::ship::ShipCommercial,
     ship_authority::{
         leases::JobSummary,
         runtime_registry::{Catalog, ShipRuntimeRegistry},
@@ -38,6 +39,12 @@ pub struct VerifiedAccount {
     expires: u64,
 }
 impl VerifiedAccount {
+    pub(crate) fn user(&self) -> Uuid {
+        self.user
+    }
+    pub(crate) fn expires(&self) -> u64 {
+        self.expires
+    }
     pub fn from_authenticated_account(user: Uuid, expires: u64) -> Option<Self> {
         if user.is_nil() || expires == 0 {
             None
@@ -55,10 +62,19 @@ pub struct BridgeCatalog {
 pub struct NativeBridge {
     registry: ShipRuntimeRegistry,
     catalog: BridgeCatalog,
+    commercial: Option<ShipCommercial>,
 }
 impl NativeBridge {
     pub fn new(registry: ShipRuntimeRegistry, catalog: BridgeCatalog) -> Self {
-        Self { registry, catalog }
+        Self {
+            registry,
+            catalog,
+            commercial: None,
+        }
+    }
+    pub fn with_commercial(mut self, commercial: ShipCommercial) -> Self {
+        self.commercial = Some(commercial);
+        self
     }
     fn catalog(&self) -> Catalog<'_> {
         Catalog {
@@ -79,6 +95,7 @@ impl NativeBridge {
             .route("/v4/ship", get(ship))
             .route("/v4/ship/inventory", get(inventory))
             .route("/v4/ship/workspace", get(workspace))
+            .route("/v4/terminal/orders", get(orders))
             .with_state(Arc::new(self))
     }
 }
@@ -263,7 +280,7 @@ async fn jobs(
 fn asset(content_type: &'static str, body: &'static str) -> Response {
     ([(header::CONTENT_TYPE,content_type),
         (header::CACHE_CONTROL,"private, no-store"),
-        (header::CONTENT_SECURITY_POLICY,"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"),
+        (header::CONTENT_SECURITY_POLICY,"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"),
         (header::X_CONTENT_TYPE_OPTIONS,"nosniff"),
         (header::REFERRER_POLICY,"no-referrer")],body).into_response()
 }
@@ -326,6 +343,40 @@ async fn workspace(
             return Err(StatusCode::CONFLICT);
         }
         Ok::<_, StatusCode>(v)
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
+    Ok(private(result))
+}
+
+#[derive(Serialize)]
+struct OrdersView {
+    ship: Uuid,
+    orders: Vec<arcum_store::commercial::ship::orders::OrderSummary>,
+}
+async fn orders(
+    State(state): State<Arc<NativeBridge>>,
+    auth: Option<Extension<VerifiedAccount>>,
+) -> Result<Response, StatusCode> {
+    let a = account(auth)?;
+    let result = tokio::task::spawn_blocking(move || {
+        let c = state
+            .commercial
+            .as_ref()
+            .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        let ctx = state.registry.select_member(a.user).map_err(status)?;
+        let orders = c.own_orders(&ctx).map_err(status)?;
+        // Revalidate membership after crossing the distinct commercial RACK.
+        if state.registry.select_member(a.user).map_err(status)? != ctx {
+            return Err(StatusCode::CONFLICT);
+        }
+        if now().is_none_or(|n| n >= a.expires) {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        Ok::<_, StatusCode>(OrdersView {
+            ship: ctx.ship_id(),
+            orders,
+        })
     })
     .await
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
