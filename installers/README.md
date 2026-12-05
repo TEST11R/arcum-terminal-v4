@@ -56,3 +56,11 @@ After verifying the real compiler, run the full local pipeline:
 `--vendor` is mutually exclusive with `--fetch`; the runner checks the vendor manifest/config against exact clean checkouts and invokes Cargo with `--locked --offline` and the generated config. It does not replace host toolchain prerequisites or prove that all build scripts are offline. 17 new fixture tests passed (44 total), including real local Git bundles and synthetic locked crate archives. The actual V4 and SSDB bundles/cache/compiler remain absent from the sandbox. No native build, service activation or release qualification was obtained.
 
 V4-006 exercised pack/stage locally on six real binaries built from verified source. All staged bytes matched the build artifacts under a disposable lab signature. This was development staging only; no services were installed or started and production release provenance is not claimed. Native runner fixture data lives under a short private temporary path recorded in the action directory.
+
+## Interrupted fresh staging (V4-008)
+
+Use an operator-controlled local parent. Do not run legacy and new stagers concurrently in that parent. The new stager holds a Linux parent-directory flock released on process exit, synchronizes staged files and directories, and never overwrites a visible prefix. Legacy lock directories and abandoned temporary trees are left untouched. A post-rename parent sync failure reports uncertain publication; do not delete or retry over the prefix. For a visible prefix, use the same independently trusted public key and original signed bundle:
+
+    python3 installers/bundle.py verify-stage BUNDLE EXISTING_PREFIX TRUSTED_PUBLIC_KEY
+
+The command re-authenticates the signed manifest, hashes the six staged binaries and verifies a fresh inactive prefix. It performs no write or activation. It verifies the currently readable bytes, not prior system-wide durability or an application upgrade. If the prefix is absent, a new stage is permitted; abandoned staging trees are not reused.

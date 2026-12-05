@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline, fresh-prefix bundle installer. Staging only; never starts services or touches system paths."""
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -15,6 +16,25 @@ PIN = "c2715349e4b3fdcfb517e6e86fd7510bdac91742"
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_durable(path, data):
+    with path.open("xb") as out:
+        out.write(data)
+        out.flush()
+        os.fsync(out.fileno())
+
+
+class PublicationUncertain(OSError):
+    """The rename succeeded but the parent directory did not synchronize."""
 
 
 def install(bundle, prefix, manifest_sha256):
@@ -39,10 +59,18 @@ def install(bundle, prefix, manifest_sha256):
         raise ValueError("unsupported or unqualified bundle")
     if set(manifest.get("files", {})) != set(BINARIES):
         raise ValueError("incomplete or unexpected binary set")
-    lock = prefix.parent / ("." + prefix.name + ".install-lock")
-    lock.mkdir(mode=0o700)
+    parent_fd = os.open(prefix.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     staging = None
     try:
+        # Stable kernel lock on the trusted parent. Process loss releases the
+        # lock; no lock pathname needs removal or re-creation.
+        try:
+            fcntl.flock(parent_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("installer parent busy") from exc
+        legacy_lock = prefix.parent / ("." + prefix.name + ".install-lock")
+        if legacy_lock.exists() or legacy_lock.is_symlink():
+            raise ValueError("legacy installer lock present; leave it for operator review")
         if prefix.exists() or prefix.is_symlink():
             raise ValueError("destination exists")
         staging = Path(tempfile.mkdtemp(prefix=".arcum-stage-", dir=prefix.parent))
@@ -63,23 +91,34 @@ def install(bundle, prefix, manifest_sha256):
                         hasher.update(chunk)
                         out.write(chunk)
                     out.flush()
+                    os.fchmod(out.fileno(), 0o700)
                     os.fsync(out.fileno())
                 if hasher.hexdigest() != manifest["files"][name]:
                     raise ValueError("binary digest mismatch: " + name)
-                target.chmod(0o700)
-        (staging / "manifest.json").write_bytes(raw)
-        (staging / "config" / "status.json").write_text(json.dumps({"mode": "lab-only", "services_started": False, "production": False}) + "\n")
+        write_durable(staging / "manifest.json", raw)
+        status = {"mode": "lab-only", "services_started": False, "production": False}
+        write_durable(staging / "config" / "status.json", (json.dumps(status) + "\n").encode())
+        for directory in (staging / "bin", staging / "config", staging / "data", staging):
+            sync_directory(directory)
         # The parent must be a caller-controlled trusted directory. Cooperative lock
         # prevents concurrent installer publication; unrelated external writers unsupported.
         if prefix.exists() or prefix.is_symlink():
             raise ValueError("destination appeared")
         staging.rename(prefix)
         staging = None
+        try:
+            os.fsync(parent_fd)
+        except OSError as exc:
+            raise PublicationUncertain(
+                "prefix was published but its durability is unknown; verify it before retrying"
+            ) from exc
         return prefix
     finally:
-        if staging is not None:
-            shutil.rmtree(staging)
-        lock.rmdir()
+        try:
+            if staging is not None:
+                shutil.rmtree(staging)
+        finally:
+            os.close(parent_fd)
 
 
 if __name__ == "__main__":

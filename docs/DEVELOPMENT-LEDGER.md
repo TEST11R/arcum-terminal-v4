@@ -42,3 +42,5 @@ V4-005: 44/44 local tests pass (nine new Git bundle fixtures, eight new vendor f
 V4-006: 103 offline Rust workspace tests and 44 installer/import tests passed in the Dot cloud sandbox. Six native binaries built and matched after lab-only signed staging. Native mapper compiled and provisioned its fixtures, then SSDB serve exited with EPERM before opening its listeners. M00/M06/M08 remain open.
 
 V4-007: strict Ed25519 report/review verification with scope and epoch binding, sealed behind the candidate domain entry point. Eight metering tests, including an independent encoding vector. No runtime ingest, posted transactions or native gate closure.
+
+V4-008: 49 installer/import tests and 107 Rust tests passed. Real subprocess interruption before and after rename, parent-fsync failure injection, and six real signed binaries verified in a fresh inactive prefix. No service lifecycle, physical power loss or native gate credit.

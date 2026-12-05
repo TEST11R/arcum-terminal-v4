@@ -81,7 +81,7 @@ def pack(binary_dir, destination, signing_key):
     return destination
 
 
-def stage(bundle, prefix, trusted_public_key):
+def authenticate_manifest(bundle, trusted_public_key):
     """Trust key from an independent channel, never from bundle contents."""
     bundle = Path(bundle).absolute()
     if bundle.resolve() != bundle or not bundle.is_dir():
@@ -99,7 +99,55 @@ def stage(bundle, prefix, trusted_public_key):
         (t / 'sig').write_bytes(sig)
         openssl('pkeyutl', '-verify', '-rawin', '-pubin', '-inkey', key,
                 '-in', t / 'manifest', '-sigfile', t / 'sig')
+    return raw
+
+
+def stage(bundle, prefix, trusted_public_key):
+    raw = authenticate_manifest(bundle, trusted_public_key)
     return install(bundle, prefix, hashlib.sha256(raw).hexdigest())
+
+
+def verify_stage(bundle, prefix, trusted_public_key):
+    """Read-only verification after an uncertain publication; never activate."""
+    raw = authenticate_manifest(bundle, trusted_public_key)
+    manifest = json.loads(raw)
+    if (
+        manifest.get('format') != 1 or manifest.get('engine_revision') != PIN
+        or manifest.get('qualification') != 'lab-only'
+        or set(manifest.get('files', {})) != set(BINARIES)
+    ):
+        raise ValueError('unsupported or unqualified bundle')
+    prefix = Path(prefix).absolute()
+    if prefix.resolve() != prefix or not prefix.is_dir():
+        raise ValueError('real staged prefix required')
+    if {p.name for p in prefix.iterdir()} != {'bin', 'config', 'data', 'manifest.json'}:
+        raise ValueError('unexpected staged contents')
+    for name in ('bin', 'config', 'data'):
+        path = prefix / name
+        if path.is_symlink() or not path.is_dir():
+            raise ValueError('real staged subdirectory required')
+    if bounded(prefix / 'manifest.json', 65536) != raw:
+        raise ValueError('staged manifest differs from the signed bundle')
+    if {p.name for p in (prefix / 'config').iterdir()} != {'status.json'} or any((prefix / 'data').iterdir()):
+        raise ValueError('only a fresh, inactive lab stage can be verified')
+    status = json.loads(bounded(prefix / 'config' / 'status.json', 1024))
+    if (not isinstance(status, dict) or set(status) != {'mode', 'services_started', 'production'}
+            or status['mode'] != 'lab-only' or status['services_started'] is not False
+            or status['production'] is not False):
+        raise ValueError('invalid staging status')
+    if {p.name for p in (prefix / 'bin').iterdir()} != set(BINARIES):
+        raise ValueError('unexpected staged binaries')
+    for name in BINARIES:
+        with regular(prefix / 'bin' / name) as src:
+            fstat = os.fstat(src.fileno())
+            if (fstat.st_mode & 0o7777) != 0o700 or fstat.st_nlink != 1:
+                raise ValueError('unexpected staged binary permissions or links')
+            h = hashlib.sha256()
+            for chunk in iter(lambda: src.read(1024 * 1024), b''):
+                h.update(chunk)
+            if h.hexdigest() != manifest['files'][name]:
+                raise ValueError('staged binary differs from signed bundle: ' + name)
+    return prefix
 
 
 def main():
@@ -107,14 +155,17 @@ def main():
     sub = p.add_subparsers(dest='command', required=True)
     a = sub.add_parser('pack')
     a.add_argument('binary_dir'); a.add_argument('destination'); a.add_argument('signing_key')
-    a = sub.add_parser('stage')
-    a.add_argument('bundle'); a.add_argument('prefix'); a.add_argument('trusted_public_key')
+    for name in ('stage', 'verify-stage'):
+        a = sub.add_parser(name)
+        a.add_argument('bundle'); a.add_argument('prefix'); a.add_argument('trusted_public_key')
     args = p.parse_args()
     try:
         if args.command == 'pack':
             result = pack(args.binary_dir, args.destination, args.signing_key)
-        else:
+        elif args.command == 'stage':
             result = stage(args.bundle, args.prefix, args.trusted_public_key)
+        else:
+            result = verify_stage(args.bundle, args.prefix, args.trusted_public_key)
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
         p.exit(1, f'bundle refused: {exc}\n')
     print(f'Lab-only {args.command} complete: {result}; services not started.')

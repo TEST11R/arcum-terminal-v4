@@ -324,3 +324,7 @@ The native build runner creates a short private temporary root for Unix sockets 
 ## V4-007 signed meter evidence
 
 Use the public reconcile_signed_reservation entry point with current distinct pinned meter and reviewer Ed25519 keys and nonzero epochs resolved from scoped authority. The fixed-width big-endian v1 report signs the allocation, both Ships, resource, quote, actual rate/SLA, actors, evidence identifier, measurement interval, service verdict, consumption and both epochs. The separately tagged review signs that exact transcript and the exact meter signature. Matching identifiers or cryptographic integrity alone do not establish independent enrollment or custody. The function neither admits evidence to persistent storage nor grants posting or payment authority. Deduplication across calls requires the native authoritative store.
+
+## V4-008 inert stage interruption
+
+A new cooperative stager locks the trusted real parent via Linux flock; do not mix legacy stagers in that parent. Staging synchronizes binary bytes/modes, metadata and directories before renaming. A failed parent sync after renaming is reported as uncertain instead of deleting or replacing the prefix. Use the independently pinned verification key and original signed bundle to check any visible prefix with bundle.py verify-stage. No content is edited and no service activation follows verification.

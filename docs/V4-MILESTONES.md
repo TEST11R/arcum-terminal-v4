@@ -32,3 +32,5 @@ V4-005: M00 offline source/dependency preparation implemented and fixture-tested
 V4-006: M00 local offline compilation, workspace and importer tests verified; native smoke remains blocked by SSDB serve returning EPERM in the cloud sandbox. M06 pure metering evidence reconciliation passed four focused tests; no trusted runtime ingest, persistence or ledger posting. M08 byte-verified staging of all six built binaries passed under a disposable lab key; no service installation or upgrade qualification. Gate assignments and closure criteria unchanged.
 
 V4-007: M06 signed evidence verification added. Current scoped enrollment keys and independent review are still prerequisites; runtime submission, durable replay exclusion and settlement are not implemented by this change. All 33 gate assignments and closure criteria remain unchanged.
+
+V4-008: M08 local inert staging recovery exercised. Verified before/after-rename process interruption and exact staged contents, not service installation, rollback, host power loss or upgrades. M08 stays open and the 33 gate assignments are unchanged.

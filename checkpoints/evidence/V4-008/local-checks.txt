@@ -1,0 +1,5 @@
+Cloud sandbox; exact upstream engine pin, no dependency or lockfile changes.
+49 installer/import tests: pass (5 new). Both actual child process kills passed.
+107 locked offline Rust workspace tests: pass.
+Six locally built binaries: pack, stage, verify-stage, and exact cmp passed.
+No started services, physical power-loss claim, VPS or GitHub Actions.

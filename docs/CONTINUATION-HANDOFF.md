@@ -46,3 +46,5 @@ V4-005: exact offline Git source importer and locked vendor preparer now availab
 V4-006: the Dot cloud sandbox has a pinned checkout and verified offline dependencies for the V4 workspace and engine CLI. Workspace compilation, Rust/installer tests and lab-only staging of six built binaries passed. Do not weaken the sandbox to run SSDB; serve exits with EPERM before mapper listeners. Keep runtime qualification for an authorized environment. Review meter inputs only after scoped authority ingestion is implemented.
 
 V4-007: call the signed meter candidate only with verification keys and epochs resolved from scoped authority. Do not use it as proof of enrollment, evidence persistence or posting authority. The v1 signing transcript has an independent regression vector.
+
+V4-008: for an interrupted fresh stage, do not overwrite a visible prefix. Verify it against the original signed bundle and independent public key, or stage fresh when the prefix is absent. Leave abandoned private staging directories for operator review. No services or data migrations are started.
