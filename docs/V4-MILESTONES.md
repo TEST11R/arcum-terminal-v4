@@ -30,3 +30,5 @@ V4-004: M03/M04 source progress — exact lease verifier candidate added; five u
 V4-005: M00 offline source/dependency preparation implemented and fixture-tested; M00 remains blocked by actual transfer/compiler. 44/44 local tests pass (17 new). Cargo acceptance, native build and all original gates remain unverified in V4. No acceptance requirements altered.
 
 V4-006: M00 local offline compilation, workspace and importer tests verified; native smoke remains blocked by SSDB serve returning EPERM in the cloud sandbox. M06 pure metering evidence reconciliation passed four focused tests; no trusted runtime ingest, persistence or ledger posting. M08 byte-verified staging of all six built binaries passed under a disposable lab key; no service installation or upgrade qualification. Gate assignments and closure criteria unchanged.
+
+V4-007: M06 signed evidence verification added. Current scoped enrollment keys and independent review are still prerequisites; runtime submission, durable replay exclusion and settlement are not implemented by this change. All 33 gate assignments and closure criteria remain unchanged.

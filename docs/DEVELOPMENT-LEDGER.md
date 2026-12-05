@@ -40,3 +40,5 @@ V4-004: local exact-lease source authored and Git blob matched; five Rust tests 
 V4-005: 44/44 local tests pass (nine new Git bundle fixtures, eight new vendor fixtures). Local source/engine/compiler still absent; full build and docs verification not run. No new native acceptance credit. [Evidence](../checkpoints/evidence/V4-005/).
 
 V4-006: 103 offline Rust workspace tests and 44 installer/import tests passed in the Dot cloud sandbox. Six native binaries built and matched after lab-only signed staging. Native mapper compiled and provisioned its fixtures, then SSDB serve exited with EPERM before opening its listeners. M00/M06/M08 remain open.
+
+V4-007: strict Ed25519 report/review verification with scope and epoch binding, sealed behind the candidate domain entry point. Eight metering tests, including an independent encoding vector. No runtime ingest, posted transactions or native gate closure.

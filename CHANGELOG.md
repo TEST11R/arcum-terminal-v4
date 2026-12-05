@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- V4-007: require strict meter and independent reviewer signatures at the public reconciliation entry point.
+
 - V4-006: validate independently reviewed reservation evidence against an exact allocation and immutable rate; fix mapper fixture inputs and early engine startup diagnostics.
 
 - MAP-004: clean active builder baseline, retire 15 previous checkpoint narratives to immutable Git history, retain raw lab evidence and enforce canonical diagrams and one current continuation. Documentation only.

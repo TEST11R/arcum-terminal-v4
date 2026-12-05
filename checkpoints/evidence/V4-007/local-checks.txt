@@ -1,0 +1,7 @@
+Cloud sandbox, Rust and Cargo 1.89.0, lockfiles unchanged.
+Locked offline Rust workspace: 107 passed, including 8 metering cases.
+Python installer/import fixture suite: 44 passed.
+Independent transcript vector: 229 bytes, SHA-256 3b61b4c234cd741561c4d6680d8fb705bb493358f3384236e12d48a65e01e6d1.
+Documentation guard and targeted Rust formatting: passed.
+Native service qualification was not rerun; earlier sandbox EPERM unchanged.
+No VPS, GitHub Actions, deployment, posting or payment.
