@@ -1,0 +1,36 @@
+Compiling arcum-store v0.1.0 (/mnt/arcum-lab/arcum-terminal-v4/native-010-resolute/source/crates/arcum-store)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.70s
+     Running tests/live.rs (/mnt/arcum-lab/arcum-terminal-v4/native-010-resolute/target/debug/deps/live-ea0a6c371ac621c9)
+
+running 1 test
+test native_tables_migrate_restart_backup_and_reconnect ... /mnt/arcum-lab/arcum-terminal-v4/native-010-resolute/tmp/arcum-ssdb-live-364081/db/apps/arcum-terminal/connection
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+FAILED
+
+failures:
+
+---- native_tables_migrate_restart_backup_and_reconnect stdout ----
+
+thread 'native_tables_migrate_restart_backup_and_reconnect' panicked at crates/arcum-store/tests/live.rs:688:5:
+socket did not appear: /mnt/arcum-lab/arcum-terminal-v4/native-010-resolute/tmp/arcum-ssdb-live-364081/db/apps/arcum-terminal/nsoe.sock
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    native_tables_migrate_restart_backup_and_reconnect
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 60.63s
+
+error: test failed, to rerun pass `-p arcum-store --test live`

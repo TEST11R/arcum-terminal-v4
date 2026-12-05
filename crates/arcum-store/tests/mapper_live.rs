@@ -376,7 +376,10 @@ fn native_profile_and_tenant_rack_boundary() {
 fn native_ship_membership_snapshot() {
     use arcum_domain::ship::ShipRole;
     use arcum_store::route_registry::RouteRegistry;
-    use arcum_store::ship_authority::{ShipAuthorityReader, MEMBERSHIP_COLUMNS, MEMBERSHIP_TABLE};
+    use arcum_store::ship_authority::{
+        PilotMutation, ShipAuthorityReader, ShipAuthorityWriter, FENCE_ID, MEMBERSHIP_COLUMNS,
+        MEMBERSHIP_TABLE,
+    };
     let bin = PathBuf::from(std::env::var_os("ARCUM_SSDB_BIN").expect("ARCUM_SSDB_BIN"));
     let parent = PathBuf::from(std::env::var_os("ARCUM_MAP_LAB").unwrap())
         .join(format!("m-{}", &Uuid::new_v4().simple().to_string()[..12]));
@@ -440,47 +443,192 @@ fn native_ship_membership_snapshot() {
     assert!(ShipAuthorityReader::open(&registry, ra.scope, &b).is_err());
     assert!(reader_a.memberships(rb.scope).is_err());
     assert!(reader_a.memberships(ra.scope).is_err());
-    let seed = |connection: &Path, row: u64, ship: Uuid, user: Uuid, role: &str, state: &str| {
+    let seed_fence = |connection: &Path, ship: Uuid, next: &str| {
         let s = Session::open(connection).unwrap();
         let table = s.bind(MEMBERSHIP_TABLE).unwrap();
-        let id = Uuid::new_v4().to_string();
+        let ship = ship.to_string();
+        table
+            .insert(
+                *Uuid::new_v4().as_bytes(),
+                1,
+                &[
+                    ScalarRef::Text(FENCE_ID),
+                    ScalarRef::Text(&ship),
+                    ScalarRef::Text(next),
+                    ScalarRef::Text("FENCE"),
+                    ScalarRef::Text("ACTIVE"),
+                    ScalarRef::Integer(1),
+                ],
+            )
+            .unwrap();
+    };
+    let seed = |connection: &Path, row: u64, ship: Uuid, user: Uuid, role: &str| {
+        let s = Session::open(connection).unwrap();
+        let table = s.bind(MEMBERSHIP_TABLE).unwrap();
+        let id = Uuid::new_v4();
+        let id_text = id.to_string();
         let ship = ship.to_string();
         let user = user.to_string();
-        assert!(
-            table
-                .insert(
-                    *Uuid::new_v4().as_bytes(),
-                    row,
-                    &[
-                        ScalarRef::Text(&id),
-                        ScalarRef::Text(&ship),
-                        ScalarRef::Text(&user),
-                        ScalarRef::Text(role),
-                        ScalarRef::Text(state),
-                        ScalarRef::Integer(1)
-                    ]
-                )
-                .unwrap()
-                > 0
-        );
+        table
+            .insert(
+                *Uuid::new_v4().as_bytes(),
+                row,
+                &[
+                    ScalarRef::Text(&id_text),
+                    ScalarRef::Text(&ship),
+                    ScalarRef::Text(&user),
+                    ScalarRef::Text(role),
+                    ScalarRef::Text("ACTIVE"),
+                    ScalarRef::Integer(1),
+                ],
+            )
+            .unwrap();
+        id
     };
-    seed(&a, 1, ship_a, master_a, "MASTER", "ACTIVE");
-    seed(&a, 2, ship_a, pilot, "PILOT", "ACTIVE");
-    seed(&b, 1, ship_b, master_b, "MASTER", "ACTIVE");
+    let master_id = seed(&a, 2, ship_a, master_a, "MASTER");
+    let pilot_id = seed(&a, 3, ship_a, pilot, "PILOT");
+    seed(&b, 2, ship_b, master_b, "MASTER");
+    // A valid Master without durable policy fence still cannot authorize.
+    assert!(reader_a.memberships(ra.scope).is_err());
+    seed_fence(&a, ship_a, "4");
+    seed_fence(&b, ship_b, "3");
     let members = reader_a.memberships(ra.scope).unwrap();
     let ctx = members.select(master_a).unwrap();
+    let pilot_ctx = members.select(pilot).unwrap();
     assert_eq!(ctx.role(), ShipRole::Master);
-    assert_eq!(members.select(pilot).unwrap().role(), ShipRole::Pilot);
+    assert_eq!(pilot_ctx.role(), ShipRole::Pilot);
     assert!(members.select(master_b).is_err());
     assert!(reader_b
         .memberships(rb.scope)
         .unwrap()
         .select(master_a)
         .is_err());
-    let mut stale = ra.scope;
-    stale.policy_revision += 1;
-    assert!(reader_a.memberships(stale).is_err());
-    println!("PASS persisted Master/Pilot scoped snapshot and wrong-RACK/stale scope rejection");
+    let writer = ShipAuthorityWriter::open(&registry, ra.scope, &a).unwrap();
+    let new_id = Uuid::new_v4();
+    let new_user = Uuid::new_v4();
+    let request = Uuid::new_v4();
+    let add = PilotMutation::Add {
+        membership: new_id,
+        user: new_user,
+    };
+    assert!(writer.mutate(&pilot_ctx, Uuid::new_v4(), add).is_err());
+    assert!(writer
+        .mutate(
+            &ctx,
+            Uuid::new_v4(),
+            PilotMutation::Revoke {
+                membership: master_id
+            }
+        )
+        .is_err());
+    let receipt = writer.mutate(&ctx, request, add).unwrap();
+    assert_eq!(receipt.new_scope.policy_revision, 2);
+    assert!(reader_a.memberships(ra.scope).is_err());
+    assert!(writer.mutate(&ctx, Uuid::new_v4(), add).is_err());
+    let reopen = |scope: ScopeKey| {
+        let ra = RackRoute { scope, ..ra };
+        let reg = RouteRegistry::validate(vec![ra, rb]).unwrap();
+        (
+            ShipAuthorityReader::open(&reg, scope, &a).unwrap(),
+            ShipAuthorityWriter::open(&reg, scope, &a).unwrap(),
+        )
+    };
+    let (reader2, writer2) = reopen(receipt.new_scope);
+    let snapshot2 = reader2.memberships(receipt.new_scope).unwrap();
+    let ctx2 = snapshot2.select(master_a).unwrap();
+    assert_eq!(snapshot2.select(new_user).unwrap().role(), ShipRole::Pilot);
+    assert!(snapshot2.revalidate(&ctx).is_err());
+    assert_eq!(
+        writer2.reconcile(&ctx2, request).unwrap(),
+        Some(receipt.intent)
+    );
+    assert!(writer2
+        .reconcile(&snapshot2.select(pilot).unwrap(), request)
+        .is_err());
+    assert!(writer2.reconcile(&ctx2, Uuid::new_v4()).unwrap().is_none());
+    let revoke = writer2
+        .mutate(
+            &ctx2,
+            Uuid::new_v4(),
+            PilotMutation::Revoke { membership: new_id },
+        )
+        .unwrap();
+    let (reader3, writer3) = reopen(revoke.new_scope);
+    let snapshot3 = reader3.memberships(revoke.new_scope).unwrap();
+    let ctx3 = snapshot3.select(master_a).unwrap();
+    assert!(snapshot3.select(new_user).is_err());
+    assert_eq!(
+        writer3.reconcile(&ctx3, revoke.intent.request).unwrap(),
+        Some(revoke.intent)
+    );
+    // A duplicate intent must reject the entire batch, including fence update.
+    let replay_user = Uuid::new_v4();
+    assert!(writer3
+        .mutate(
+            &ctx3,
+            request,
+            PilotMutation::Add {
+                membership: Uuid::new_v4(),
+                user: replay_user
+            }
+        )
+        .is_err());
+    assert!(reader3
+        .memberships(revoke.new_scope)
+        .unwrap()
+        .select(replay_user)
+        .is_err());
+    println!("PASS native durable fence, Master-only pilot add/revoke, intent reconciliation, replay atomic rollback");
+    let user1 = Uuid::new_v4();
+    let user2 = Uuid::new_v4();
+    let w1 = writer3.clone();
+    let w2 = writer3.clone();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let b1 = barrier.clone();
+    let b2 = barrier.clone();
+    let t1 = std::thread::spawn(move || {
+        b1.wait();
+        w1.mutate(
+            &ctx3,
+            Uuid::new_v4(),
+            PilotMutation::Add {
+                membership: Uuid::new_v4(),
+                user: user1,
+            },
+        )
+    });
+    let t2 = std::thread::spawn(move || {
+        b2.wait();
+        w2.mutate(
+            &ctx3,
+            Uuid::new_v4(),
+            PilotMutation::Add {
+                membership: Uuid::new_v4(),
+                user: user2,
+            },
+        )
+    });
+    let a1 = t1.join().unwrap();
+    let a2 = t2.join().unwrap();
+    assert_ne!(
+        a1.is_ok(),
+        a2.is_ok(),
+        "one and only one revision-fenced writer must commit: {a1:?}, {a2:?}"
+    );
+    let winner = a1.or(a2).unwrap();
+    assert_eq!(winner.new_scope.policy_revision, 4);
+    let (reader4, writer4) = reopen(winner.new_scope);
+    let snapshot4 = reader4.memberships(winner.new_scope).unwrap();
+    assert_ne!(
+        snapshot4.select(user1).is_ok(),
+        snapshot4.select(user2).is_ok()
+    );
+    let ctx4 = snapshot4.select(master_a).unwrap();
+    assert_eq!(
+        writer4.reconcile(&ctx4, winner.intent.request).unwrap(),
+        Some(winner.intent)
+    );
+    println!("PASS concurrent native CAS prevents competing same-revision writers");
     run(&bin, &["stop", dbs]);
     assert!(engine.process.take().unwrap().wait().unwrap().success());
     engine.process = Some(
@@ -496,17 +644,47 @@ fn native_ship_membership_snapshot() {
         assert!(Instant::now() < until);
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(reader_a
-        .memberships(ra.scope)
+    assert!(reader4
+        .memberships(winner.new_scope)
         .unwrap()
-        .revalidate(&ctx)
+        .revalidate(&ctx4)
         .is_ok());
-    seed(&a, 3, ship_a, Uuid::new_v4(), "MASTER", "ACTIVE");
-    assert!(reader_a.memberships(ra.scope).is_err());
+    assert_eq!(
+        writer4.reconcile(&ctx4, winner.intent.request).unwrap(),
+        Some(winner.intent)
+    );
+    // Deliberate synthetic fixture corruption: make the original Pilot a second Master.
+    let native = Session::open(&a).unwrap();
+    let table = native.bind(MEMBERSHIP_TABLE).unwrap();
+    let version = match table.read(*Uuid::new_v4().as_bytes(), 3, &[0]).unwrap() {
+        Outcome::Data { version, .. } => version,
+        _ => panic!("missing pilot"),
+    };
+    let mid = pilot_id.to_string();
+    let ship = ship_a.to_string();
+    let uid = pilot.to_string();
+    table
+        .update(
+            *Uuid::new_v4().as_bytes(),
+            3,
+            version,
+            &[
+                ScalarRef::Text(&mid),
+                ScalarRef::Text(&ship),
+                ScalarRef::Text(&uid),
+                ScalarRef::Text("MASTER"),
+                ScalarRef::Text("ACTIVE"),
+                ScalarRef::Integer(2),
+            ],
+        )
+        .unwrap();
+    assert!(reader4.memberships(winner.new_scope).is_err());
     assert!(reader_b
         .memberships(rb.scope)
         .unwrap()
         .select(master_b)
         .is_ok());
-    println!("PASS native restart and duplicate Master fails closed; other Ship unchanged");
+    println!(
+        "PASS native restart, durable intent, duplicate Master denial and other Ship unchanged"
+    );
 }

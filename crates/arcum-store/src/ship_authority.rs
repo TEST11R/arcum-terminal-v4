@@ -1,17 +1,16 @@
-//! MAPT-003 native Ship membership snapshot reader. No writes or runtime admission.
-//! The registry and connection location must come from trusted provisioning.
-//! The pin does not expose column types in the endpoint; qualified provisioning
-//! must create the exact table below. Policy revisions still require durable
-//! authority fencing before a snapshot may authorize execution.
+//! MAPT-003 native Ship membership authority candidate.
+//! A single native table contains the members, a reserved revision/allocator
+//! row and immutable local mutation intents. Intent projection to the canonical
+//! audit scope, custody qualification and runtime integration remain gated.
 use crate::{
     mapper::{Protection, Purpose, RackIdentity, ScopeKey, Visibility},
     route_registry::RouteRegistry,
     StoreError, LIST_LIMIT,
 };
-use arcum_domain::ship::{ShipMembership, ShipMemberships, ShipRole};
+use arcum_domain::ship::{ShipContext, ShipMembership, ShipMemberships, ShipRole};
 use libssdb::client::{
-    decode_matches, Compare, Endpoint, Filter, Operation, Outcome, Profile, Scalar, ScalarRef,
-    Session,
+    decode_matches, decode_scalars, Change, Compare, Endpoint, Filter, Operation, Outcome, Profile,
+    Scalar, ScalarRef, Session,
 };
 use std::{
     path::Path,
@@ -22,14 +21,25 @@ use uuid::Uuid;
 
 pub const MEMBERSHIP_TABLE: &str = "ship-memberships";
 pub const MEMBERSHIP_COLUMNS: &[&str] = &["!text", "text", "text", "text", "text", "integer"];
+pub const FENCE_ID: &str = "@authority-fence-v1";
+const FENCE_ROW: u64 = 1;
 
-/// Deliberately narrow reader for the target MAPT-003 provisioning fixture.
-/// No mixed legacy catalog, unscoped access, session or mutation API.
 #[derive(Clone)]
 pub struct ShipAuthorityReader {
     scope: ScopeKey,
     session: Arc<Session>,
     wake: Arc<Mutex<Vec<Instant>>>,
+}
+struct MemberRow {
+    row: u64,
+    native_version: u64,
+    member: ShipMembership,
+}
+struct Snapshot {
+    fence_version: u64,
+    next_row: u64,
+    members: Vec<MemberRow>,
+    domain: ShipMemberships,
 }
 impl ShipAuthorityReader {
     pub fn open(
@@ -79,10 +89,20 @@ impl ShipAuthorityReader {
             wake: Arc::new(Mutex::new(Vec::new())),
         })
     }
-
-    /// One native bounded match, not a paginated or partial authority snapshot.
-    /// At the bound fail closed even if the result happens to be complete.
-    pub fn memberships(&self, scope: ScopeKey) -> Result<ShipMemberships, StoreError> {
+    fn admit(&self) -> Result<(), StoreError> {
+        let mut calls = self.wake.lock().map_err(|_| StoreError::Denied)?;
+        let now = Instant::now();
+        calls.retain(|at| {
+            now.duration_since(*at)
+                < Duration::from_millis(u64::from(crate::schema::WAKE_WINDOW_MS))
+        });
+        if calls.len() >= crate::schema::WAKE_MAXIMUM as usize {
+            return Err(StoreError::Limit);
+        }
+        calls.push(now);
+        Ok(())
+    }
+    fn snapshot(&self, scope: ScopeKey) -> Result<Snapshot, StoreError> {
         if scope != self.scope {
             return Err(StoreError::Denied);
         }
@@ -90,19 +110,8 @@ impl ShipAuthorityReader {
             .session
             .bind(MEMBERSHIP_TABLE)
             .map_err(|_| StoreError::Contract)?;
-        {
-            let mut calls = self.wake.lock().map_err(|_| StoreError::Denied)?;
-            let now = Instant::now();
-            calls.retain(|at| {
-                now.duration_since(*at)
-                    < Duration::from_millis(u64::from(crate::schema::WAKE_WINDOW_MS))
-            });
-            if calls.len() >= crate::schema::WAKE_MAXIMUM as usize {
-                return Err(StoreError::Limit);
-            }
-            calls.push(now);
-        }
         let ship = scope.tenant.to_string();
+        self.admit()?;
         let rows = match table
             .submit(
                 *Uuid::new_v4().as_bytes(),
@@ -127,15 +136,69 @@ impl ShipAuthorityReader {
         if rows.len() >= usize::from(LIST_LIMIT) {
             return Err(StoreError::Limit);
         }
-        let members = rows
-            .iter()
-            .map(|r| decode_membership(&r.values, scope.tenant))
-            .collect::<Result<Vec<_>, _>>()?;
-        ShipMemberships::validate(scope.tenant, scope.policy_revision, members)
-            .map_err(|_| StoreError::Denied)
+        let mut fence = None;
+        let mut members = Vec::new();
+        for row in rows {
+            if row.version == 0 {
+                return Err(StoreError::Decode);
+            }
+            if row.row == FENCE_ROW {
+                if fence.is_some() {
+                    return Err(StoreError::Decode);
+                }
+                fence = Some((row.version, decode_fence(&row.values, scope)?));
+            } else {
+                if row.row < 2 {
+                    return Err(StoreError::Decode);
+                }
+                members.push(MemberRow {
+                    row: row.row,
+                    native_version: row.version,
+                    member: decode_membership(&row.values, scope.tenant)?,
+                });
+            }
+        }
+        let (fence_version, next_row) = fence.ok_or(StoreError::Denied)?;
+        if members.iter().any(|r| r.row >= next_row) {
+            return Err(StoreError::Decode);
+        }
+        let domain = ShipMemberships::validate(
+            scope.tenant,
+            scope.policy_revision,
+            members.iter().map(|r| r.member.clone()).collect(),
+        )
+        .map_err(|_| StoreError::Denied)?;
+        Ok(Snapshot {
+            fence_version,
+            next_row,
+            members,
+            domain,
+        })
+    }
+    /// One native bounded Match, including the durable fence.
+    pub fn memberships(&self, scope: ScopeKey) -> Result<ShipMemberships, StoreError> {
+        Ok(self.snapshot(scope)?.domain)
     }
 }
-
+fn decode_fence(values: &[Scalar], scope: ScopeKey) -> Result<u64, StoreError> {
+    let [Scalar::Text(id), Scalar::Text(owner), Scalar::Text(next), Scalar::Text(role), Scalar::Text(state), Scalar::Integer(rev)] =
+        values
+    else {
+        return Err(StoreError::Decode);
+    };
+    if id != FENCE_ID || owner != &scope.tenant.to_string() || role != "FENCE" || state != "ACTIVE"
+    {
+        return Err(StoreError::Decode);
+    }
+    if u64::try_from(*rev).ok() != Some(scope.policy_revision) {
+        return Err(StoreError::Denied);
+    }
+    let n = next.parse::<u64>().map_err(|_| StoreError::Decode)?;
+    if n.to_string() != *next || n < 2 || n > u64::from(crate::schema::RECORD_BUDGET) + 1 {
+        return Err(StoreError::Decode);
+    }
+    Ok(n)
+}
 fn decode_membership(values: &[Scalar], ship: Uuid) -> Result<ShipMembership, StoreError> {
     let [Scalar::Text(id), Scalar::Text(owner), Scalar::Text(user), Scalar::Text(role), Scalar::Text(state), Scalar::Integer(revision)] =
         values
@@ -171,6 +234,274 @@ fn decode_membership(values: &[Scalar], ship: Uuid) -> Result<ShipMembership, St
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PilotMutation {
+    Add { membership: Uuid, user: Uuid },
+    Revoke { membership: Uuid },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AuthorityIntent {
+    pub request: Uuid,
+    pub actor: Uuid,
+    pub membership: Uuid,
+    pub user: Uuid,
+    pub added: bool,
+    pub policy_revision: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MembershipReceipt {
+    pub new_scope: ScopeKey,
+    pub intent: AuthorityIntent,
+}
+/// Scoped lab writer. Caller authentication and native credential custody are
+/// external. The writer cannot transfer or revoke the Master. A committed
+/// mutation fences the old scope and context. Never retry unknown commits
+/// automatically; read the immutable intent under current authorized scope.
+#[derive(Clone)]
+pub struct ShipAuthorityWriter(ShipAuthorityReader);
+impl ShipAuthorityWriter {
+    pub fn open(
+        registry: &RouteRegistry,
+        scope: ScopeKey,
+        connection: &Path,
+    ) -> Result<Self, StoreError> {
+        Ok(Self(ShipAuthorityReader::open(
+            registry, scope, connection,
+        )?))
+    }
+    pub fn mutate(
+        &self,
+        context: &ShipContext,
+        request: Uuid,
+        op: PilotMutation,
+    ) -> Result<MembershipReceipt, StoreError> {
+        if request.is_nil() {
+            return Err(StoreError::Denied);
+        }
+        let scope = self.0.scope;
+        let snap = self.0.snapshot(scope)?;
+        snap.domain
+            .require_master(context)
+            .map_err(|_| StoreError::Denied)?;
+        let revision = scope
+            .policy_revision
+            .checked_add(1)
+            .ok_or(StoreError::Limit)?;
+        let revision_i = i64::try_from(revision).map_err(|_| StoreError::Limit)?;
+        let (member, old, added) = match op {
+            PilotMutation::Add { membership, user } => {
+                if membership.is_nil() || user.is_nil() {
+                    return Err(StoreError::Denied);
+                }
+                (
+                    ShipMembership {
+                        id: membership,
+                        user_id: user,
+                        ship_id: scope.tenant,
+                        role: ShipRole::Pilot,
+                        active: true,
+                        revision: 1,
+                    },
+                    None,
+                    true,
+                )
+            }
+            PilotMutation::Revoke { membership } => {
+                let old = snap
+                    .members
+                    .iter()
+                    .find(|r| {
+                        r.member.id == membership
+                            && r.member.role == ShipRole::Pilot
+                            && r.member.active
+                    })
+                    .ok_or(StoreError::Denied)?;
+                let mut member = old.member.clone();
+                member.active = false;
+                member.revision = member.revision.checked_add(1).ok_or(StoreError::Limit)?;
+                (member, Some(old), false)
+            }
+        };
+        let mut proposed: Vec<_> = snap
+            .members
+            .iter()
+            .filter(|r| old.is_none_or(|o| o.row != r.row))
+            .map(|r| r.member.clone())
+            .collect();
+        proposed.push(member.clone());
+        if proposed.len() + 1 >= usize::from(LIST_LIMIT) {
+            return Err(StoreError::Limit);
+        }
+        ShipMemberships::validate(scope.tenant, revision, proposed)
+            .map_err(|_| StoreError::Denied)?;
+        let intent_row = snap
+            .next_row
+            .checked_add(if added { 1 } else { 0 })
+            .ok_or(StoreError::Limit)?;
+        let next = intent_row.checked_add(1).ok_or(StoreError::Limit)?;
+        if intent_row > u64::from(crate::schema::RECORD_BUDGET) {
+            return Err(StoreError::Limit);
+        }
+        let ship = scope.tenant.to_string();
+        let next_text = next.to_string();
+        let id = member.id.to_string();
+        let user = member.user_id.to_string();
+        let actor = context.user_id().to_string();
+        let request_text = format!("@intent/{request}");
+        let intent_scope = format!("@intent/{}", scope.tenant);
+        let target = format!("{id}:{user}");
+        let fence = [
+            ScalarRef::Text(FENCE_ID),
+            ScalarRef::Text(&ship),
+            ScalarRef::Text(&next_text),
+            ScalarRef::Text("FENCE"),
+            ScalarRef::Text("ACTIVE"),
+            ScalarRef::Integer(revision_i),
+        ];
+        let values = [
+            ScalarRef::Text(&id),
+            ScalarRef::Text(&ship),
+            ScalarRef::Text(&user),
+            ScalarRef::Text("PILOT"),
+            ScalarRef::Text(if member.active { "ACTIVE" } else { "REVOKED" }),
+            ScalarRef::Integer(i64::try_from(member.revision).map_err(|_| StoreError::Limit)?),
+        ];
+        let intent = [
+            ScalarRef::Text(&request_text),
+            ScalarRef::Text(&intent_scope),
+            ScalarRef::Text(&actor),
+            ScalarRef::Text(if added { "ADD_PILOT" } else { "REVOKE_PILOT" }),
+            ScalarRef::Text(&target),
+            ScalarRef::Integer(revision_i),
+        ];
+        let change = match old {
+            Some(r) => Change::Update {
+                row: r.row,
+                version: r.native_version,
+                values: &values,
+            },
+            None => Change::Insert {
+                row: snap.next_row,
+                values: &values,
+            },
+        };
+        let changes = [
+            Change::Update {
+                row: FENCE_ROW,
+                version: snap.fence_version,
+                values: &fence,
+            },
+            change,
+            Change::Insert {
+                row: intent_row,
+                values: &intent,
+            },
+        ];
+        let table = self
+            .0
+            .session
+            .bind(MEMBERSHIP_TABLE)
+            .map_err(|_| StoreError::Contract)?;
+        self.0.admit()?;
+        match table.submit(
+            *Uuid::new_v4().as_bytes(),
+            &Operation::Commit { changes: &changes },
+        ) {
+            Ok(Outcome::Committed(_)) => Ok(MembershipReceipt {
+                new_scope: ScopeKey {
+                    policy_revision: revision,
+                    ..scope
+                },
+                intent: AuthorityIntent {
+                    request,
+                    actor: context.user_id(),
+                    membership: member.id,
+                    user: member.user_id,
+                    added,
+                    policy_revision: revision,
+                },
+            }),
+            Err(libssdb::client::Error::Rejected) => Err(StoreError::Conflict),
+            Err(error) => Err(StoreError::Engine(format!(
+                "authority commit not confirmed; reconcile intent before retry: {error}"
+            ))),
+            _ => Err(StoreError::Engine(
+                "authority commit not confirmed; reconcile intent before retry".into(),
+            )),
+        }
+    }
+    pub fn reconcile(
+        &self,
+        context: &ShipContext,
+        request: Uuid,
+    ) -> Result<Option<AuthorityIntent>, StoreError> {
+        if request.is_nil() {
+            return Err(StoreError::Denied);
+        }
+        let scope = self.0.scope;
+        self.0
+            .snapshot(scope)?
+            .domain
+            .require_master(context)
+            .map_err(|_| StoreError::Denied)?;
+        let table = self
+            .0
+            .session
+            .bind(MEMBERSHIP_TABLE)
+            .map_err(|_| StoreError::Contract)?;
+        let id = format!("@intent/{request}");
+        self.0.admit()?;
+        let Some(row) = table
+            .locate(*Uuid::new_v4().as_bytes(), 0, ScalarRef::Text(&id))
+            .map_err(|_| StoreError::Denied)?
+        else {
+            return Ok(None);
+        };
+        self.0.admit()?;
+        let values = match table
+            .read(*Uuid::new_v4().as_bytes(), row, &[0, 1, 2, 3, 4, 5])
+            .map_err(|_| StoreError::Denied)?
+        {
+            Outcome::Data { bytes, .. } => {
+                decode_scalars(&bytes).map_err(|_| StoreError::Decode)?
+            }
+            _ => return Err(StoreError::Decode),
+        };
+        let [Scalar::Text(found), Scalar::Text(owner), Scalar::Text(actor), Scalar::Text(action), Scalar::Text(target), Scalar::Integer(rev)] =
+            values.as_slice()
+        else {
+            return Err(StoreError::Decode);
+        };
+        if found != &id || owner != &format!("@intent/{}", scope.tenant) {
+            return Err(StoreError::Denied);
+        }
+        let added = match action.as_str() {
+            "ADD_PILOT" => true,
+            "REVOKE_PILOT" => false,
+            _ => return Err(StoreError::Decode),
+        };
+        let (membership, user) = target.split_once(':').ok_or(StoreError::Decode)?;
+        let uuid = |s: &str| {
+            Uuid::parse_str(s)
+                .ok()
+                .filter(|x| !x.is_nil())
+                .ok_or(StoreError::Decode)
+        };
+        let policy_revision = u64::try_from(*rev).map_err(|_| StoreError::Decode)?;
+        if policy_revision == 0 || policy_revision > scope.policy_revision {
+            return Err(StoreError::Decode);
+        }
+        Ok(Some(AuthorityIntent {
+            request,
+            actor: uuid(actor)?,
+            membership: uuid(membership)?,
+            user: uuid(user)?,
+            added,
+            policy_revision,
+        }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,5 +532,32 @@ mod tests {
             bad[i] = v;
             assert!(decode_membership(&bad, ship).is_err());
         }
+    }
+    #[test]
+    fn fence_requires_exact_revision_and_bounded_allocator() {
+        let scope = ScopeKey {
+            tenant: Uuid::new_v4(),
+            purpose: Purpose::TenantAuthority,
+            policy_revision: 3,
+        };
+        let mut v = vec![
+            Scalar::Text(FENCE_ID.into()),
+            Scalar::Text(scope.tenant.to_string()),
+            Scalar::Text("5".into()),
+            Scalar::Text("FENCE".into()),
+            Scalar::Text("ACTIVE".into()),
+            Scalar::Integer(3),
+        ];
+        assert_eq!(decode_fence(&v, scope).unwrap(), 5);
+        assert!(decode_fence(
+            &v,
+            ScopeKey {
+                policy_revision: 2,
+                ..scope
+            }
+        )
+        .is_err());
+        v[2] = Scalar::Text("0005".into());
+        assert!(decode_fence(&v, scope).is_err());
     }
 }

@@ -1,0 +1,24 @@
+   Compiling arcum-control v0.1.0 (/mnt/arcum-lab/arcum-terminal-v4/native-010/source/crates/arcum-control)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.79s
+     Running tests/mcp_stdio_live.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/mcp_stdio_live-1e81dce7cbfdf628)
+
+running 1 test
+test subprocess_uses_live_tenant_session_and_real_directory ... /mnt/arcum-lab/arcum-terminal-v4/native-010/tmp/arcum-mcp-1401627/apps/arcum-terminal/connection
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+15
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 67.57s
+

@@ -4,7 +4,7 @@
   "branch": "main",
   "entrypoint": "AGENTS.md",
   "continuation": "checkpoints/LATEST.md",
-  "current_checkpoint": "checkpoints/V4-010-native-ship-authority.md",
+  "current_checkpoint": "checkpoints/V4-011-native-authority-fence.md",
   "canonical_architecture": [
     "docs/ARCHITECTURE.md",
     "docs/SEMI-SWITCH-MAPPER.md",
@@ -33,7 +33,7 @@
   ],
   "one_common_libssdb": true,
   "legacy_runtime": "compatibility only; no migration",
-  "historical_checkpoint_revision": "5bc1c7fa532d023a596b36db73b1029b899df07d",
+  "historical_checkpoint_revision": "67d81dd520ba1eedc0fe9983ef09e46a69c7e98e",
   "historical_evidence": "checkpoints/evidence/",
   "historical_design_authoritative": false,
   "inventory_model": {

@@ -1,0 +1,22 @@
+   Compiling arcum-store v0.1.0 (/mnt/arcum-lab/arcum-terminal-v4/native-012/source/crates/arcum-store)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 29.64s
+     Running tests/mapper_live.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/mapper_live-2ee4021bec338538)
+
+running 1 test
+test native_ship_membership_snapshot ... PASS native durable fence, Master-only pilot add/revoke, intent reconciliation, replay atomic rollback
+
+thread 'native_ship_membership_snapshot' panicked at crates/arcum-store/tests/mapper_live.rs:613:5:
+assertion `left != right` failed: one and only one revision-fenced writer must commit
+  left: false
+ right: false
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    native_ship_membership_snapshot
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 95.54s
+
+error: test failed, to rerun pass `-p arcum-store --test mapper_live`

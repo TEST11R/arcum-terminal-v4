@@ -1,0 +1,79 @@
+   Compiling arcum-control v0.1.0 (/mnt/arcum-lab/arcum-terminal-v4/native-010/source/crates/arcum-control)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 41s
+     Running tests/live.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/live-6309dad33f137cc1)
+
+running 3 tests
+test invoice_stays_unpaid_and_staged_file_restores ... /mnt/arcum-lab/arcum-terminal-v4/native-010/tmp/arcum-ssdb-bill-1398889/db/apps/arcum-terminal/connection
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+15
+FAILED
+test operations_cover_files_fleet_modules_and_upgrade_journal ... /mnt/arcum-lab/arcum-terminal-v4/native-010/tmp/arcum-ssdb-work-1398889/db/apps/arcum-terminal/connection
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+15
+FAILED
+test panels_persist_tenants_and_reject_cross_tenant_servers ... /mnt/arcum-lab/arcum-terminal-v4/native-010/tmp/arcum-ssdb-http-1398889/db/apps/arcum-terminal/connection
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+15
+ok
+
+failures:
+
+---- invoice_stays_unpaid_and_staged_file_restores stdout ----
+
+thread 'invoice_stays_unpaid_and_staged_file_restores' panicked at crates/arcum-control/tests/live.rs:657:5:
+assertion `left == right` failed: {"error":"ssdb-unavailable"}
+  left: 503
+ right: 200
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- operations_cover_files_fleet_modules_and_upgrade_journal stdout ----
+
+thread 'operations_cover_files_fleet_modules_and_upgrade_journal' panicked at crates/arcum-control/tests/live.rs:283:5:
+assertion `left == right` failed: {"error":"ssdb-unavailable"}
+  left: 503
+ right: 200
+
+
+failures:
+    invoice_stays_unpaid_and_staged_file_restores
+    operations_cover_files_fleet_modules_and_upgrade_journal
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 440.62s
+
+error: test failed, to rerun pass `-p arcum-control --test live`

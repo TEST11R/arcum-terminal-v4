@@ -78,3 +78,5 @@ This is a development checkpoint, not a release.
 - V4-005: added exact Git-bundle source importer, locked registry and pinned libssdb directory-source preparation, and --vendor local build mode. Seventeen new fixture tests passed (44 total); actual Cargo and SSDB execution remain blocked by unavailable source/toolchain archives.
 
 - V4-010: integrate V4-009 parallel history and native Ubuntu 24.04 test evidence. Add native typed scoped Ship membership snapshot reader and native fixture. No migration, writes, paid operations, or production release. Legacy store transport failure retained.
+
+- V4-011: native durable policy fence and Master-only Pilot mutation with atomic same-table intent, reconciliation and stale-scope denial. Actual Ubuntu 24 store/fixture passed on rerun; full V4-010 workspace, six-binary signed staging and two native staged tests verified. MAP-01 native profile matrix verified on both Ubuntu targets. Legacy integration failures remain; no target deployment.

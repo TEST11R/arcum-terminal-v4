@@ -41,7 +41,7 @@
     {
       "id": "V4-M00",
       "name": "Build laboratory",
-      "status": "PARTIAL",
+      "status": "VERIFIED",
       "exit_evidence": "Complete authenticated source and toolchain import; run Rust/Cargo version checks, offline locked build, unit tests and native smoke; retain logs.",
       "canonical_gates": []
     },
@@ -149,7 +149,7 @@
       ]
     }
   ],
-  "native_gates_verified_v4": 0,
+  "native_gates_verified_v4": 1,
   "synthetic_tests_passed": 53,
   "production": false,
   "native_evidence": {
@@ -162,6 +162,39 @@
     "source_blobs_matched": 186,
     "engine_build_input_blobs_matched": 187,
     "runtime_wired": false,
-    "full_pipeline_qualified": false
+    "full_pipeline_qualified": false,
+    "v4_010_workspace_passed": 108,
+    "v4_010_actual_bins_built": 6,
+    "v4_010_signed_stage_verified": true,
+    "v4_010_staged_mapper_passed": 2,
+    "legacy_control_live_passed": 1,
+    "legacy_control_live_failed": 2,
+    "legacy_mcp_live_passed": 1,
+    "legacy_connector_live_passed": 1,
+    "ubuntu_26_04": {
+      "runtime_blobs_matched": 60,
+      "engine_build_input_blobs_matched": 187,
+      "v4_010_focused_unit_passed": 49,
+      "v4_010_mapper_and_membership_passed": 2,
+      "legacy_store_first_exit": 101,
+      "legacy_store_short_socket_qualified": false
+    }
+  },
+  "verified_native_gate_ids": [
+    "MAP-01"
+  ],
+  "ship_membership_writer": {
+    "source": "crates/arcum-store/src/ship_authority.rs",
+    "master_only": true,
+    "pilot_add_revoke": true,
+    "master_transfer": false,
+    "same_table_atomic_changes": 3,
+    "local_intent_reconciliation": true,
+    "canonical_audit_projection": false,
+    "runtime_wired": false,
+    "ubuntu_24_04_store_unit_passed": 10,
+    "ubuntu_24_04_live_rerun_passed": 1,
+    "first_concurrent_live_exit": 101,
+    "cross_process_qualified": false
   }
 }

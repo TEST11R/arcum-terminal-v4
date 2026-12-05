@@ -39,3 +39,5 @@ V4-004: exact operation lease verifier source candidate in crates/arcum-domain/s
 V4-005: installers/import_source.py and installers/prepare_vendor.py, build-local.sh --vendor; 44 local fixture tests passed. Actual source/toolchain/cache transfer and Cargo acceptance still unverified. Exact pins and all 33 canonical gates unchanged.
 
 V4-010: owner-authorized VPS laboratory permitted. Native Ship membership snapshot adapter tested (one bounded native Match; complete domain validation). No writer, runtime authorization or full gate closure. See current checkpoint.
+
+V4-011: native membership fence, Master-only Pilot add/revoke, same-table atomic intent and stale revision denial; actual Ubuntu 24 fixture pass on isolated rerun. M00 build readiness and MAP-01 profile matrix verified. Target runtime still gated.

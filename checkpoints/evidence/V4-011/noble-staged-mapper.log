@@ -1,0 +1,26 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.02s
+     Running tests/mapper_live.rs (/mnt/arcum-lab/arcum-terminal-v4/native-011/target/debug/deps/mapper_live-2ee4021bec338538)
+
+running 2 tests
+test native_profile_and_tenant_rack_boundary ... PASS provision tenant-a profile private
+PASS provision tenant-b profile private
+PASS provision catalog profile public
+PASS provision critical profile vault
+PASS unsupported profile shared refused
+PASS unsupported profile protected refused
+PASS unsupported profile standard refused
+PASS unsupported profile critical refused
+PASS GRID, changed wake pin and reference column refused
+PASS VAULT ordinary mapper/client denied; no listener
+PASS PUBLIC native write/read; not a tenant route
+PASS trusted registry denies physical RACK alias
+PASS tenant mapper scope, route pin, stale locator and unsupported protection gates
+PASS direct foreign-RACK read/write with tenant A signer rejected
+PASS restart retained registration and scoped identity
+ok
+test native_ship_membership_snapshot ... PASS persisted Master/Pilot scoped snapshot and wrong-RACK/stale scope rejection
+PASS native restart and duplicate Master fails closed; other Ship unchanged
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 88.79s
+

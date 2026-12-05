@@ -64,3 +64,9 @@ Added Git-bundle import and lock-checked directory source preparation for crates
 ## V4-010 — native Ship authority
 
 Parallel V4-009 consolidated into main. Ubuntu 24.04 workspace: 107 passed; native Mapper passed; 53 installer tests passed. Added tested native read-only MAPT-003 membership snapshot adapter (9 store unit tests, 1 new native fixture); the physical label is ship-memberships. The legacy store live projection page failed with transport EAGAIN; remaining runtime and integration qualification stays open. VPS laboratories now authorized; no GitHub Actions or deployed service changes.
+
+## V4-011 — durable native membership fencing and verified build
+
+V4-010 on Ubuntu 24.04: 108 full workspace unit tests, compiled five Terminal bins plus existing pinned engine, actual signed bundle pack/verify/stage/verify-stage and byte comparison passed; two live tests with staged SSDB passed. Legacy baseline MCP and connector live passed; control 1/3 passed, two failed with HTTP 503 ssdb-unavailable; legacy store failed EAGAIN. Ubuntu 26.04 V4-010: 60/60 runtime blobs and 187/187 engine build inputs matched, 49 focused unit tests and two real Mapper/membership tests passed with pinned release engine; initial legacy store failed listener startup (112-byte socket path), fresh shortened-path rerun not yet qualified. V4-011 Ubuntu 24.04: 10 store unit tests and one real fenced membership fixture passed on rerun; first concurrent run had no confirmed winner, retained. No cross-process stress or production authority wiring.
+
+The new scoped writer admits only Pilot add/revoke by a fresh authenticated Master context. Its three native changes are one same-table atomic commit: fence revision/allocator, membership and intent. First concurrent failure retained; isolated rerun verified one winner. No runtime cutover, payment, CRITICAL activation or production release.

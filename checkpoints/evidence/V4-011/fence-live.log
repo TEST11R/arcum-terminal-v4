@@ -1,0 +1,12 @@
+   Compiling arcum-store v0.1.0 (/mnt/arcum-lab/arcum-terminal-v4/native-012/source/crates/arcum-store)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.45s
+     Running tests/mapper_live.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/mapper_live-2ee4021bec338538)
+
+running 1 test
+test native_ship_membership_snapshot ... PASS native durable fence, Master-only pilot add/revoke, intent reconciliation, replay atomic rollback
+PASS concurrent native CAS prevents competing same-revision writers
+PASS native restart, durable intent, duplicate Master denial and other Ship unchanged
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 84.23s
+
