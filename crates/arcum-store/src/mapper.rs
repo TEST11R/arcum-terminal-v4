@@ -37,6 +37,9 @@ pub enum Purpose {
     SharedResource,
     Audit,
     TenantCritical,
+    ShipCommercial,
+    ProviderCapacity,
+    PlatformAccounting,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ScopeKey {

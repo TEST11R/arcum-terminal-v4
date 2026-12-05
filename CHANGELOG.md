@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add separate native commercial lab RACK adapters for immutable Ship acquisition intents, provider capacity holds and append-only balanced accounting. No live money movement or cross-scope atomicity claim.
+
 - Add type-specific native Inventory workspaces, grant-filtered operation discovery, bounded filesystem metadata/directory preview and plasma Bridge navigation.
 
 - Require exact versioned Inventory type for native tool admission and connector execution; distinguish typed resource operations from Marketplace, platform Administration and installer lifecycle.

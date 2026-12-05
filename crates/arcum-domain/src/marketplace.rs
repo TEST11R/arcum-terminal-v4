@@ -7,14 +7,22 @@ use crate::{
     execution_authority::operation_digest,
     ship::{ShipContext, ShipMemberships},
 };
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Term {
     Hourly,
     Monthly,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "[u8; 3]")]
 pub struct Currency([u8; 3]);
+impl TryFrom<[u8; 3]> for Currency {
+    type Error = &'static str;
+    fn try_from(code: [u8; 3]) -> Result<Self, Self::Error> {
+        Self::new(code).map_err(|_| "invalid currency")
+    }
+}
 impl Currency {
     pub fn new(code: [u8; 3]) -> Result<Self, Error> {
         if code.iter().all(|b| b.is_ascii_uppercase()) {
@@ -27,7 +35,8 @@ impl Currency {
         self.0
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Offer {
     pub id: Uuid,
     pub provider: Uuid,
@@ -45,7 +54,8 @@ pub struct Offer {
     pub verified_until: u64,
     pub active: bool,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Quote {
     pub id: Uuid,
     pub ship: Uuid,
@@ -181,7 +191,8 @@ pub fn quote(
         terms_digest: operation_digest(&b),
     })
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SpendingGrant {
     pub id: Uuid,
     pub ship: Uuid,
@@ -194,7 +205,8 @@ pub struct SpendingGrant {
     pub revision: u64,
     pub active: bool,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Budget {
     pub id: Uuid,
     pub ship: Uuid,
@@ -214,7 +226,7 @@ pub struct Capacity {
     pub revision: u64,
     pub holds: Vec<Hold>,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OrderState {
     Reserved,
     Submitted,
@@ -225,7 +237,8 @@ pub enum OrderState {
     ReleaseUnknown,
     Released,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Order {
     pub id: Uuid,
     pub reservation: Uuid,
@@ -407,7 +420,8 @@ pub fn mark_unknown(order: &Order, expected: u64) -> Result<Order, Error> {
     };
     revise(order, expected, state)
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct VerifiedAllocation {
     pub id: Uuid,
     pub order: Uuid,

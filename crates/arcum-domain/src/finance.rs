@@ -5,6 +5,7 @@ use crate::{
     economy::{check_posting, Entry},
     marketplace::Currency,
 };
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -18,7 +19,7 @@ pub enum Error {
     State,
     Unknown,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AccountKind {
     CustomerFunds,
     ProviderPayable,
@@ -27,7 +28,8 @@ pub enum AccountKind {
     ProcessorClearing,
     DisputeHold,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Account {
     pub id: Uuid,
     pub owner_scope: Uuid,
@@ -35,7 +37,7 @@ pub struct Account {
     pub kind: AccountKind,
     pub active: bool,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PostingKind {
     Charge,
     Credit,
@@ -45,14 +47,16 @@ pub enum PostingKind {
     ReleaseHold,
     Correction,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Line {
     pub id: Uuid,
     pub account: Uuid,
     pub debit_minor: u64,
     pub credit_minor: u64,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Transaction {
     pub id: Uuid,
     pub scope: Uuid,
@@ -66,7 +70,8 @@ pub struct Transaction {
     pub posted_at: u64,
     pub lines: Vec<Line>,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PostingGrant {
     pub id: Uuid,
     pub actor: Uuid,
@@ -202,7 +207,7 @@ pub fn post(
         transaction: tx,
     })
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ReviewState {
     Open,
     UnderReview,
@@ -211,7 +216,8 @@ pub enum ReviewState {
     Appealed,
     Resolved,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Dispute {
     pub id: Uuid,
     pub claimant_scope: Uuid,
@@ -305,7 +311,7 @@ pub fn appeal(
     next.revision = expected.checked_add(1).ok_or(Error::Overflow)?;
     Ok(next)
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SettlementState {
     Proposed,
     Approved,
@@ -314,7 +320,8 @@ pub enum SettlementState {
     Confirmed,
     Failed,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Settlement {
     pub id: Uuid,
     pub provider_ship: Uuid,
@@ -328,7 +335,8 @@ pub struct Settlement {
     pub state: SettlementState,
     pub revision: u64,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SettlementApproval {
     pub actor: Uuid,
     pub settlement: Uuid,

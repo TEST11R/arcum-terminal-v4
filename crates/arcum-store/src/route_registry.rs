@@ -10,6 +10,13 @@ pub struct RouteRegistry {
 }
 impl RouteRegistry {
     pub fn validate(routes: Vec<RackRoute>) -> Result<Self, StoreError> {
+        Self::validate_inner(routes, false)
+    }
+    /// Explicit lab-only commercial routes; the default registry stays gated.
+    pub fn validate_commercial_lab(routes: Vec<RackRoute>) -> Result<Self, StoreError> {
+        Self::validate_inner(routes, true)
+    }
+    fn validate_inner(routes: Vec<RackRoute>, commercial: bool) -> Result<Self, StoreError> {
         if routes.is_empty() {
             return Err(StoreError::Denied);
         }
@@ -17,7 +24,14 @@ impl RouteRegistry {
             // At the pinned engine only the tested registration route is admitted.
             if r.scope.tenant.is_nil()
                 || r.scope.policy_revision == 0
-                || r.scope.purpose != Purpose::TenantAuthority
+                || !(r.scope.purpose == Purpose::TenantAuthority
+                    || commercial
+                        && matches!(
+                            r.scope.purpose,
+                            Purpose::ShipCommercial
+                                | Purpose::ProviderCapacity
+                                | Purpose::PlatformAccounting
+                        ))
                 || r.visibility != Visibility::Private
                 || r.protection != Protection::Protected
                 || r.identity.building == [0; 16]
