@@ -56,3 +56,7 @@ See [delivery milestones](docs/V4-MILESTONES.md). All 33 canonical acceptance ga
 ## V4-004 — exact operation lease candidate
 
 `crates/arcum-domain/src/execution_authority.rs` defines fixed-width domain-separated Ed25519 lease verification against current trusted bindings, including Ship, actor, membership/delegation, grants, revisions, connector, typed tool/adapter, operation digest and job. Mode, expiry and read-only ceilings are checked; a five-minute absolute lease ceiling is a conservative candidate default. Five Rust tests are written but not compiled or run. No runtime wiring, replay protection, durable admission or acceptance closure. The local sandbox is still missing Cargo/Rust and real dependency archives; the 27 existing installer tests passed again.
+
+## V4-005 — Offline exact source and dependency preparation
+
+Added Git-bundle import and lock-checked directory source preparation for crates.io packages and the exact committed libssdb tree. The local build runner accepts `--vendor VENDOR_DIR` and checks source revision, lock hashes and generated configuration. All 44 local tests passed, including 17 new Git and dependency fixtures; the runner's shell syntax and missing-Cargo refusal were checked. The actual private source bundles and toolchain/cache archives have not arrived in the sandbox, so Cargo source replacement and real native builds remain unverified. See [offline build guide](installers/README.md#offline-source-and-directory-sources-v4-005).

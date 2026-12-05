@@ -354,7 +354,7 @@
       "command": "python3 installers/install.py BUNDLE PREFIX MANIFEST_SHA256",
       "mode": "lab-only staging",
       "services_started": false,
-      "fixture_tests_passed": 27,
+      "fixture_tests_passed": 44,
       "release_ready": false,
       "signed_lab_bundle": {
         "pack": "python3 installers/bundle.py pack BINARY_DIR DESTINATION SIGNING_KEY",
@@ -366,7 +366,7 @@
     },
     "inherited_evidence_only": true,
     "local_build": {
-      "command": "sh scripts/build-local.sh V4_CHECKOUT ENGINE_CHECKOUT LAB_DIR [--fetch]",
+      "command": "sh scripts/build-local.sh V4_CHECKOUT ENGINE_CHECKOUT LAB_DIR [--fetch | --vendor VENDOR_DIR]",
       "syntax_checked": true,
       "full_pipeline_run": false,
       "missing_cargo_exit": 2,
@@ -392,6 +392,15 @@
       "candidate_max_lease_seconds": 300,
       "rust_tests_written": 5,
       "rust_tests_run": 0
+    },
+    "offline_source": {
+      "importer": "installers/import_source.py",
+      "vendor": "installers/prepare_vendor.py",
+      "source_fixture_tests": 9,
+      "vendor_fixture_tests": 8,
+      "actual_sources_imported": false,
+      "cargo_source_replacement_verified": false,
+      "lockfiles_modified": false
     }
   }
 }

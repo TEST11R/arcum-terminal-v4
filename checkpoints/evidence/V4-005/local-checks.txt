@@ -1,0 +1,9 @@
+Local Debian 13 x86_64. No Rust/Cargo executable on PATH; local transfer/toolchain/cargo-home empty. curl: (6) Could not resolve host: static.rust-lang.org
+Command: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
+Ran 44 tests in 1.036s
+OK
+Exit: 0
+New source import: 9 real Git fixture tests. New vendor preparation: 8 synthetic locked crate/Git fixture tests. Shell syntax: sh -n scripts/build-local.sh, exit 0.
+Build preflight: missing required local tool: cargo
+exit=2
+Actual Cargo/native/docs pipeline: not run. No VPS or GitHub Actions.

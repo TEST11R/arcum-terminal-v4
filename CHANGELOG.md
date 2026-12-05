@@ -66,3 +66,5 @@ This is a development checkpoint, not a release.
 - V4-003: fixed delivery ledger for all 33 canonical gates across ten workstreams; added offline Rust/Cargo archive importer and nine local synthetic tests (27 total passing). No native gate closure; actual archive transfer and compilation remain blocked.
 
 - V4-004: added exact operation lease verification source and five unrun Rust tests for MAP-07/MCP-01–04; no durable replay admission or runtime integration. 27 existing local installer tests rerun successfully. Actual Rust build remains blocked.
+
+- V4-005: added exact Git-bundle source importer, locked registry and pinned libssdb directory-source preparation, and --vendor local build mode. Seventeen new fixture tests passed (44 total); actual Cargo and SSDB execution remain blocked by unavailable source/toolchain archives.

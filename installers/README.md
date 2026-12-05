@@ -36,3 +36,21 @@ Requires Python 3.12+ with tarfile data filter and zstd. Use independently authe
     python3 installers/import_dependencies.py TOOLCHAIN_ZST TOOLCHAIN_SHA256 CACHE_ZST CACHE_SHA256 FRESH_PREFIX
 
 After authenticating actual archive origins and importing, add FRESH_PREFIX/toolchain/1.89.0-x86_64-unknown-linux-gnu/bin to PATH, verify rustc/cargo --version, and use FRESH_PREFIX as the existing LAB_DIR for build-local.sh. Independently obtain full clean V4 and exact SSDB-GRID source checkouts and populate the pinned Cargo Git dependency using an authorized offline source transfer; the public registry archives do not include private Git source or credentials. Check all locked dependencies and host libraries with actual builds. Never run fixture binaries or infer a usable compiler from the staging tests.
+
+## Offline source and directory sources (V4-005)
+
+Use independently authenticated SHA-256 values and exact revisions for self-contained Git bundles of V4 and the pinned SSDB-GRID repository. Keep private repository bundles in an authorized private transfer channel; do not put them into public arc-installers. The bundle must advertise the expected commit (for example, prepare the bundle from a trusted complete checkout with that commit checked out using `git bundle create /private/path/source.bundle HEAD`). No submodule fetching or credential transfer. The importer uses clean detached Git checkouts and rejects missing locks or a mismatched SSDB pin.
+
+    python3 installers/import_source.py V4_BUNDLE V4_SHA256 V4_REV ENGINE_BUNDLE ENGINE_SHA256 ENGINE_REV FRESH_SOURCE_PREFIX
+
+After the Rust/cache archive import from the preceding section, prepare locked local directory sources:
+
+    python3 installers/prepare_vendor.py FRESH_SOURCE_PREFIX/v4 FRESH_SOURCE_PREFIX/ssdb-grid CRATE_CACHE_DIR FRESH_VENDOR_DIR
+
+CRATE_CACHE_DIR is the extracted registry/cache/index.crates.io-1949cf8c6b5b557f directory, not its parent. Both authenticated lockfiles are used; every required registry archive is checked against its locked SHA-256 and unpacked with path/type/size bounds. The pinned libssdb tree is exported from the exact engine commit. The tool writes Cargo directory-source checksum metadata, config.toml, and a manifest binding both source revisions and both lockfile hashes. No manifests or lockfiles are changed. Refuses missing or unsupported dependencies, dirty source, and existing destinations. Keep all source and vendor directories under operator control; the generated config uses absolute paths. Do not edit or relocate vendor output; regenerate instead. Cargo directory source format is based on the official Cargo source replacement contract, but actual Cargo acceptance of this output has not yet been tested in this sandbox.
+
+After verifying the real compiler, run the full local pipeline:
+
+    sh FRESH_SOURCE_PREFIX/v4/scripts/build-local.sh FRESH_SOURCE_PREFIX/v4 FRESH_SOURCE_PREFIX/ssdb-grid LAB_DIR --vendor FRESH_VENDOR_DIR
+
+`--vendor` is mutually exclusive with `--fetch`; the runner checks the vendor manifest/config against exact clean checkouts and invokes Cargo with `--locked --offline` and the generated config. It does not replace host toolchain prerequisites or prove that all build scripts are offline. 17 new fixture tests passed (44 total), including real local Git bundles and synthetic locked crate archives. The actual V4 and SSDB bundles/cache/compiler remain absent from the sandbox. No native build, service activation or release qualification was obtained.

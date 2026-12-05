@@ -310,3 +310,7 @@ See [milestone ledger](V4-MILESTONES.md) and [offline import](../installers/READ
 ## V4-004 internal exact-lease candidate
 
 `execution_authority::{Binding, Lease, CurrentAuthority, verify_exact_lease}` is an internal source candidate, not a network API. Uses fixed-width domain-separated bytes, Ed25519 strict verification and SHA-256 operation digest; exact current scope/generation/grant/tool/adapter/parameter binding, half-open time interval and operating-mode ceiling. Trusted current authority must be independently assembled and revalidated; do not accept caller-supplied snapshots. A 300-second maximum candidate lease TTL may be narrowed by policy. Verification does not consume nonce, audit, reserve concurrency, execute a tool, or revoke running work. Atomic durable admission and actual connector fencing must be implemented and tested before wiring; five Rust tests are unrun. Existing API and storage unchanged.
+
+## V4-005 offline source preparation
+
+See [installer guide](../installers/README.md#offline-source-and-directory-sources-v4-005). The two new Python tools materialize exact Git bundle commits and lock-checked directory sources including the pinned libssdb tree. Local build runner supports --vendor VENDOR_DIR. 44 fixture tests pass, not native or Cargo source-replacement qualification; the actual private source bundles and compiler are unavailable locally. No runtime API, schema, or engine pin change.

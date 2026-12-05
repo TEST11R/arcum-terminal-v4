@@ -26,3 +26,5 @@ This is a work allocation ledger subordinate to the canonical architecture and m
 Current results: 27/27 synthetic installer/import tests pass locally; Rust and native gates have no new V4 acceptance evidence. Current repository source is authoritative; the local workspace currently holds only eight source/test/runner files. No full build, full docs verification or complete source import has occurred.
 
 V4-004: M03/M04 source progress — exact lease verifier candidate added; five unrun Rust tests. No new qualification. M00 still blocked (empty local transfer directory, no Rust/Cargo, DNS resolution failure); nine local source/test/runner files and no full checkout. 27 existing fixture tests rerun. All fixed exit requirements remain unchanged.
+
+V4-005: M00 offline source/dependency preparation implemented and fixture-tested; M00 remains blocked by actual transfer/compiler. 44/44 local tests pass (17 new). Cargo acceptance, native build and all original gates remain unverified in V4. No acceptance requirements altered.

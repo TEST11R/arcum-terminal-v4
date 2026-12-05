@@ -130,3 +130,7 @@ Use [V4 delivery milestones](docs/V4-MILESTONES.md) and the [machine ledger](doc
 ## Completion-driven operation
 
 The objective is the complete qualified V4 application, not another numbered checkpoint. Continue all safely executable implementation and test work in substantial batches; checkpoints exist for coordination and recovery, not to replace implementation. Do not repeatedly request instructions for already-authorized work. Preserve the fixed gates and report real environmental blockers, not invented acceptance. Local-only development and no GitHub Actions remain mandatory. V4-004 adds an unwired exact-lease verifier candidate, requiring trusted current authority and atomic durable nonce/revision/audit admission before any execution. Never treat its successful signature check as an execution grant.
+
+## V4-005 offline source and dependency operation
+
+Use independently authenticated Git bundles, exact commit IDs and checksums through installers/import_source.py; keep private repository bundles private. Prepare locked local directory sources with installers/prepare_vendor.py and invoke scripts/build-local.sh with --vendor VENDOR_DIR. This route must preserve both Cargo.lock files and the exact SSDB pin. The generated vendor directory is trusted local build input, not a production artifact. Regenerate it for a changed checkout or lock. Fixture tests prove the preparation and refusal behavior, not actual Cargo acceptance; full locked offline compilation is required before claiming the build environment ready.

@@ -36,3 +36,5 @@ V4-002: 18/18 local synthetic installer tests passed, signed lab bundle verified
 V4-003: delivery ledger checked against all 33 canonical gate IDs (each exactly once). Added offline dependency importer; 27/27 synthetic tests passed. No native build or new gate closure. [Evidence](../checkpoints/evidence/V4-003/).
 
 V4-004: local exact-lease source authored and Git blob matched; five Rust tests unrun, 27 existing installer tests pass. No native gates closed. [Evidence](../checkpoints/evidence/V4-004/).
+
+V4-005: 44/44 local tests pass (nine new Git bundle fixtures, eight new vendor fixtures). Local source/engine/compiler still absent; full build and docs verification not run. No new native acceptance credit. [Evidence](../checkpoints/evidence/V4-005/).
