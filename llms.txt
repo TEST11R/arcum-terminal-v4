@@ -31,3 +31,5 @@ MAP-011: provider Ship, independent verification, immutable contract, reservatio
 V4-001: local sandbox only; no VPS or GitHub Actions. Economy candidates not compiled; installer staging only, nine fixture tests passed. See installers/README.md and current checkpoint. All existing acceptance gates remain in force.
 
 V4-002: local build runner scripts/build-local.sh; signed lab bundle producer/verifier installers/bundle.py. 18 installer fixture tests passed; Rust/native build stopped before compilation (cargo absent). No VPS, GitHub Actions, or new runtime qualification.
+
+V4-003: docs/V4-MILESTONES.md and docs/reference/v4-milestones.json are the delivery ledger. All 33 inherited gate IDs assigned once; no new native gate credit. Offline dependency importer and 27 fixture tests, actual archives still pending local transfer.

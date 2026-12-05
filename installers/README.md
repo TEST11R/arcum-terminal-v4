@@ -28,3 +28,11 @@ Given a trusted local build output directory and a separately managed Ed25519 si
     python3 installers/bundle.py stage /path/to/new-bundle /path/to/fresh-prefix /path/to/trusted-public-key.pem
 
 The public key must be independently authenticated, not supplied by the bundle. Manifest bytes are signed; every binary is checked against signed hashes before staging. The manifest describes lab-only bytes, not proof of binary provenance or platform compatibility. Do not sign untrusted build output. No service starts or data migrations. Signing keys must remain separate from bundles and source. Crash recovery, automatic native provisioning, OS/architecture checks, upgrades and production signing/custody remain open. The 18 local tests use synthetic executable fixtures, not real SSDB binaries. The build runner syntax and missing-Cargo refusal were tested; its full pipeline was not executed here.
+
+## Offline dependency import (V4-003)
+
+Requires Python 3.12+ with tarfile data filter and zstd. Use independently authenticated SHA-256 digests, a trusted fresh prefix parent and the specific Linux x86_64 Rust 1.89.0 and registry cache archive layouts. No root, package-manager mutation or network access required. The importer copies and verifies compressed inputs, bounds decompression, restricts archive roots, rejects special/duplicate/traversal entries and uses the Python data extraction filter. The resulting toolchain and cargo-home are staged together; no executables are run. The actual prepared archives have not yet been imported or tested in the sandbox. This is dependency bootstrap, not a release installer.
+
+    python3 installers/import_dependencies.py TOOLCHAIN_ZST TOOLCHAIN_SHA256 CACHE_ZST CACHE_SHA256 FRESH_PREFIX
+
+After authenticating actual archive origins and importing, add FRESH_PREFIX/toolchain/1.89.0-x86_64-unknown-linux-gnu/bin to PATH, verify rustc/cargo --version, and use FRESH_PREFIX as the existing LAB_DIR for build-local.sh. Independently obtain full clean V4 and exact SSDB-GRID source checkouts and populate the pinned Cargo Git dependency using an authorized offline source transfer; the public registry archives do not include private Git source or credentials. Check all locked dependencies and host libraries with actual builds. Never run fixture binaries or infer a usable compiler from the staging tests.

@@ -4,7 +4,7 @@
   "branch": "main",
   "entrypoint": "AGENTS.md",
   "continuation": "checkpoints/LATEST.md",
-  "current_checkpoint": "checkpoints/V4-002-local-build-bundle.md",
+  "current_checkpoint": "checkpoints/V4-003-milestones-offline-import.md",
   "canonical_architecture": [
     "docs/ARCHITECTURE.md",
     "docs/SEMI-SWITCH-MAPPER.md",
@@ -33,7 +33,7 @@
   ],
   "one_common_libssdb": true,
   "legacy_runtime": "compatibility only; no migration",
-  "historical_checkpoint_revision": "717f404c30665e1868ca719010d41128c576782a",
+  "historical_checkpoint_revision": "673faf4ae19eba601395f7eb7a8d392fddd09219",
   "historical_evidence": "checkpoints/evidence/",
   "historical_design_authoritative": false,
   "inventory_model": {
@@ -147,5 +147,10 @@
     "repository": "TEST11R/arcum-terminal-v3",
     "revision": "458187d3cecec51501366f0b9281d8b391fcd4e8",
     "imported_blob_count": 157
+  },
+  "delivery_milestones": {
+    "document": "docs/V4-MILESTONES.md",
+    "registry": "docs/reference/v4-milestones.json",
+    "canonical_gates": 33
   }
 }

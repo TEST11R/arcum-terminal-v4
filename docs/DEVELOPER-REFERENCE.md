@@ -302,3 +302,7 @@ See [installer guide](../installers/README.md). Command: `python3 installers/ins
 ## V4-002 local build and signed staging
 
 See [installer guide](../installers/README.md) for the local locked build runner and Ed25519 signed lab bundle commands. All 18 synthetic installer tests passed. The full native build/test runner was not executed (missing Cargo); no new runtime route, schema, or production qualification. Signed staging verifies a separately trusted publisher key and existing lab manifest constraints, not provenance or OS compatibility by itself.
+
+## V4-003 delivery and offline dependency bootstrap
+
+See [milestone ledger](V4-MILESTONES.md) and [offline import](../installers/README.md#offline-dependency-import-v4-003). 27 synthetic installer and import tests passed locally. Actual dependency archives, full source and pinned Cargo Git source still need transfer; no runtime or native qualification claim.

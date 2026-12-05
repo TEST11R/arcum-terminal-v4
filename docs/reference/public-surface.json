@@ -354,7 +354,7 @@
       "command": "python3 installers/install.py BUNDLE PREFIX MANIFEST_SHA256",
       "mode": "lab-only staging",
       "services_started": false,
-      "fixture_tests_passed": 18,
+      "fixture_tests_passed": 27,
       "release_ready": false,
       "signed_lab_bundle": {
         "pack": "python3 installers/bundle.py pack BINARY_DIR DESTINATION SIGNING_KEY",
@@ -371,6 +371,17 @@
       "full_pipeline_run": false,
       "missing_cargo_exit": 2,
       "no_github_actions": true
+    },
+    "dependency_import": {
+      "command": "python3 installers/import_dependencies.py TOOLCHAIN_ZST TOOLCHAIN_SHA256 CACHE_ZST CACHE_SHA256 FRESH_PREFIX",
+      "fixture_tests": 9,
+      "real_archives_imported": false,
+      "toolchain_executed": false
+    },
+    "delivery_milestones": {
+      "document": "docs/V4-MILESTONES.md",
+      "registry": "docs/reference/v4-milestones.json",
+      "canonical_gates": 33
     }
   }
 }

@@ -122,3 +122,7 @@ V4 is the active implementation successor to V3 source 458187d3cecec51501366f0b9
 ## V4-002 local build and signed bundle gate
 
 Use `sh scripts/build-local.sh V4_CHECKOUT ENGINE_CHECKOUT LAB_DIR [--fetch]` on clean local source checkouts. The optional fetch is authorized only from pinned manifests. No GitHub Actions. Require the pinned engine revision, locked Cargo builds/tests, and actual exit evidence; never infer qualification from a staged bundle. Prefer `installers/bundle.py stage` with an independently authenticated Ed25519 public key for lab installation. No production installation, activation, schema migration or financial operations until qualified. The existing digest-only staging command remains laboratory compatibility, not the production trust model.
+
+## V4-003 milestone operation
+
+Use [V4 delivery milestones](docs/V4-MILESTONES.md) and the [machine ledger](docs/reference/v4-milestones.json) to allocate parallel work. All 33 inherited acceptance IDs remain fixed; no gate is closed by synthetic installer tests. Work locally, synchronize main, preserve source hashes and action evidence, and require explicit scoped qualification before deployment. Import dependencies only from independently verified archive hashes using installers/import_dependencies.py. Fresh prefix only; the importer does not execute binaries or establish complete source/registry compatibility. The pinned private Git dependency remains separate.

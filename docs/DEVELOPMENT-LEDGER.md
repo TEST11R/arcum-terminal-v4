@@ -32,3 +32,5 @@ MAP-011 Administration and Marketplace integrity design only; FIN-01–08 open; 
 V4-001: verified byte-identical V3 baseline import (157 tracked blobs); nine local installer fixture tests passed. Economy Rust candidate not compiled. No new native acceptance credit, no live deployment. [Evidence](../checkpoints/evidence/V4-001/).
 
 V4-002: 18/18 local synthetic installer tests passed, signed lab bundle verified, shell syntax and missing-Cargo refusal checked. Native builds blocked before compilation. [Evidence](../checkpoints/evidence/V4-002/). No runtime acceptance credit.
+
+V4-003: delivery ledger checked against all 33 canonical gate IDs (each exactly once). Added offline dependency importer; 27/27 synthetic tests passed. No native build or new gate closure. [Evidence](../checkpoints/evidence/V4-003/).

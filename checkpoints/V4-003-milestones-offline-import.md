@@ -1,0 +1,8 @@
+# V4-003 — Milestone operation and offline dependency import
+
+Parent 673faf4ae19eba601395f7eb7a8d392fddd09219; engine pin c2715349e4b3fdcfb517e6e86fd7510bdac91742. Local workspace /mnt/data/arcum-terminal-v4-lab/source; action records /mnt/data/arcum-terminal-v4-lab/actions. Current source synchronization inspected GitHub main; one branch at inspection. Actual local source contains eight files, no full checkout. Rust and Cargo absent; no cached toolchain found. DNS still unavailable. No VPS use or GitHub Actions in this batch.
+
+- Created ten delivery workstreams, checked exact set equality against 33 gate IDs in canonical Mapper and assigned each once. No new gate credit; M00 blocked, M01-M09 open. Added offline importer with trusted SHA-256 checks, bounded Zstandard decompression, path/filter checks, clean staging and no executable launch. Nine new synthetic tests and 18 existing tests passed locally. New tested source Git blob hashes: import_dependencies.py 320b3a9888a372504e68cf9ef7d82f9b3c6bebb1; test_import_dependencies.py 9fa37f615a7121df540377e0293b3b86d75e7442.
+- Actual VPS archives were not imported. Public crates cache alone does not materialize private pinned Git dependency; full source and toolchain required. No actual Rust compile, native test, full documentation guard or Ubuntu qualification. No payments or critical activation.
+
+Resume from [delivery milestones](../docs/V4-MILESTONES.md), M00, then execute parallel work with bounded integration. [Local fixture results](evidence/V4-003/tests.log). Earlier checkpoint retired to parent history; previous evidence preserved.

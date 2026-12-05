@@ -62,3 +62,5 @@ This is a development checkpoint, not a release.
 - V4-001: imported all 157 V3 tracked files from 458187d3cecec51501366f0b9281d8b391fcd4e8 unchanged before additive work. Added uncompiled Rust economy capacity, reservation billing and balanced-posting validators, and lab-only offline bundle staging with nine passing Python fixture tests. No deployment, schema change, payment or release qualification.
 
 - V4-002: added local pinned build/test runner, Ed25519 lab bundle packaging and signature-verified staging. Nine new signed-bundle fixture tests plus nine existing installer tests passed; three new source files matched local tested Git blob hashes. Native compilation blocked by missing Cargo and unavailable download DNS. No deployment or new native qualification.
+
+- V4-003: fixed delivery ledger for all 33 canonical gates across ten workstreams; added offline Rust/Cargo archive importer and nine local synthetic tests (27 total passing). No native gate closure; actual archive transfer and compilation remain blocked.
