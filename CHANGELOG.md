@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add type-specific native Inventory workspaces, grant-filtered operation discovery, bounded filesystem metadata/directory preview and plasma Bridge navigation.
+
 - Require exact versioned Inventory type for native tool admission and connector execution; distinguish typed resource operations from Marketplace, platform Administration and installer lifecycle.
 
 - Add framed signed connector read delivery, atomic native dispatch/receipt reconciliation, own grants/jobs APIs and opt-in native Bridge read-only UI. No production runtime cutover.

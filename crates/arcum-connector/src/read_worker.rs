@@ -7,7 +7,7 @@ use arcum_domain::{
     execution_authority::CurrentAuthority,
     inventory::InventoryResource,
     read_wire::{self, Receipt, ResultState, SignedReply},
-    typed_read::ReadDispatch,
+    typed_read::{ReadDispatch, ReadTool},
 };
 use std::{
     io::{Read, Write},
@@ -20,6 +20,7 @@ pub struct LocalAuthority {
     pub authority: CurrentAuthority,
     pub resource: InventoryResource,
     pub tool: Tool,
+    pub qualified_tool: ReadTool,
     pub connection: Connection,
     pub policy: ExecutionPolicy,
     pub dispatch_public_key: [u8; 32],
@@ -85,6 +86,7 @@ pub fn serve_one(
         authority: &local.authority,
         resource: &local.resource,
         tool: &local.tool,
+        qualified_tool: &local.qualified_tool,
         connection: &local.connection,
         policy: &local.policy,
         dispatch_public_key: local.dispatch_public_key,

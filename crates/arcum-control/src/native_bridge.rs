@@ -78,6 +78,7 @@ impl NativeBridge {
             .route("/v4/ship/jobs", get(jobs))
             .route("/v4/ship", get(ship))
             .route("/v4/ship/inventory", get(inventory))
+            .route("/v4/ship/workspace", get(workspace))
             .with_state(Arc::new(self))
     }
 }
@@ -286,4 +287,47 @@ async fn bridge_style(auth: Option<Extension<VerifiedAccount>>) -> Result<Respon
         "text/css; charset=utf-8",
         include_str!("native_bridge_assets/bridge.css"),
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkspaceQuery {
+    grant: Uuid,
+    resource: Uuid,
+}
+async fn workspace(
+    State(state): State<Arc<NativeBridge>>,
+    auth: Option<Extension<VerifiedAccount>>,
+    Query(q): Query<WorkspaceQuery>,
+) -> Result<Response, StatusCode> {
+    let a = account(auth)?;
+    if q.grant.is_nil() || q.resource.is_nil() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let result = tokio::task::spawn_blocking(move || {
+        let n = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        if n >= a.expires {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        let ctx = state.registry.select_member(a.user).map_err(status)?;
+        let v = state
+            .registry
+            .workspace(&ctx, &state.catalog(), q.grant, q.resource, n)
+            .map_err(status)?;
+        let ended = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        if ended >= a.expires {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        if ended >= v.visibility_expires
+            || v.tools
+                .iter()
+                .any(|t| t.valid_until.is_some_and(|e| ended >= e))
+        {
+            return Err(StatusCode::CONFLICT);
+        }
+        Ok::<_, StatusCode>(v)
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
+    Ok(private(result))
 }

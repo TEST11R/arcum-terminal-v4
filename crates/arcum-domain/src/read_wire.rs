@@ -110,7 +110,8 @@ impl Receipt {
     pub fn matches(&self, d: &ReadDispatch, output: &[u8], now: u64) -> io::Result<()> {
         let b = &d.lease.binding;
         let limit = match &d.operation {
-            ReadRequest::HostFacts => 1024,
+            ReadRequest::HostFacts | ReadRequest::FileStat { .. } => 1024,
+            ReadRequest::DirectoryList { .. } => MAX_FILE_READ as usize,
             ReadRequest::FileRead { length, .. } => *length as usize,
         };
         if self.ship != b.ship

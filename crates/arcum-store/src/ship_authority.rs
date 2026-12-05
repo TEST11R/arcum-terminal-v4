@@ -596,3 +596,5 @@ pub mod leases;
 pub mod runtime_registry;
 
 pub mod relations;
+
+pub mod workspace;

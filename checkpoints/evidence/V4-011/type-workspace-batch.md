@@ -1,0 +1,5 @@
+# Inventory-type workspace continuation
+
+Parent: `7bd0e0c94e9c5dc1b3f8e208072681012e0119cb`. Ubuntu 24.04 lab srv22075; worktree `/mnt/arcum-lab/arcum-terminal-v4/type-workspace-X6Otoc/source`, logs in sibling actions directory. Exact pinned SSDB source temporarily substituted locally for offline compilation; original manifest/lock restored. Final cargo check for store, connector and control exit 0. No full tests or runtime deployment.
+
+Continue per concrete Inventory type/version and qualified adapter. Bridge discovery is not an execution permit. Directory preview is bounded, not complete or paginated. File metadata and directory preview require independently registered tool IDs and current file-read grants/policy; host facts belongs to server. No generic shell, write or cross-type feature inheritance. Add future specialized operations only with exact schema, adapter and admission, and qualify actual authentication/transport/signing custody before mounting execution routes. Keep commercial persistence in commercial scopes and installer/platform Administration separate from resource operations.

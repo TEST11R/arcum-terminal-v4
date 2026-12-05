@@ -6,7 +6,7 @@ use arcum_domain::{
     common_authority::{request_digest, Connection, ExecutionPolicy, Tool},
     execution_authority::{operation_digest, verify_exact_lease, CurrentAuthority},
     inventory::InventoryResource,
-    typed_read::{ReadDispatch, ReadRequest},
+    typed_read::{ReadDispatch, ReadRequest, ReadTool},
 };
 use std::{
     ffi::CString,
@@ -35,6 +35,7 @@ pub struct ReadPin<'a> {
     pub authority: &'a CurrentAuthority,
     pub resource: &'a InventoryResource,
     pub tool: &'a Tool,
+    pub qualified_tool: &'a ReadTool,
     pub connection: &'a Connection,
     pub policy: &'a ExecutionPolicy,
     pub dispatch_public_key: [u8; 32],
@@ -118,7 +119,7 @@ struct OpenHow {
     mode: u64,
     resolve: u64,
 }
-fn bounded_file(root: &File, path: &str, offset: u64, length: u32) -> Result<Vec<u8>, ReadError> {
+fn pinned_path(root: &File, path: &str) -> Result<File, ReadError> {
     let name = CString::new(path).map_err(|_| ReadError::Denied)?;
     const RESOLVE_NO_XDEV: u64 = 0x01;
     const RESOLVE_NO_SYMLINKS: u64 = 0x04;
@@ -140,7 +141,66 @@ fn bounded_file(root: &File, path: &str, offset: u64, length: u32) -> Result<Vec
     if fd < 0 {
         return Err(ReadError::Denied);
     }
-    let pinned = unsafe { File::from_raw_fd(fd as i32) };
+    Ok(unsafe { File::from_raw_fd(fd as i32) })
+}
+fn pinned_file(root: &File, path: &str) -> Result<File, ReadError> {
+    let pinned = pinned_path(root, path)?;
+    let m = pinned.metadata().map_err(|_| ReadError::Io)?;
+    if !m.is_file() || m.nlink() != 1 {
+        return Err(ReadError::Denied);
+    }
+    Ok(pinned)
+}
+/// Names only, without following entries or reading child contents. This
+/// bounded preview is not a paginated or complete directory snapshot.
+fn directory_list(root: &File, path: Option<&str>, max_entries: u32) -> Result<Vec<u8>, ReadError> {
+    let pinned = match path {
+        Some(p) => pinned_path(root, p)?,
+        None => root.try_clone().map_err(|_| ReadError::Io)?,
+    };
+    if !pinned.metadata().map_err(|_| ReadError::Io)?.is_dir() {
+        return Err(ReadError::Denied);
+    }
+    let iter = std::fs::read_dir(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
+        .map_err(|_| ReadError::Io)?;
+    let mut names = Vec::new();
+    let mut truncated = false;
+    let mut omitted = false;
+    for (i, entry) in iter.enumerate() {
+        if i >= 256 || names.len() >= max_entries as usize {
+            truncated = true;
+            break;
+        }
+        let entry = entry.map_err(|_| ReadError::Io)?;
+        let name = entry.file_name();
+        match name.to_str() {
+            Some(n) if n.len() <= 255 && !n.chars().any(char::is_control) => {
+                names.push(n.to_owned())
+            }
+            _ => omitted = true,
+        }
+    }
+    names.sort_unstable();
+    let output = serde_json::to_vec(
+        &serde_json::json!({"names":names,"truncated":truncated,"omitted_names":omitted}),
+    )
+    .map_err(|_| ReadError::Io)?;
+    if output.len() > arcum_domain::typed_read::MAX_FILE_READ as usize {
+        return Err(ReadError::Denied);
+    }
+    Ok(output)
+}
+fn file_stat(root: &File, path: &str) -> Result<Vec<u8>, ReadError> {
+    let pinned = pinned_file(root, path)?;
+    let m = pinned.metadata().map_err(|_| ReadError::Io)?;
+    if !m.is_file() || m.nlink() != 1 {
+        return Err(ReadError::Denied);
+    }
+    serde_json::to_vec(&serde_json::json!({"size_bytes":m.len(),"modified_unix_seconds":m.mtime()}))
+        .map_err(|_| ReadError::Io)
+}
+fn bounded_file(root: &File, path: &str, offset: u64, length: u32) -> Result<Vec<u8>, ReadError> {
+    let pinned = pinned_file(root, path)?;
     let m = pinned.metadata().map_err(|_| ReadError::Io)?;
     if !m.is_file() || m.nlink() != 1 || offset > m.len() {
         return Err(ReadError::Denied);
@@ -248,6 +308,13 @@ pub fn execute(
         || pin.resource.id != b.resource
         || pin.resource.ship_id != b.ship
         || pin.resource.revision != b.resource_revision
+        || !pin
+            .qualified_tool
+            .matches(&pin.resource.resource_type, &dispatch.operation)
+        || pin.qualified_tool.id != pin.tool.id
+        || pin.qualified_tool.version != pin.tool.version
+        || pin.qualified_tool.adapter != pin.tool.adapter
+        || pin.qualified_tool.adapter_version != pin.tool.adapter_version
         || pin.tool.resource_type != pin.resource.resource_type
         || pin.tool.id != b.tool
         || pin.tool.version != b.tool_version
@@ -282,7 +349,9 @@ pub fn execute(
     let journal_dir = root_dir(journal, true)?;
     let root = match &dispatch.operation {
         ReadRequest::HostFacts => None,
-        ReadRequest::FileRead { .. } => {
+        ReadRequest::FileRead { .. }
+        | ReadRequest::FileStat { .. }
+        | ReadRequest::DirectoryList { .. } => {
             let path = file_root.ok_or(ReadError::Denied)?;
             if path.starts_with(journal) || journal.starts_with(path) {
                 return Err(ReadError::Denied);
@@ -296,6 +365,12 @@ pub fn execute(
     }
     let output = match &dispatch.operation {
         ReadRequest::HostFacts => host_facts()?,
+        ReadRequest::DirectoryList { path, max_entries } => directory_list(
+            root.as_ref().ok_or(ReadError::Denied)?,
+            path.as_deref(),
+            *max_entries,
+        )?,
+        ReadRequest::FileStat { path } => file_stat(root.as_ref().ok_or(ReadError::Denied)?, path)?,
         ReadRequest::FileRead {
             path,
             offset,

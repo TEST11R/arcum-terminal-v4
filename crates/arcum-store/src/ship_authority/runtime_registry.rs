@@ -212,7 +212,7 @@ impl ShipRuntimeRegistry {
             .map_err(|_| StoreError::Decode)?;
         Ok(stored)
     }
-    fn binding(
+    pub(super) fn binding(
         &self,
         snap: &Snapshot,
         resource: Uuid,

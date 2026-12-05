@@ -1,38 +1,37 @@
 'use strict';
 const el=id=>document.getElementById(id);
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=String(text);if(cls)e.className=cls;return e;};
-let generation=0, inventoryGeneration=0, shipId=null;
+let gen=0, invGen=0, workGen=0, shipId=null, inventoryData=null, jobData=[], selected=null, selectedType='all';
+let expiryTimer=null;
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const date=v=>v==null?'—':new Date(v*1000).toLocaleString();
-async function get(path){const r=await fetch(path,{credentials:'same-origin',cache:'no-store',redirect:'error',headers:{Accept:'application/json'}});if(!r.ok)throw Error(r.status===401?'Session expired':r.status===403?'Access denied':r.status===409?'Ship authority changed; refresh':'Native service unavailable');return r.json();}
-function clearInventory(){el('resources').replaceChildren();el('relations').replaceChildren();}
-function clear(){shipId=null;el('ship').replaceChildren();el('grant').replaceChildren();el('grant').disabled=true;clearInventory();el('jobs').replaceChildren();el('inventory-state').textContent='';el('jobs-state').textContent='';}
+const key=r=>r.resource_type.id+' / v'+r.resource_type.version;
+const operationNames={HostFacts:'Host facts',FileRead:'Read file',FileStat:'File metadata',DirectoryList:'Directory preview'};
+const availability={candidate:'Eligible for fresh admission',no_grant:'No matching operation grant',no_binding:'No connector binding',stale_binding:'Binding stale or inactive',no_enrollment:'No compatible enrolled connector',policy_blocked:'Execution policy blocks this operation',mode_blocked:'Ship operating mode blocks this operation',issuer_unavailable:'Qualified issuer unavailable',allocation_unqualified:'Rental entitlement not qualified'};
+async function get(path){const r=await fetch(path,{credentials:'same-origin',cache:'no-store',redirect:'error',headers:{Accept:'application/json'}});if(!r.ok)throw Error(r.status===401?'Session expired':r.status===403?'Access denied':r.status===409?'Authority changed; refresh':'Native service unavailable');return r.json();}
+function field(target,label,value){el(target).append(node('dt',label),node('dd',value));}
+function clearWork(){++workGen;selected=null;clearTimeout(expiryTimer);el('resource-detail').replaceChildren();el('tools').replaceChildren();el('resource-jobs').replaceChildren();el('workspace-title').textContent='Select a resource';el('workspace-state').textContent='Only operations registered for the selected type are shown.';}
+function clearInventory(){inventoryData=null;selectedType='all';el('resources').replaceChildren();el('relations').replaceChildren();el('types').replaceChildren();clearWork();}
+function clear(){shipId=null;clearInventory();jobData=[];el('ship').replaceChildren();el('grant').replaceChildren();el('grant').disabled=true;el('jobs').replaceChildren();el('inventory-state').textContent='';el('jobs-state').textContent='';}
 function status(text,error=false){el('status').textContent=text;el('status').className=error?'error':'';}
-function field(key,value){el('ship').append(node('dt',key),node('dd',value));}
-function grantTitle(g){let t=g.target;return (typeof t==='string'?t:t.Resource?'Resource '+t.Resource:t.Group?'Group '+t.Group.id:'Scoped')+' · expires '+date(g.expires);}
-async function inventory(){
- const seq=++inventoryGeneration, ship=shipId, grant=el('grant').value;clearInventory();
- if(!ship||!uuid(grant)){el('inventory-state').textContent='No current InventoryRead grant.';return;}
- el('inventory-state').textContent='Loading authorized resources…';
- try{const v=await get('/v4/ship/inventory?grant='+encodeURIComponent(grant));
- if(seq!==inventoryGeneration||ship!==shipId)return;
- if(v.ship!==ship)throw Error('Ship changed; refresh');
- const names=new Map();
- for(const r of v.resources){names.set(r.id,r.name);const card=node('article',undefined,'resource');card.append(node('strong',r.name),node('div',r.resource_type.id+' / v'+r.resource_type.version,'meta'),node('div',r.id,'meta'),node('div','Revision '+r.revision,'meta'));el('resources').append(card);}
- for(const r of v.relations){if(names.has(r.source)&&names.has(r.target))el('relations').append(node('li',names.get(r.source)+' → '+r.kind+' → '+names.get(r.target)));}
- el('inventory-state').textContent=v.resources.length+' visible resources · authority fence '+v.fence;
- if(!v.relations.length)el('relations').append(node('li','No visible relationships','meta'));
- }catch(e){if(seq!==inventoryGeneration)return;clearInventory();el('inventory-state').textContent=e.message;}
-}
-function showJobs(v){for(const j of v.jobs){const tr=node('tr');for(const [i,t] of [j.id,j.resource,j.capability,j.phase,date(j.admitted_at),date(j.ended_at)].entries())tr.append(node('td',t,i===3&&['DispatchClaimed','CancelRequested'].includes(j.phase)?'warning':''));el('jobs').append(tr);}el('jobs-state').textContent=v.jobs.length?v.jobs.length+' own operations':'No own operations recorded.';}
-async function refresh(){
- const seq=++generation;++inventoryGeneration;clear();el('reload').disabled=true;status('Loading current Ship…');
- try{const s=await get('/v4/ship');if(seq!==generation)return;if(!uuid(s.ship))throw Error('Invalid Ship identity');shipId=s.ship;field('Ship',s.ship);field('Role',s.role);field('Membership revision',s.membership_revision);field('Policy revision',s.policy_revision);
- const g=await get('/v4/ship/grants');if(seq!==generation)return;if(g.ship!==shipId)throw Error('Ship changed; refresh');
- const available=g.grants.filter(x=>x.capability==='InventoryRead'&&uuid(x.id));for(const a of available){const o=node('option',grantTitle(a));o.value=a.id;el('grant').append(o);}el('grant').disabled=!available.length;
- status('Current Ship loaded');await inventory();
- if(seq!==generation)return;
- try{const j=await get('/v4/ship/jobs');if(seq!==generation)return;if(j.ship!==shipId)throw Error('Ship changed; refresh');showJobs(j);}catch(e){if(seq===generation)el('jobs-state').textContent=e.message;}
- }catch(e){if(seq===generation){clear();status(e.message,true);}}finally{if(seq===generation)el('reload').disabled=false;}
-}
-el('reload').addEventListener('click',refresh);el('grant').addEventListener('change',inventory);refresh();
+function grantTitle(g){let t=g.target;return (typeof t==='string'?t:t.Resource?'Resource '+t.Resource:t.Group?'Group '+t.Group.id:'Scoped')+' · '+date(g.expires);}
+function renderTypes(){el('types').replaceChildren();if(!inventoryData)return;const counts=new Map();for(const r of inventoryData.resources)counts.set(key(r),(counts.get(key(r))||0)+1);for(const [t,count] of [['all',inventoryData.resources.length],...counts.entries()]){const b=node('button',(t==='all'?'All types':t)+' · '+count,t===selectedType?'selected':'');b.type='button';b.setAttribute('aria-pressed',String(t===selectedType));b.addEventListener('click',()=>{selectedType=t;renderTypes();renderResources();});el('types').append(b);}}
+function renderResources(){el('resources').replaceChildren();if(!inventoryData)return;const q=el('search').value.trim().toLowerCase();const rows=inventoryData.resources.filter(r=>(selectedType==='all'||key(r)===selectedType)&&(!q||(r.name+' '+key(r)).toLowerCase().includes(q)));for(const r of rows){const card=node('button',undefined,'resource'+(selected===r.id?' selected':''));card.type='button';card.setAttribute('aria-pressed',String(selected===r.id));card.append(node('strong',r.name),node('div',key(r),'meta'),node('div','Revision '+r.revision,'meta'));card.addEventListener('click',()=>workspace(r));el('resources').append(card);}if(!rows.length)el('resources').append(node('p','No matching visible resources.'));}
+function renderResourceJobs(){el('resource-jobs').replaceChildren();if(!selected)return;const rows=jobData.filter(j=>j.resource===selected);for(const j of rows.slice(0,10))el('resource-jobs').append(node('li',j.capability+' · '+j.phase+' · '+date(j.admitted_at)));if(!rows.length)el('resource-jobs').append(node('li','No recorded own operations for this resource.','meta'));}
+async function workspace(r){clearWork();selected=r.id;const seq=++workGen,ship=shipId,grant=el('grant').value;renderResources();el('workspace-title').textContent=r.name;el('workspace-state').textContent='Resolving registered operations…';renderResourceJobs();
+ try{const v=await get('/v4/ship/workspace?grant='+encodeURIComponent(grant)+'&resource='+encodeURIComponent(r.id));if(seq!==workGen||ship!==shipId)return;
+ if(v.resource.ship_id!==ship||v.resource.id!==r.id||v.resource.revision!==r.revision||key(v.resource)!==key(r)||v.fence!==inventoryData.fence)throw Error('Inventory changed; refresh');
+ field('resource-detail','Type',key(v.resource));field('resource-detail','Origin',v.origin);field('resource-detail','Mode',v.mode);field('resource-detail','Resource ID',v.resource.id);
+ el('workspace-state').textContent=v.tools.length?'Registered operations · discovery only':'No qualified read operations registered for this type.';
+ for(const t of v.tools){const card=node('article',undefined,'tool');card.append(node('strong',operationNames[t.operation]||t.operation),node('div',t.capability+' · tool v'+t.version,'meta'),node('div',availability[t.availability]||'Unavailable',t.availability==='candidate'?'candidate':'warning'),node('div',t.grants.length+' matching grants','meta'));if(t.valid_until)card.append(node('div','Discovery expires '+date(t.valid_until),'meta'));el('tools').append(card);}
+ const expiry=Math.min(v.visibility_expires,...v.tools.filter(t=>t.valid_until).map(t=>t.valid_until));expiryTimer=setTimeout(()=>{if(seq===workGen){clearWork();renderResources();el('workspace-state').textContent='Authority view expired. Select the resource again.';}},Math.max(0,Math.min(2147483647,expiry*1000-Date.now())));
+ }catch(e){if(seq!==workGen)return;el('resource-detail').replaceChildren();el('tools').replaceChildren();el('workspace-state').textContent=e.message;}}
+async function inventory(){const seq=++invGen,ship=shipId,grant=el('grant').value;clearInventory();if(!ship||!uuid(grant)){el('inventory-state').textContent='No current InventoryRead grant.';return;}el('inventory-state').textContent='Loading authorized resources…';
+ try{const v=await get('/v4/ship/inventory?grant='+encodeURIComponent(grant));if(seq!==invGen||ship!==shipId)return;if(v.ship!==ship)throw Error('Ship changed; refresh');inventoryData=v;renderTypes();renderResources();const names=new Map(v.resources.map(r=>[r.id,r.name]));for(const r of v.relations)if(names.has(r.source)&&names.has(r.target))el('relations').append(node('li',names.get(r.source)+' → '+r.kind+' → '+names.get(r.target)));if(!v.relations.length)el('relations').append(node('li','No visible relationships','meta'));el('inventory-state').textContent=v.resources.length+' visible resources · fence '+v.fence;
+ }catch(e){if(seq!==invGen)return;clearInventory();el('inventory-state').textContent=e.message;}}
+function showJobs(v){jobData=v.jobs;el('jobs').replaceChildren();for(const j of jobData){const tr=node('tr');for(const [i,t] of [j.id,j.resource,j.capability,j.phase,date(j.admitted_at),date(j.ended_at)].entries())tr.append(node('td',t,i===3&&['DispatchClaimed','CancelRequested'].includes(j.phase)?'warning':''));el('jobs').append(tr);}el('jobs-state').textContent=jobData.length?jobData.length+' own operations':'No own operations recorded.';renderResourceJobs();}
+async function refresh(){const seq=++gen;++invGen;clear();el('reload').disabled=true;status('Loading Ship…');try{const s=await get('/v4/ship');if(seq!==gen)return;if(!uuid(s.ship))throw Error('Invalid Ship identity');shipId=s.ship;field('ship','Ship',s.ship);field('ship','Role',s.role);field('ship','Membership revision',s.membership_revision);field('ship','Policy revision',s.policy_revision);
+ const g=await get('/v4/ship/grants');if(seq!==gen)return;if(g.ship!==shipId)throw Error('Ship changed; refresh');const available=g.grants.filter(x=>x.capability==='InventoryRead'&&uuid(x.id));for(const a of available){const o=node('option',grantTitle(a));o.value=a.id;el('grant').append(o);}el('grant').disabled=!available.length;status('Ship loaded');await inventory();if(seq!==gen)return;
+ try{const j=await get('/v4/ship/jobs');if(seq!==gen)return;if(j.ship!==shipId)throw Error('Ship changed; refresh');showJobs(j);}catch(e){if(seq===gen)el('jobs-state').textContent=e.message;}
+ }catch(e){if(seq===gen){clear();status(e.message,true);}}finally{if(seq===gen)el('reload').disabled=false;}}
+el('reload').addEventListener('click',refresh);el('grant').addEventListener('change',inventory);el('search').addEventListener('input',renderResources);refresh();

@@ -9,11 +9,20 @@ pub const MAX_FILE_READ: u32 = 32_768;
 pub enum ReadKind {
     HostFacts,
     FileRead,
+    FileStat,
+    DirectoryList,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "operation", deny_unknown_fields, rename_all = "snake_case")]
 pub enum ReadRequest {
     HostFacts,
+    DirectoryList {
+        path: Option<String>,
+        max_entries: u32,
+    },
+    FileStat {
+        path: String,
+    },
     FileRead {
         path: String,
         offset: u64,
@@ -29,32 +38,53 @@ impl ReadRequest {
     pub fn kind(&self) -> ReadKind {
         match self {
             Self::HostFacts => ReadKind::HostFacts,
+            Self::DirectoryList { .. } => ReadKind::DirectoryList,
+            Self::FileStat { .. } => ReadKind::FileStat,
             Self::FileRead { .. } => ReadKind::FileRead,
         }
     }
     pub fn capability(&self) -> Capability {
         match self.kind() {
             ReadKind::HostFacts => Capability::InventoryRead,
-            ReadKind::FileRead => Capability::FilesRead,
+            ReadKind::FileRead | ReadKind::FileStat | ReadKind::DirectoryList => {
+                Capability::FilesRead
+            }
         }
     }
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, Error> {
         let mut b = b"arcum-v4/connector-read/v1\0".to_vec();
         match self {
             Self::HostFacts => b.push(1),
+            Self::DirectoryList { path, max_entries } => {
+                if *max_entries == 0 || *max_entries > 32 {
+                    return Err(Error::Invalid);
+                }
+                b.push(4);
+                if let Some(path) = path {
+                    validate_path(path)?;
+                    b.push(1);
+                    b.extend_from_slice(&(path.len() as u32).to_be_bytes());
+                    b.extend_from_slice(path.as_bytes());
+                } else {
+                    b.push(0);
+                }
+                b.extend_from_slice(&max_entries.to_be_bytes());
+            }
+
+            Self::FileStat { path } => {
+                validate_path(path)?;
+                b.push(3);
+                b.extend_from_slice(&(path.len() as u32).to_be_bytes());
+                b.extend_from_slice(path.as_bytes());
+            }
+
             Self::FileRead {
                 path,
                 offset,
                 length,
             } => {
-                if path.is_empty()
-                    || path.len() > 1024
-                    || path.starts_with('/')
-                    || path
-                        .split('/')
-                        .any(|p| p.is_empty() || p == "." || p == ".." || p.len() > 255)
-                    || path.chars().any(|c| c.is_control() || c == '\\')
-                    || *length == 0
+                validate_path(path)?;
+                if *length == 0
                     || *length > MAX_FILE_READ
                     || offset.checked_add(u64::from(*length)).is_none()
                 {
@@ -69,6 +99,19 @@ impl ReadRequest {
         }
         Ok(b)
     }
+}
+fn validate_path(path: &str) -> Result<(), Error> {
+    if path.is_empty()
+        || path.len() > 1024
+        || path.starts_with('/')
+        || path
+            .split('/')
+            .any(|p| p.is_empty() || p == "." || p == ".." || p.len() > 255)
+        || path.chars().any(|c| c.is_control() || c == char::from(92))
+    {
+        return Err(Error::Invalid);
+    }
+    Ok(())
 }
 /// Trusted platform catalog pin, not a tool grant. Tool/adapter versions
 /// remain explicit and are bound by the signed operation lease.
@@ -92,8 +135,12 @@ impl ReadTool {
             && self.adapter_version != 0
             && &self.resource_type == resource_type
             && match self.kind {
-                ReadKind::HostFacts => capability == Capability::InventoryRead,
-                ReadKind::FileRead => capability == Capability::FilesRead,
+                ReadKind::HostFacts => {
+                    resource_type.id == "server" && capability == Capability::InventoryRead
+                }
+                ReadKind::FileRead | ReadKind::FileStat | ReadKind::DirectoryList => {
+                    capability == Capability::FilesRead
+                }
             }
     }
     pub fn matches(&self, resource_type: &ResourceType, request: &ReadRequest) -> bool {
