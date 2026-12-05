@@ -162,7 +162,7 @@ pub struct OrganizationReceipt {
 /// its raw snapshot through HTTP. Resource and grant inputs must be loaded by
 /// trusted code and bound to the returned native fence version.
 #[derive(Clone)]
-pub struct ShipOrganizationStore(ShipAuthorityReader);
+pub struct ShipOrganizationStore(pub(super) ShipAuthorityReader);
 
 impl ShipOrganizationStore {
     pub fn open(

@@ -78,7 +78,7 @@ fn decode_policy(values: &[Scalar], scope: ScopeKey) -> Result<OperatingPolicy, 
     })
 }
 #[derive(Clone)]
-pub struct ShipPolicyStore(ShipAuthorityReader);
+pub struct ShipPolicyStore(pub(super) ShipAuthorityReader);
 impl ShipPolicyStore {
     pub fn open(
         registry: &RouteRegistry,

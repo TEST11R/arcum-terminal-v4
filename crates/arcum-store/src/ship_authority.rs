@@ -588,3 +588,7 @@ pub mod organization;
 pub mod operating_policy;
 
 pub mod enrollment;
+
+pub mod access;
+
+pub mod leases;

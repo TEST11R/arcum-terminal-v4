@@ -203,6 +203,14 @@ pub fn verify_connector(
     key.verify(message, &sig).map_err(|_| AuthzError::Signature)
 }
 
+/// Strict signature verification for native execution outcome evidence.
+pub fn verify_execution_outcome(public_key: &[u8; 32], message: &[u8],
+    signature: &[u8; 64]) -> Result<(), AuthzError> {
+    let key = VerifyingKey::from_bytes(public_key).map_err(|_| AuthzError::Signature)?;
+    key.verify_strict(message, &ed25519_dalek::Signature::from_bytes(signature))
+        .map_err(|_| AuthzError::Signature)
+}
+
 pub fn sign_connector(key: &SigningKey, message: &[u8]) -> [u8; 64] {
     key.sign(message).to_bytes()
 }

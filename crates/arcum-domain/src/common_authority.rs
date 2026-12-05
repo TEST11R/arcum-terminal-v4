@@ -11,20 +11,22 @@ use crate::{
     ship::{ShipContext, ShipMemberships},
 };
 use ed25519_dalek::{Signature, VerifyingKey};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Subject {
     Member(Uuid),
     Delegation(Uuid),
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Target {
     Ship,
     Resource(Uuid),
     Group { id: Uuid, revision: u64 },
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Grant {
     pub id: Uuid,
     pub ship: Uuid,
@@ -58,7 +60,8 @@ pub struct Delegation {
     pub expires: u64,
     pub active: bool,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct McpSession {
     pub id: Uuid,
     pub ship: Uuid,

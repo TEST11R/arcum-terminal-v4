@@ -139,7 +139,7 @@ fn domain_error(e: enrollment::Error) -> StoreError {
     }
 }
 #[derive(Clone)]
-pub struct ShipEnrollmentStore(ShipAuthorityReader);
+pub struct ShipEnrollmentStore(pub(super) ShipAuthorityReader);
 impl ShipEnrollmentStore {
     pub fn open(
         registry: &RouteRegistry,

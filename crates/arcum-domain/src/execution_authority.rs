@@ -8,7 +8,7 @@ use uuid::Uuid;
 const DOMAIN: &[u8] = b"arcum-v4/exact-lease/v1\0";
 pub const MAX_LEASE_SECONDS: u64 = 300;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Actor { Member, McpClient }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode { Ready, Locked, Maintenance }
@@ -26,7 +26,8 @@ impl Capability {
 /// Produced from authenticated, complete, current authority and tool/adapter snapshots.
 /// The caller must revalidate membership/delegation, grant, issuer and allocation;
 /// do not deserialize this as authority from a browser, MCP client or connector.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Binding {
     pub ship: Uuid,
     pub actor_kind: Actor,
@@ -71,7 +72,8 @@ pub fn operation_digest(canonical_parameters: &[u8]) -> [u8; 32] {
     h.finalize().into()
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Lease {
     pub binding: Binding,
     pub nonce: Uuid,
