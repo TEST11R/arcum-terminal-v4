@@ -22,6 +22,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::path::Path::new(config),
                 uuid::Uuid::parse_str(id)?,
                 key,
+                None,
+            )?;
+            println!("{token}");
+        }
+        [mode, config, id, key, generation] if mode == "replace" => {
+            let key: [u8; 32] = hex::decode(key)?
+                .try_into()
+                .map_err(|_| "invalid device key")?;
+            let token = arcum_control::native_enrollment::issue(
+                std::path::Path::new(config),
+                uuid::Uuid::parse_str(id)?,
+                key,
+                Some(generation.parse()?),
             )?;
             println!("{token}");
         }

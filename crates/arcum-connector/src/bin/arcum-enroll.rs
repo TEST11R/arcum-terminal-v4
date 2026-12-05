@@ -184,7 +184,7 @@ struct Enrollment {
     receipt: ClaimReceipt,
 }
 fn enroll(path: &Path, url: &str, k: &SigningKey) -> io::Result<()> {
-    if !origin(url) || path.join("enrolled.json").exists() {
+    if !origin(url) {
         return Err(bad());
     }
     let mut token = String::new();
@@ -205,14 +205,42 @@ fn enroll(path: &Path, url: &str, k: &SigningKey) -> io::Result<()> {
         || t.device_public_key != public
         || t.token_hash != token_hash(&secret)
         || now()? >= t.expires
-        || t.expected_generation.is_some()
         || t.state == TicketState::Revoked
         || !t.ceiling.valid()
-        || !t.ceiling.read_only
     {
         return Err(bad());
     }
-    let p = path.join("pending.json");
+    let existing: Option<Enrollment> = match read(&path.join("enrolled.json"), 4096) {
+        Ok(b) => Some(serde_json::from_slice(&b).map_err(|_| bad())?),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let expected = t
+        .expected_generation
+        .unwrap_or(0)
+        .checked_add(1)
+        .ok_or_else(bad)?;
+    if let Some(ref old) = existing {
+        if old.origin != url
+            || old.ship != t.ship
+            || old.resource != t.resource
+            || old.receipt.public_key != public
+        {
+            return Err(bad());
+        }
+        if let TicketState::Spent(ref receipt) = t.state {
+            if &old.receipt == receipt {
+                println!("Already enrolled generation {}", receipt.generation);
+                return Ok(());
+            }
+        }
+        if Some(old.receipt.generation) != t.expected_generation {
+            return Err(bad());
+        }
+    } else if t.expected_generation.is_some() {
+        return Err(bad());
+    }
+    let p = path.join(format!("pending-{id}.json"));
     let pending: Pending = match read(&p, 4096) {
         Ok(b) => serde_json::from_slice(&b).map_err(|_| bad())?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -246,7 +274,7 @@ fn enroll(path: &Path, url: &str, k: &SigningKey) -> io::Result<()> {
         || receipt.generation_id != c.generation_id
         || receipt.connector != c.connector
         || receipt.public_key != public
-        || receipt.generation != 1
+        || receipt.generation != expected
         || receipt.ceiling != c.ceiling
     {
         return Err(bad());
@@ -257,10 +285,11 @@ fn enroll(path: &Path, url: &str, k: &SigningKey) -> io::Result<()> {
         resource: t.resource,
         receipt,
     };
-    create(
-        &path.join("enrolled.json"),
-        &serde_json::to_vec(&record).map_err(|_| bad())?,
-    )?;
+    let bytes = serde_json::to_vec(&record).map_err(|_| bad())?;
+    let tmp = path.join(format!("receipt-{}.json", Uuid::new_v4()));
+    create(&tmp, &bytes)?;
+    fs::rename(&tmp, path.join("enrolled.json"))?;
+    File::open(path)?.sync_all()?;
     println!(
         "Enrolled resource {} · generation {}",
         record.resource, record.receipt.generation
@@ -274,6 +303,22 @@ fn run() -> io::Result<()> {
     }
     let path = PathBuf::from(&args[1]);
     dir(&path)?;
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path.join("enroll.lock"))?;
+    use std::os::fd::AsRawFd;
+    let m = lock.metadata()?;
+    if !m.is_file() || m.uid() != uid() || m.nlink() != 1 || m.mode() & 0o077 != 0 {
+        return Err(bad());
+    }
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(bad());
+    }
     let k = key(&path)?;
     match args.as_slice() {
         [cmd, _] if cmd == "key" => {
@@ -287,7 +332,7 @@ fn run() -> io::Result<()> {
             if e.receipt.public_key != k.verifying_key().to_bytes() {
                 return Err(bad());
             }
-            println!("Recorded enrollment: resource {} · generation {} · live connection not established",e.resource,e.receipt.generation);
+            println!("Recorded enrollment: resource {} · generation {} · read_only={} · capabilities={:?}",e.resource,e.receipt.generation,e.receipt.ceiling.read_only,e.receipt.ceiling.capabilities);
             Ok(())
         }
         _ => Err(bad()),

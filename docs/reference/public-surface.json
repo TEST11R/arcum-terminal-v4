@@ -534,19 +534,30 @@
       "native-enroll issue CONFIG RESOURCE PUBLIC_KEY",
       "arcum-enroll key PRIVATE_STATE",
       "arcum-enroll enroll PRIVATE_STATE HTTPS_ORIGIN",
-      "arcum-enroll status PRIVATE_STATE"
+      "arcum-enroll status PRIVATE_STATE",
+      "native-enroll replace CONFIG RESOURCE PUBLIC_KEY EXPECTED_GENERATION"
     ],
     "routes": [
       "POST /v4/enrollment/ticket",
       "POST /v4/enrollment/claim"
     ],
-    "authentication": "first-generation one-time 600s ticket bound to preauthorized device key and signed proof",
+    "authentication": "one-time 600s ticket bound to authorized device key; signed claim; exact expected-generation replacement",
     "ceiling": [
-      "InventoryRead"
+      "InventoryRead",
+      "FilesRead",
+      "FilesWrite",
+      "TerminalOpen",
+      "ServicesManage",
+      "PackagesManage",
+      "ContainersManage",
+      "ScriptsRun",
+      "DeployRun"
     ],
-    "package": "https://github.com/TEST11R/arc-installers/tree/61272ac7998c81b2161b21c31849bffac8c9ff87/arcum-terminal-v4/enrollment",
-    "replacement": false,
+    "package": "https://github.com/TEST11R/arc-installers/tree/ef026d89927dcc87dd04d13071f3a1aa4c4c7cd8/arcum-terminal-v4/enrollment-v2",
+    "replacement": true,
     "execution_daemon": false,
-    "live_enrollment_confirmed": false
+    "live_enrollment_confirmed": true,
+    "read_only": false,
+    "prepared_device_one_command": true
   }
 }

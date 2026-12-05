@@ -130,7 +130,6 @@ impl Gateway {
         if !same_hash(&t.token_hash, &token_hash(&secret))
             || t.device_public_key != key
             || t.state == TicketState::Revoked
-            || t.expected_generation.is_some()
             || t.policy_revision != ctx.policy_revision()
         {
             return Err(StoreError::Denied);
@@ -235,23 +234,33 @@ pub async fn serve(path: &Path) -> io::Result<()> {
     axum::serve(tokio::net::TcpListener::bind(bind).await?, app).await
 }
 /// Local custody operation. Explicit operator approval of an exact resource
-/// and device key; first enrollment only, read-only ceiling.
-pub fn issue(path: &Path, id: Uuid, key: [u8; 32]) -> io::Result<String> {
+/// and device key; full server ceiling; replacement requires exact active generation.
+pub fn issue(path: &Path, id: Uuid, key: [u8; 32], replace: Option<u64>) -> io::Result<String> {
     let (g, _) = Gateway::open(path)?;
     let (ctx, r, fence) = g.resource(id).map_err(|_| bad())?;
     let (current, gf) = g
         .enrollment
         .current_generation(&ctx, id)
         .map_err(|_| bad())?;
-    if current.is_some() || gf != fence || key == [0; 32] {
+    if current.as_ref().map(|g| g.generation) != replace || gf != fence || key == [0; 32] {
         return Err(bad());
     }
     let n = now().ok_or_else(bad)?;
     let secret = random_secret();
     let ticket = Uuid::new_v4();
     let ceiling = Ceiling {
-        read_only: true,
-        capabilities: vec![Capability::InventoryRead],
+        read_only: false,
+        capabilities: vec![
+            Capability::InventoryRead,
+            Capability::FilesRead,
+            Capability::FilesWrite,
+            Capability::TerminalOpen,
+            Capability::ServicesManage,
+            Capability::PackagesManage,
+            Capability::ContainersManage,
+            Capability::ScriptsRun,
+            Capability::DeployRun,
+        ],
     };
     let grant = IssueGrant {
         id: Uuid::new_v4(),
@@ -284,7 +293,7 @@ pub fn issue(path: &Path, id: Uuid, key: [u8; 32]) -> io::Result<String> {
             n,
         )
         .map_err(|_| bad())?;
-    if t.expected_generation.is_some() {
+    if t.expected_generation != replace {
         return Err(bad());
     }
     Ok(format_token(ticket, &secret))

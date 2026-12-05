@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Correct server enrollment to the owner-requested full capability ceiling, add exact-generation replacement and signed one-command installer update+claim.
+
 - Add native first-generation device-key-pinned server enrollment gateway and signed Linux enrollment client package.
 
 - Develop Server Inventory: signed native descriptions, Linux metrics and exact systemd status adapters, connection inspector, server-specific tabs and the reference-inspired Bridge UI.
