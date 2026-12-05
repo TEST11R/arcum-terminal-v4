@@ -55,6 +55,7 @@ struct Config {
     tools: Vec<ReadTool>,
     issuers: Vec<Issuer>,
     commercial: Option<CommercialConfig>,
+    observation_master: Option<Uuid>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -406,6 +407,13 @@ pub async fn serve_native(path: &Path) -> io::Result<()> {
         .transpose()
         .map_err(|_| bad())?;
     let registry = ShipRuntimeRegistry::open(&routes, scope, &cfg.connection).map_err(|_| bad())?;
+    let enrollment = arcum_store::ship_authority::enrollment::ShipEnrollmentStore::open(
+        &routes,
+        scope,
+        &cfg.connection,
+    )
+    .map_err(|_| bad())?;
+    let install_origin = cfg.https_origin.clone();
     let auth = Arc::new(Auth {
         path: cfg.sessions,
         ship: scope.tenant,
@@ -415,6 +423,26 @@ pub async fn serve_native(path: &Path) -> io::Result<()> {
     });
     // Validate the protected session store before opening the listener.
     verify(&auth, &[0; 32])?;
+    let observations = cfg
+        .observation_master
+        .map(|master| {
+            if master.is_nil() {
+                return Err(bad());
+            }
+            let enrollment = arcum_store::ship_authority::enrollment::ShipEnrollmentStore::open(
+                &routes,
+                scope,
+                &cfg.connection,
+            )
+            .map_err(|_| bad())?;
+            Ok::<_, io::Error>(crate::native_observation::Hub::new(
+                registry.clone(),
+                enrollment,
+                master,
+                types.clone(),
+            ))
+        })
+        .transpose()?;
     let bridge = NativeBridge::new(
         registry,
         BridgeCatalog {
@@ -428,6 +456,9 @@ pub async fn serve_native(path: &Path) -> io::Result<()> {
         Some(c) => bridge.with_commercial(c),
         None => bridge,
     };
+    let bridge = bridge
+        .with_observations(observations.clone())
+        .with_install_tokens(enrollment.clone(), install_origin);
     let app: Router = bridge
         .router()
         .layer(middleware::from_fn_with_state(auth.clone(), authenticate));
@@ -437,7 +468,13 @@ pub async fn serve_native(path: &Path) -> io::Result<()> {
         .route("/v4/session", post(login).layer(DefaultBodyLimit::max(512)))
         .route("/v4/signout", post(signout))
         .with_state(auth);
-    let app = app.merge(public);
+    let app = app
+        .merge(public)
+        .merge(crate::native_enrollment::router(enrollment));
+    let app = match observations {
+        Some(h) => app.merge(h.router()),
+        None => app,
+    };
     let listener = tokio::net::TcpListener::bind(cfg.bind).await?;
     axum::serve(listener, app).await
 }

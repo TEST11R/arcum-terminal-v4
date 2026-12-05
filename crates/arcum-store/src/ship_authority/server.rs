@@ -32,6 +32,9 @@ pub struct ServerView {
     pub enrollment: &'static str,
     pub binding: &'static str,
     pub generation: Option<u64>,
+    pub connector: Option<Uuid>,
+    pub expires_at: Option<u64>,
+    pub capabilities: Vec<arcum_domain::execution_authority::Capability>,
     pub details: Option<DetailsView>,
     pub signal: &'static str,
 }
@@ -329,6 +332,11 @@ impl ShipRuntimeRegistry {
                 "not_bound"
             },
             generation: g.map(|g| g.generation),
+            connector: g.map(|g| g.connector),
+            expires_at: g.and_then(|g| g.expires_at),
+            capabilities: g
+                .map(|g| g.ceiling.capabilities.clone())
+                .unwrap_or_default(),
             details,
             signal: "not_observed",
         }))

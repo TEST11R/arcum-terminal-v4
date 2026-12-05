@@ -524,40 +524,31 @@
     "metrics": "Linux procfs point-in-time counters; no persistent observation stream",
     "service_status": "exact systemd service, read only; 2-second bound",
     "execution_http": false,
-    "deployed": false
+    "deployed": true,
+    "passive_observations": "signed current generation; volatile, 120 second freshness; no command dispatch"
   },
   "native_server_enrollment_candidate": {
     "production": false,
     "commands": [
-      "native-enroll serve CONFIG",
-      "native-enroll register-server CONFIG NAME",
-      "native-enroll issue CONFIG RESOURCE PUBLIC_KEY",
-      "arcum-enroll key PRIVATE_STATE",
-      "arcum-enroll enroll PRIVATE_STATE HTTPS_ORIGIN",
-      "arcum-enroll status PRIVATE_STATE",
-      "native-enroll replace CONFIG RESOURCE PUBLIC_KEY EXPECTED_GENERATION"
+      "pull.sh HTTPS_ORIGIN TOKEN",
+      "run.sh enroll --server TOKEN",
+      "run.sh status",
+      "run.sh observe"
     ],
     "routes": [
-      "POST /v4/enrollment/ticket",
-      "POST /v4/enrollment/claim"
+      "POST /v4/ship/install-token",
+      "POST /v4/enrollment/claim",
+      "POST /v4/observe"
     ],
-    "authentication": "one-time 600s ticket bound to authorized device key; signed claim; exact expected-generation replacement",
-    "ceiling": [
-      "InventoryRead",
-      "FilesRead",
-      "FilesWrite",
-      "TerminalOpen",
-      "ServicesManage",
-      "PackagesManage",
-      "ContainersManage",
-      "ScriptsRun",
-      "DeployRun"
-    ],
-    "package": "https://github.com/TEST11R/arc-installers/tree/ef026d89927dcc87dd04d13071f3a1aa4c4c7cd8/arcum-terminal-v4/enrollment-v2",
+    "authentication": "Master account creates opaque one-time token, claim proves generated device key, stored read/write scope and expiry",
+    "ceiling": "read and write flags map to exact native capabilities",
+    "expiry": "selected absolute timestamp bounds redemption and generation access",
     "replacement": true,
+    "automatic_inventory_registration": true,
+    "manual_registration_cli": false,
+    "package": "https://github.com/TEST11R/arc-installers/tree/f343b9c04926a1edb9a9825f9188199c8375d738/arcum-terminal-v4/enrollment-v3",
     "execution_daemon": false,
-    "live_enrollment_confirmed": true,
-    "read_only": false,
-    "prepared_device_one_command": true
+    "v3_end_to_end_confirmed": false,
+    "legacy_generation_retained": true
   }
 }

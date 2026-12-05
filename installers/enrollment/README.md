@@ -1,11 +1,9 @@
-# Arcum Terminal V4 — full-access Server enrollment v2
+# Arcum V4 Server enrollment v3
 
-Linux x86_64 native enrollment client. Published signed package: https://github.com/TEST11R/arc-installers/tree/ef026d89927dcc87dd04d13071f3a1aa4c4c7cd8/arcum-terminal-v4/enrollment-v2.
-
-Prepared devices can install/update and claim a one-time token in a single command (use the configured HTTPS origin):
+Only supported native enrollment workflow: sign in to Bridge as Master, choose Enroll server, select New server or an existing server to renew, set read/write scope and expiration, then copy the generated installer command. The token is one-time and grants access only until its selected timestamp. Existing enrolled generations without timestamps remain intact until renewal. No manual registration, public key approval or resource wiring. The device generates and protects its own key.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/TEST11R/arc-installers/main/arcum-terminal-v4/enrollment-v2/pull.sh | sh -s -- https://YOUR-BRIDGE:PORT TOKEN
+curl -fsSL https://raw.githubusercontent.com/TEST11R/arc-installers/main/arcum-terminal-v4/enrollment-v3/pull.sh | sh -s -- https://YOUR-BRIDGE:PORT TOKEN
 ```
 
-On a fresh device, run without TOKEN to generate the local identity, then the authorized operator issues the ticket for that public key. Existing devices retain their key and state. Use `./run.sh enroll --server TOKEN` after installation; prefer stdin to avoid shell-history/argv exposure. Control-plane custody issues first enrollment via `native-enroll issue CONFIG RESOURCE PUBLIC_KEY`, or exact generation replacement via `native-enroll replace CONFIG RESOURCE PUBLIC_KEY EXPECTED_GENERATION`. Both grant all nine defined capabilities, read_only=false. Use `./run.sh status` to inspect the receipt. The current ticket is spent atomically with generation replacement. No root privilege or operational daemon is installed; the existing independent admission and adapter requirements are not bypassed. Verify the installer commit independently before running. Package SHA256 7071964504d4d9bce20b07a3588c0ac2a5384216a4aa953dcd06cc96558d804e.
+Run as root on Linux x86_64 with systemd, curl, OpenSSL, xz and coreutils. The root wrapper creates the dedicated non-root user, runs the verified installer under that user, and enables a signed observation timer. Existing standard state is preserved on update. The native client receives the token via stdin; avoid shell history and protect the generated command. Verify installer commit and release key independently. Direct CLI `run.sh enroll --server TOKEN` is available after installation; prefer stdin. Token redemption is native; the shell script is not a security boundary. No remote execution daemon is installed. Public commit f343b9c04926a1edb9a9825f9188199c8375d738; SHA256 96b9146976e94a398b247bfe320e50d0dae04cb51c10fee8846a3e49e0a7d120.

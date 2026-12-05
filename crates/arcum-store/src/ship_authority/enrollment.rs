@@ -526,10 +526,14 @@ impl ShipEnrollmentStore {
         snap.domain
             .revalidate(context)
             .map_err(|_| StoreError::Denied)?;
-        let result = self
-            .latest(&snap, resource)?
-            .map(|g| g.value)
-            .filter(|g| g.active);
+        let result = self.latest(&snap, resource)?.map(|g| g.value).filter(|g| {
+            g.active
+                && g.expires_at.is_none_or(|e| {
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .is_ok_and(|n| n.as_secs() < e)
+                })
+        });
         self.recheck(&snap)?;
         Ok((result, snap.fence_version))
     }
@@ -644,5 +648,327 @@ impl ShipEnrollmentStore {
                 ),
             ],
         )
+    }
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InstallToken {
+    id: Uuid,
+    ship: Uuid,
+    resource: Uuid,
+    hash: [u8; 32],
+    issuer: Uuid,
+    membership: Uuid,
+    membership_revision: u64,
+    policy_revision: u64,
+    expires_at: u64,
+    ceiling: Ceiling,
+    expected_generation: Option<u64>,
+    resource_revision: u64,
+    spent: Option<arcum_domain::enrollment::InstallReceipt>,
+    claim_digest: Option<[u8; 32]>,
+}
+impl ShipEnrollmentStore {
+    /// An authenticated Master creates authority, not an Inventory record.
+    /// Only a successfully redeemed installer token creates a new resource.
+    pub fn issue_install(
+        &self,
+        ctx: &ShipContext,
+        target: Option<Uuid>,
+        read: bool,
+        write: bool,
+        expires_at: u64,
+        now: u64,
+    ) -> Result<String, StoreError> {
+        use super::{
+            access::{typed_row, NativeRows},
+            runtime_registry::Resource,
+        };
+        let scope = self.0.scope;
+        let snap = self.0.snapshot(scope)?;
+        snap.domain
+            .require_master(ctx)
+            .map_err(|_| StoreError::Denied)?;
+        if expires_at <= now || expires_at > i64::MAX as u64 {
+            return Err(StoreError::Denied);
+        }
+        let ceiling = Ceiling::from_permissions(read, write).ok_or(StoreError::Denied)?;
+        let rows = NativeRows(self.0.clone());
+        let resource = target.unwrap_or_else(Uuid::new_v4);
+        let (expected_generation, resource_revision) = if target.is_some() {
+            let (r, rev, state) = rows
+                .read::<Resource>(
+                    &snap,
+                    &format!("@resource/{resource}"),
+                    &format!("@resource/{}", scope.tenant),
+                    "RESOURCE_V1",
+                )?
+                .ok_or(StoreError::Missing)?;
+            if state != "ACTIVE"
+                || !r.value.active
+                || r.value.record.id != resource
+                || r.value.record.ship_id != scope.tenant
+                || r.value.record.resource_type.id != "server"
+                || r.value.record.revision != rev
+                || r.value.origin != super::runtime_registry::Origin::BroughtIn
+            {
+                return Err(StoreError::Denied);
+            }
+            (
+                self.latest(&snap, resource)?.map(|g| g.value.generation),
+                rev,
+            )
+        } else {
+            (None, 1)
+        };
+        let id = Uuid::new_v4();
+        let secret = arcum_domain::random_secret();
+        let token = InstallToken {
+            id,
+            ship: scope.tenant,
+            resource,
+            hash: arcum_domain::token_hash(&secret),
+            issuer: ctx.user_id(),
+            membership: ctx.membership_id(),
+            membership_revision: ctx.membership_revision(),
+            policy_revision: ctx.policy_revision(),
+            expires_at,
+            ceiling,
+            expected_generation,
+            resource_revision,
+            spent: None,
+            claim_digest: None,
+        };
+        rows.commit(
+            &snap,
+            vec![],
+            vec![typed_row(
+                format!("@install-token/{id}"),
+                format!("@install-token/{}", scope.tenant),
+                "INSTALL_TOKEN_V1",
+                "OPEN",
+                1,
+                &token,
+            )?],
+        )?;
+        Ok(arcum_domain::format_token(id, &secret))
+    }
+    pub fn redeem_install(
+        &self,
+        q: arcum_domain::enrollment::InstallClaim,
+        now: u64,
+    ) -> Result<arcum_domain::enrollment::InstallReceipt, StoreError> {
+        use super::{
+            access::{typed_row, NativeRows},
+            runtime_registry::{Origin, Resource},
+        };
+        use arcum_domain::{
+            enrollment::InstallReceipt,
+            execution_authority::operation_digest,
+            inventory::{InventoryResource, ResourceType},
+        };
+        let (id, secret) = arcum_domain::parse_token(&q.token).ok_or(StoreError::Denied)?;
+        let bytes = q.signing_bytes().ok_or(StoreError::Denied)?;
+        let sig: [u8; 64] = q
+            .signature
+            .as_slice()
+            .try_into()
+            .map_err(|_| StoreError::Denied)?;
+        arcum_domain::verify_execution_outcome(&q.public_key, &bytes, &sig)
+            .map_err(|_| StoreError::Denied)?;
+        let scope = self.0.scope;
+        let snap = self.0.snapshot(scope)?;
+        let rows = NativeRows(self.0.clone());
+        let (stored, rev, state) = rows
+            .read::<InstallToken>(
+                &snap,
+                &format!("@install-token/{id}"),
+                &format!("@install-token/{}", scope.tenant),
+                "INSTALL_TOKEN_V1",
+            )?
+            .ok_or(StoreError::Denied)?;
+        let mut t = stored.value;
+        if q.existing_resource.is_some_and(|r| r != t.resource)
+            || t.id != id
+            || t.ship != scope.tenant
+            || t.resource.is_nil()
+            || t.expires_at <= now
+            || t.policy_revision != scope.policy_revision
+            || !t.ceiling.valid()
+            || !arcum_domain::same_hash(&t.hash, &arcum_domain::token_hash(&secret))
+        {
+            return Err(StoreError::Denied);
+        }
+        let ctx = snap
+            .domain
+            .select(t.issuer)
+            .map_err(|_| StoreError::Denied)?;
+        snap.domain
+            .require_master(&ctx)
+            .map_err(|_| StoreError::Denied)?;
+        if ctx.membership_id() != t.membership
+            || ctx.membership_revision() != t.membership_revision
+            || ctx.policy_revision() != t.policy_revision
+        {
+            return Err(StoreError::Denied);
+        }
+        let latest = self.latest(&snap, t.resource)?;
+        let digest = operation_digest(&bytes);
+        if let Some(receipt) = t.spent {
+            if state != "SPENT"
+                || rev != 2
+                || t.claim_digest != Some(digest)
+                || !latest.as_ref().is_some_and(|g| {
+                    g.value.active
+                        && g.value.id == receipt.receipt.generation_id
+                        && g.value.generation == receipt.receipt.generation
+                        && g.value.public_key == q.public_key
+                        && g.value.expires_at == Some(t.expires_at)
+                })
+            {
+                return Err(StoreError::Conflict);
+            }
+            rows.recheck(&snap)?;
+            return Ok(receipt);
+        }
+        if state != "OPEN"
+            || rev != 1
+            || t.claim_digest.is_some()
+            || latest.as_ref().map(|g| g.value.generation) != t.expected_generation
+        {
+            return Err(StoreError::Conflict);
+        }
+        let resource = t.resource;
+        let existing = rows.read::<Resource>(
+            &snap,
+            &format!("@resource/{resource}"),
+            &format!("@resource/{}", scope.tenant),
+            "RESOURCE_V1",
+        )?;
+        let mut inserts = Vec::new();
+        if let Some((r, rr, state)) = existing {
+            if !r.value.active
+                || state != "ACTIVE"
+                || r.value.record.ship_id != scope.tenant
+                || r.value.record.id != resource
+                || r.value.record.resource_type.id != "server"
+                || r.value.origin != Origin::BroughtIn
+                || rr != t.resource_revision
+            {
+                return Err(StoreError::Denied);
+            }
+        } else {
+            if t.expected_generation.is_some() || t.resource_revision != 1 {
+                return Err(StoreError::Conflict);
+            }
+            let record = InventoryResource {
+                id: resource,
+                ship_id: scope.tenant,
+                resource_type: ResourceType {
+                    id: "server".into(),
+                    version: 1,
+                },
+                name: q.name.clone(),
+                revision: 1,
+            };
+            inserts.push(typed_row(
+                format!("@resource/{resource}"),
+                format!("@resource/{}", scope.tenant),
+                "RESOURCE_V1",
+                "ACTIVE",
+                1,
+                &Resource {
+                    record,
+                    origin: Origin::BroughtIn,
+                    active: true,
+                },
+            )?);
+        }
+        let generation = t
+            .expected_generation
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or(StoreError::Limit)?;
+        let active = Generation {
+            id: q.generation_id,
+            ship: scope.tenant,
+            resource,
+            connector: q.connector,
+            public_key: q.public_key,
+            generation,
+            revision: 1,
+            ceiling: t.ceiling.clone(),
+            active: true,
+            expires_at: Some(t.expires_at),
+        };
+        let receipt = InstallReceipt {
+            ship: scope.tenant,
+            resource,
+            expires_at: t.expires_at,
+            receipt: ClaimReceipt {
+                request: q.request,
+                generation_id: q.generation_id,
+                generation,
+                connector: q.connector,
+                public_key: q.public_key,
+                ceiling: t.ceiling.clone(),
+            },
+        };
+        let mut updates = Vec::new();
+        if let Some(old) = latest {
+            if old.value.id == active.id {
+                return Err(StoreError::Conflict);
+            }
+            if old.value.active {
+                let mut retired = old.value;
+                retired.active = false;
+                retired.revision = retired.revision.checked_add(1).ok_or(StoreError::Limit)?;
+                updates.push((
+                    old.row,
+                    old.version,
+                    typed_row(
+                        format!("@generation/{}", retired.id),
+                        generation_owner(scope.tenant, resource),
+                        "GENERATION_V1",
+                        "RETIRED",
+                        retired.revision,
+                        &retired,
+                    )?,
+                ));
+            }
+        }
+        t.spent = Some(receipt.clone());
+        t.claim_digest = Some(digest);
+        updates.push((
+            stored.row,
+            stored.version,
+            typed_row(
+                format!("@install-token/{id}"),
+                format!("@install-token/{}", scope.tenant),
+                "INSTALL_TOKEN_V1",
+                "SPENT",
+                2,
+                &t,
+            )?,
+        ));
+        inserts.push(typed_row(
+            format!("@generation/{}", active.id),
+            generation_owner(scope.tenant, resource),
+            "GENERATION_V1",
+            "ACTIVE",
+            1,
+            &active,
+        )?);
+        inserts.push(typed_row(
+            format!("@enroll-intent/{}", q.request),
+            format!("@enroll-intent/{}", scope.tenant),
+            "INSTALL_CLAIM_V1",
+            "COMMITTED",
+            generation,
+            &(id, resource, active.id),
+        )?);
+        rows.commit(&snap, updates, inserts)?;
+        Ok(receipt)
     }
 }

@@ -141,8 +141,6 @@ require current grants and real native records. This is not a complete
 production installation; independent ingest, signer custody and operator
 write workflows are not yet qualified.
 
-## Native Server enrollment lab
+## Native Server enrollment
 
-See [enrollment package](enrollment/README.md). The protected gateway JSON contains bind (loopback), route (TenantAuthority), connection, master (explicit current Master UUID), types (registered type/version entries). Run native-enroll serve CONFIG under private control-plane custody and route only /v4/enrollment/ through verified HTTPS with body limits and rate limits; do not expose SSDB or log request payloads. Local operator explicitly registers a brought-in server using native-enroll register-server CONFIG NAME, then approves its device public key using native-enroll issue CONFIG RESOURCE PUBLIC_KEY. Never send private keys. Ticket is printed once; keep it out of logs and prefer stdin on device. No automatic retry or replacement after uncertain commit. The initial lab used InventoryRead only; enrollment v2 issues the owner-authorized full nine-capability ceiling and exact-generation replacement. No execution transport or root privilege is included. Public package signer must be anchored independently via trusted installer commit.
-
-See enrollment/README.md for v2 public installer and one-command update+claim.
+See [enrollment v3](enrollment/README.md). Master issues the selected read/write/expiry token from the authenticated Bridge. Server installer automatically claims and creates/renews the native Inventory record. Do not use the retired v1/v2 registration or key-approval CLI. New generation expiry is the selected token expiration. Older device records remain until renewed.

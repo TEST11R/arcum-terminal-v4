@@ -42,6 +42,8 @@ pub struct Generation {
     pub revision: u64,
     pub ceiling: Ceiling,
     pub active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -256,6 +258,7 @@ pub fn claim(
         revision: 1,
         ceiling: receipt.ceiling.clone(),
         active: true,
+        expires_at: None,
     };
     let mut spent_ticket = ticket.clone();
     spent_ticket.revision = ticket.revision.checked_add(1).ok_or(Error::Overflow)?;
@@ -268,4 +271,75 @@ pub fn claim(
         active,
         receipt,
     })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstallReceipt {
+    pub ship: Uuid,
+    pub resource: Uuid,
+    pub expires_at: u64,
+    pub receipt: ClaimReceipt,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstallClaim {
+    pub token: String,
+    pub name: String,
+    pub existing_resource: Option<Uuid>,
+    pub request: Uuid,
+    pub generation_id: Uuid,
+    pub connector: Uuid,
+    pub public_key: [u8; 32],
+    pub signature: Vec<u8>,
+}
+impl InstallClaim {
+    pub fn signing_bytes(&self) -> Option<Vec<u8>> {
+        let (id, secret) = crate::parse_token(&self.token)?;
+        if [id, self.request, self.generation_id, self.connector]
+            .iter()
+            .any(Uuid::is_nil)
+            || self.public_key == [0; 32]
+            || self.name.trim().is_empty()
+            || self.name.len() > 256
+            || self.name.chars().any(char::is_control)
+        {
+            return None;
+        }
+        let mut b = b"arcum-v4/install-claim/v1\0".to_vec();
+        for id in [id, self.request, self.generation_id, self.connector] {
+            b.extend_from_slice(id.as_bytes());
+        }
+        b.extend_from_slice(self.existing_resource.unwrap_or(Uuid::nil()).as_bytes());
+        b.extend_from_slice(&crate::token_hash(&secret));
+        b.extend_from_slice(&self.public_key);
+        b.extend_from_slice(&(self.name.len() as u32).to_be_bytes());
+        b.extend_from_slice(self.name.as_bytes());
+        Some(b)
+    }
+}
+impl Ceiling {
+    pub fn from_permissions(read: bool, write: bool) -> Option<Self> {
+        use Capability::*;
+        let mut capabilities = Vec::new();
+        if read {
+            capabilities.extend([InventoryRead, FilesRead]);
+        }
+        if write {
+            capabilities.extend([
+                FilesWrite,
+                TerminalOpen,
+                ServicesManage,
+                PackagesManage,
+                ContainersManage,
+                ScriptsRun,
+                DeployRun,
+            ]);
+        }
+        let result = Self {
+            read_only: !write,
+            capabilities,
+        };
+        result.valid().then_some(result)
+    }
 }

@@ -18,9 +18,9 @@ use arcum_store::{
 };
 use axum::{
     extract::{Query, State},
-    http::{header, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
     Extension, Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -63,6 +63,11 @@ pub struct NativeBridge {
     registry: ShipRuntimeRegistry,
     catalog: BridgeCatalog,
     commercial: Option<ShipCommercial>,
+    observations: Option<Arc<crate::native_observation::Hub>>,
+    install_tokens: Option<(
+        arcum_store::ship_authority::enrollment::ShipEnrollmentStore,
+        String,
+    )>,
 }
 impl NativeBridge {
     pub fn new(registry: ShipRuntimeRegistry, catalog: BridgeCatalog) -> Self {
@@ -70,10 +75,27 @@ impl NativeBridge {
             registry,
             catalog,
             commercial: None,
+            observations: None,
+            install_tokens: None,
         }
     }
     pub fn with_commercial(mut self, commercial: ShipCommercial) -> Self {
         self.commercial = Some(commercial);
+        self
+    }
+    pub(crate) fn with_observations(
+        mut self,
+        hub: Option<Arc<crate::native_observation::Hub>>,
+    ) -> Self {
+        self.observations = hub;
+        self
+    }
+    pub(crate) fn with_install_tokens(
+        mut self,
+        store: arcum_store::ship_authority::enrollment::ShipEnrollmentStore,
+        origin: String,
+    ) -> Self {
+        self.install_tokens = Some((store, origin));
         self
     }
     fn catalog(&self) -> Catalog<'_> {
@@ -91,6 +113,10 @@ impl NativeBridge {
             .route("/v4/bridge.js", get(bridge_script))
             .route("/v4/bridge.css", get(bridge_style))
             .route("/v4/ship/grants", get(grants))
+            .route(
+                "/v4/ship/install-token",
+                post(install_token).layer(axum::extract::DefaultBodyLimit::max(1024)),
+            )
             .route("/v4/ship/jobs", get(jobs))
             .route("/v4/ship", get(ship))
             .route("/v4/ship/inventory", get(inventory))
@@ -345,7 +371,21 @@ async fn workspace(
         {
             return Err(StatusCode::CONFLICT);
         }
-        Ok::<_, StatusCode>(v)
+        let observation = state.observations.as_ref().and_then(|h| {
+            v.server
+                .as_ref()
+                .and_then(|s| h.sample(&v.resource, s.connector, s.generation, ended))
+        });
+        #[derive(Serialize)]
+        struct View {
+            #[serde(flatten)]
+            workspace: arcum_store::ship_authority::workspace::Workspace,
+            observation: Option<crate::native_observation::Sample>,
+        }
+        Ok::<_, StatusCode>(View {
+            workspace: v,
+            observation,
+        })
     })
     .await
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
@@ -380,6 +420,48 @@ async fn orders(
             ship: ctx.ship_id(),
             orders,
         })
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
+    Ok(private(result))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InstallTokenRequest {
+    resource: Option<Uuid>,
+    read: bool,
+    write: bool,
+    expires_at: u64,
+}
+async fn install_token(
+    State(s): State<Arc<NativeBridge>>,
+    auth: Option<Extension<VerifiedAccount>>,
+    headers: HeaderMap,
+    Json(q): Json<InstallTokenRequest>,
+) -> Result<Response, StatusCode> {
+    let a = account(auth)?;
+    let (store, origin) = s
+        .install_tokens
+        .as_ref()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let mut origins = headers.get_all(header::ORIGIN).iter();
+    if origins.next().and_then(|v| v.to_str().ok()) != Some(origin.as_str())
+        || origins.next().is_some()
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let store = store.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let ctx = s.registry.select_member(a.user).map_err(status)?;
+        let n = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        if n >= a.expires {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        let token = store
+            .issue_install(&ctx, q.resource, q.read, q.write, q.expires_at, n)
+            .map_err(status)?;
+        Ok::<_, StatusCode>(serde_json::json!({"token":token,"expires_at":q.expires_at}))
     })
     .await
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;

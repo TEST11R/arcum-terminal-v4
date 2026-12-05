@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Replace manual Server enrollment with authenticated read/write/expiry tokens, automatic atomic Inventory registration, signed passive observations, and a single managed installer command. Remove inactive Server operation tabs.
+
 - Correct server enrollment to the owner-requested full capability ceiling, add exact-generation replacement and signed one-command installer update+claim.
 
 - Add native first-generation device-key-pinned server enrollment gateway and signed Linux enrollment client package.

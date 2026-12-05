@@ -351,6 +351,7 @@ impl ShipLeaseStore {
             || generation.generation != c.generation
             || generation.ship != scope.tenant
             || generation.resource != input.resource.id
+            || generation.expires_at.is_some_and(|e| c.valid_until > e)
             || (generation.ceiling.read_only && !c.read_only)
             || c.capabilities
                 .iter()

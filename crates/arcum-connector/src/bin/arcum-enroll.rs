@@ -1,13 +1,10 @@
 //! Minimal native enrollment client. Never opens an SSDB connection.
 //! HTTP transport uses system curl with verified HTTPS, no redirects or proxy
 //! overrides, bounded frames, no token in child command line.
-use arcum_domain::{
-    enrollment::{self, Claim, ClaimReceipt, Ticket, TicketState},
-    generate_connector_key, parse_token, sign_connector, token_hash,
-};
+use arcum_domain::{enrollment::ClaimReceipt, generate_connector_key, parse_token, sign_connector};
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
@@ -140,7 +137,11 @@ fn post(url: &str, endpoint: &str, data: &Value) -> io::Result<Vec<u8>> {
             "--data-binary",
             "@-",
         ])
-        .arg(format!("{url}/v4/enrollment/{endpoint}"))
+        .arg(if endpoint == "observe" {
+            format!("{url}/v4/observe")
+        } else {
+            format!("{url}/v4/enrollment/{endpoint}")
+        })
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -170,7 +171,8 @@ fn post(url: &str, endpoint: &str, data: &Value) -> io::Result<Vec<u8>> {
 struct Pending {
     origin: String,
     ticket: Uuid,
-    resource: Uuid,
+    name: String,
+    existing_resource: Option<Uuid>,
     request: Uuid,
     generation_id: Uuid,
     connector: Uuid,
@@ -182,72 +184,49 @@ struct Enrollment {
     ship: Uuid,
     resource: Uuid,
     receipt: ClaimReceipt,
+    #[serde(default)]
+    expires_at: Option<u64>,
 }
 fn enroll(path: &Path, url: &str, k: &SigningKey) -> io::Result<()> {
+    use arcum_domain::enrollment::{InstallClaim, InstallReceipt};
     if !origin(url) {
         return Err(bad());
     }
     let mut token = String::new();
     io::stdin().take(103).read_to_string(&mut token)?;
     let token = token.strip_suffix('\n').unwrap_or(&token);
-    let (id, secret) = parse_token(token).ok_or_else(bad)?;
-    if token.len() != 101 || id.is_nil() {
-        return Err(bad());
-    }
+    let (id, _) = parse_token(token).ok_or_else(bad)?;
     let public = k.verifying_key().to_bytes();
-    let t: Ticket = serde_json::from_slice(&post(
-        url,
-        "ticket",
-        &json!({"token":token,"public_key":public}),
-    )?)
-    .map_err(|_| bad())?;
-    if t.id != id
-        || t.device_public_key != public
-        || t.token_hash != token_hash(&secret)
-        || now()? >= t.expires
-        || t.state == TicketState::Revoked
-        || !t.ceiling.valid()
-    {
-        return Err(bad());
-    }
     let existing: Option<Enrollment> = match read(&path.join("enrolled.json"), 4096) {
         Ok(b) => Some(serde_json::from_slice(&b).map_err(|_| bad())?),
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
-    let expected = t
-        .expected_generation
-        .unwrap_or(0)
-        .checked_add(1)
-        .ok_or_else(bad)?;
-    if let Some(ref old) = existing {
-        if old.origin != url
-            || old.ship != t.ship
-            || old.resource != t.resource
-            || old.receipt.public_key != public
-        {
-            return Err(bad());
-        }
-        if let TicketState::Spent(ref receipt) = t.state {
-            if &old.receipt == receipt {
-                println!("Already enrolled generation {}", receipt.generation);
-                return Ok(());
-            }
-        }
-        if Some(old.receipt.generation) != t.expected_generation {
-            return Err(bad());
-        }
-    } else if t.expected_generation.is_some() {
+    if existing
+        .as_ref()
+        .is_some_and(|e| e.origin != url || e.receipt.public_key != public)
+    {
         return Err(bad());
     }
-    let p = path.join(format!("pending-{id}.json"));
+    let existing_resource = existing.as_ref().map(|e| e.resource);
+    let p = path.join(format!("install-pending-{id}.json"));
     let pending: Pending = match read(&p, 4096) {
         Ok(b) => serde_json::from_slice(&b).map_err(|_| bad())?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let mut buf = [0u8; 256];
+            if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } != 0 {
+                return Err(bad());
+            }
+            let name = std::ffi::CStr::from_bytes_until_nul(&buf)
+                .map_err(|_| bad())?
+                .to_str()
+                .map_err(|_| bad())?
+                .to_owned();
             let pnd = Pending {
                 origin: url.into(),
                 ticket: id,
-                resource: t.resource,
+                name,
+                existing_resource,
                 request: Uuid::new_v4(),
                 generation_id: Uuid::new_v4(),
                 connector: Uuid::new_v4(),
@@ -257,43 +236,113 @@ fn enroll(path: &Path, url: &str, k: &SigningKey) -> io::Result<()> {
         }
         Err(e) => return Err(e),
     };
-    if pending.origin != url || pending.ticket != id || pending.resource != t.resource {
+    if pending.origin != url || pending.ticket != id {
         return Err(bad());
     }
-    let c = Claim {
+    if existing_resource != pending.existing_resource
+        && !existing
+            .as_ref()
+            .is_some_and(|e| e.receipt.request == pending.request)
+    {
+        return Err(bad());
+    }
+    let mut q = InstallClaim {
+        token: token.into(),
+        name: pending.name,
+        existing_resource: pending.existing_resource,
         request: pending.request,
         generation_id: pending.generation_id,
         connector: pending.connector,
         public_key: public,
-        ceiling: t.ceiling.clone(),
+        signature: vec![],
     };
-    let sig = sign_connector(k, &enrollment::signing_bytes(&t, &c));
-    let receipt:ClaimReceipt=serde_json::from_slice(&post(url,"claim",&json!({"token":token,"public_key":public,
-        "request":c.request,"generation_id":c.generation_id,"connector":c.connector,"signature":sig.to_vec()}))?).map_err(|_|bad())?;
-    if receipt.request != c.request
-        || receipt.generation_id != c.generation_id
-        || receipt.connector != c.connector
-        || receipt.public_key != public
-        || receipt.generation != expected
-        || receipt.ceiling != c.ceiling
+    q.signature = sign_connector(k, &q.signing_bytes().ok_or_else(bad)?).to_vec();
+    let r: InstallReceipt = serde_json::from_slice(&post(
+        url,
+        "claim",
+        &serde_json::to_value(&q).map_err(|_| bad())?,
+    )?)
+    .map_err(|_| bad())?;
+    if r.receipt.request != q.request
+        || r.receipt.generation_id != q.generation_id
+        || r.receipt.connector != q.connector
+        || r.receipt.public_key != public
+        || !r.receipt.ceiling.valid()
+        || r.expires_at <= now()?
+        || r.ship.is_nil()
+        || r.resource.is_nil()
+        || existing_resource.is_some_and(|id| id != r.resource)
     {
         return Err(bad());
     }
     let record = Enrollment {
         origin: url.into(),
-        ship: t.ship,
-        resource: t.resource,
-        receipt,
+        ship: r.ship,
+        resource: r.resource,
+        receipt: r.receipt,
+        expires_at: Some(r.expires_at),
     };
-    let bytes = serde_json::to_vec(&record).map_err(|_| bad())?;
     let tmp = path.join(format!("receipt-{}.json", Uuid::new_v4()));
-    create(&tmp, &bytes)?;
+    create(&tmp, &serde_json::to_vec(&record).map_err(|_| bad())?)?;
     fs::rename(&tmp, path.join("enrolled.json"))?;
     File::open(path)?.sync_all()?;
     println!(
-        "Enrolled resource {} · generation {}",
-        record.resource, record.receipt.generation
+        "Enrolled {} · generation {} · expires {} · capabilities {:?}",
+        record.resource,
+        record.receipt.generation,
+        r.expires_at,
+        record.receipt.ceiling.capabilities
     );
+    Ok(())
+}
+fn observe(path: &Path, k: &SigningKey) -> io::Result<()> {
+    use arcum_domain::server::{Observation, ServerMetrics};
+    let e: Enrollment =
+        serde_json::from_slice(&read(&path.join("enrolled.json"), 4096)?).map_err(|_| bad())?;
+    if e.expires_at.is_some_and(|t| now().is_ok_and(|n| n >= t))
+        || !e
+            .receipt
+            .ceiling
+            .capabilities
+            .contains(&arcum_domain::execution_authority::Capability::InventoryRead)
+        || e.receipt.public_key != k.verifying_key().to_bytes()
+    {
+        return Err(bad());
+    }
+    let mut u = std::mem::MaybeUninit::<libc::utsname>::zeroed();
+    if unsafe { libc::uname(u.as_mut_ptr()) } != 0 {
+        return Err(bad());
+    }
+    let u = unsafe { u.assume_init() };
+    let str_of = |s: &[libc::c_char]| -> io::Result<String> {
+        let b: Vec<u8> = s.iter().map(|v| *v as u8).collect();
+        Ok(std::ffi::CStr::from_bytes_until_nul(&b)
+            .map_err(|_| bad())?
+            .to_str()
+            .map_err(|_| bad())?
+            .to_owned())
+    };
+    let metrics: ServerMetrics =
+        serde_json::from_slice(&arcum_connector::server::metrics().map_err(|_| bad())?)
+            .map_err(|_| bad())?;
+    let mut o = Observation {
+        ship: e.ship,
+        resource: e.resource,
+        connector: e.receipt.connector,
+        generation: e.receipt.generation,
+        observed_at: now()?,
+        kernel: format!("{} {}", str_of(&u.sysname)?, str_of(&u.release)?),
+        architecture: str_of(&u.machine)?,
+        metrics,
+        signature: vec![],
+    };
+    o.signature = sign_connector(k, &o.signing_bytes().ok_or_else(bad)?).to_vec();
+    post(
+        &e.origin,
+        "observe",
+        &serde_json::to_value(&o).map_err(|_| bad())?,
+    )?;
+    println!("Observation delivered for generation {}", o.generation);
     Ok(())
 }
 fn run() -> io::Result<()> {
@@ -321,11 +370,8 @@ fn run() -> io::Result<()> {
     }
     let k = key(&path)?;
     match args.as_slice() {
-        [cmd, _] if cmd == "key" => {
-            println!("{}", hex::encode(k.verifying_key().to_bytes()));
-            Ok(())
-        }
         [cmd, _, url] if cmd == "enroll" => enroll(&path, url, &k),
+        [cmd, _] if cmd == "observe" => observe(&path, &k),
         [cmd, _] if cmd == "status" => {
             let e: Enrollment = serde_json::from_slice(&read(&path.join("enrolled.json"), 4096)?)
                 .map_err(|_| bad())?;

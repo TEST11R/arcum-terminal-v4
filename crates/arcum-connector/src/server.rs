@@ -37,7 +37,7 @@ fn fixed(s: &str, scale: u64) -> Result<u64, ReadError> {
         .and_then(|x| x.checked_add(frac * (scale / 10u64.pow(b.len() as u32))))
         .ok_or_else(io)
 }
-pub(crate) fn metrics() -> Result<Vec<u8>, ReadError> {
+pub fn metrics() -> Result<Vec<u8>, ReadError> {
     let uptime = proc("/proc/uptime")?;
     let seconds = fixed(uptime.split_whitespace().next().ok_or_else(io)?, 1000)? / 1000;
     let stat = proc("/proc/stat")?;

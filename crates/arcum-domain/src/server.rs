@@ -107,3 +107,76 @@ impl SignedServerDetails {
         crate::verify_execution_outcome(key, &bytes, &signature).is_ok()
     }
 }
+
+/// Device-signed passive observations. Independent from command admission.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Observation {
+    pub ship: Uuid,
+    pub resource: Uuid,
+    pub connector: Uuid,
+    pub generation: u64,
+    pub observed_at: u64,
+    pub kernel: String,
+    pub architecture: String,
+    pub metrics: ServerMetrics,
+    pub signature: Vec<u8>,
+}
+impl Observation {
+    pub fn signing_bytes(&self) -> Option<Vec<u8>> {
+        if [self.ship, self.resource, self.connector]
+            .iter()
+            .any(Uuid::is_nil)
+            || self.generation == 0
+            || self.observed_at == 0
+            || !text(&self.kernel, 160)
+            || !text(&self.architecture, 32)
+            || !self.metrics.valid()
+        {
+            return None;
+        }
+        let mut b = b"arcum-v4/server-observation/v1\0".to_vec();
+        for id in [self.ship, self.resource, self.connector] {
+            b.extend_from_slice(id.as_bytes());
+        }
+        for n in [
+            self.generation,
+            self.observed_at,
+            self.metrics.uptime_seconds,
+            self.metrics.memory_total_bytes,
+            self.metrics.memory_available_bytes,
+            self.metrics.cpu_total_ticks,
+            self.metrics.cpu_idle_ticks,
+        ] {
+            b.extend_from_slice(&n.to_be_bytes());
+        }
+        b.extend_from_slice(&self.metrics.logical_cpu_count.to_be_bytes());
+        for n in self.metrics.load_milli {
+            b.extend_from_slice(&n.to_be_bytes());
+        }
+        for s in [&self.kernel, &self.architecture] {
+            b.extend_from_slice(&(s.len() as u32).to_be_bytes());
+            b.extend_from_slice(s.as_bytes());
+        }
+        Some(b)
+    }
+    pub fn verifies(&self, g: &crate::enrollment::Generation, now: u64) -> bool {
+        g.active
+            && g.ship == self.ship
+            && g.resource == self.resource
+            && g.connector == self.connector
+            && g.generation == self.generation
+            && g.ceiling
+                .capabilities
+                .contains(&crate::execution_authority::Capability::InventoryRead)
+            && self.observed_at <= now.saturating_add(5)
+            && now.saturating_sub(self.observed_at) <= 120
+            && self.signing_bytes().is_some_and(|b| {
+                self.signature
+                    .as_slice()
+                    .try_into()
+                    .ok()
+                    .is_some_and(|s| crate::verify_execution_outcome(&g.public_key, &b, s).is_ok())
+            })
+    }
+}

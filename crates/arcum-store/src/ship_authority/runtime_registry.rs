@@ -661,7 +661,7 @@ impl ShipRuntimeRegistry {
             read_only: cap.read_only(),
             capabilities: vec![cap],
             active: true,
-            valid_until: o.expires,
+            valid_until: o.expires.min(g.expires_at.unwrap_or(u64::MAX)),
         };
         let connection = Connection {
             id: b.id,

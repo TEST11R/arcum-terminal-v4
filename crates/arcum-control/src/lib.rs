@@ -341,3 +341,5 @@ pub mod native_runtime;
 pub mod native_admin;
 
 pub mod native_enrollment;
+
+mod native_observation;
