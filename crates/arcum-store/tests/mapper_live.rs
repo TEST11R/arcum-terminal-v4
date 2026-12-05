@@ -80,7 +80,11 @@ fn seed(session: &Session, tenant: Uuid, id: Uuid, name: &str) {
 }
 #[test]
 fn native_profile_and_tenant_rack_boundary() {
-    let bin = PathBuf::from(std::env::var_os("SSDB_BIN").expect("SSDB_BIN"));
+    let bin = PathBuf::from(
+        std::env::var_os("ARCUM_SSDB_BIN")
+            .or_else(|| std::env::var_os("SSDB_BIN"))
+            .expect("ARCUM_SSDB_BIN (or legacy SSDB_BIN)"),
+    );
     let parent = PathBuf::from(std::env::var_os("ARCUM_MAP_LAB").expect("ARCUM_MAP_LAB"))
         .join(format!("f-{}", &Uuid::new_v4().simple().to_string()[..12]));
     fs::create_dir(&parent).unwrap();
@@ -120,6 +124,7 @@ fn native_profile_and_tenant_rack_boundary() {
         args.extend(TABLES.iter().find(|t| t.name == "servers").unwrap().columns);
         run(&bin, &args);
     }
+    let startup_log = parent.join("engine-startup.log");
     let mut engine = Engine {
         bin: bin.clone(),
         db: db.clone(),
@@ -127,7 +132,7 @@ fn native_profile_and_tenant_rack_boundary() {
             Command::new(&bin)
                 .args(["serve", dbs])
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
+                .stderr(Stdio::from(fs::File::create(&startup_log).unwrap()))
                 .spawn()
                 .unwrap(),
         ),
@@ -140,7 +145,17 @@ fn native_profile_and_tenant_rack_boundary() {
     let vault = endpoint("critical");
     let until = Instant::now() + Duration::from_secs(20);
     while !a.socket.exists() || !b.socket.exists() || !public.socket.exists() {
-        assert!(Instant::now() < until, "listener startup");
+        if let Some(status) = engine.process.as_mut().unwrap().try_wait().unwrap() {
+            panic!(
+                "engine exited before listener startup: {status}; {}",
+                fs::read_to_string(&startup_log).unwrap_or_default().trim()
+            );
+        }
+        assert!(
+            Instant::now() < until,
+            "listener startup: {}",
+            startup_log.display()
+        );
         std::thread::sleep(Duration::from_millis(30));
     }
     assert!(!vault.socket.exists());

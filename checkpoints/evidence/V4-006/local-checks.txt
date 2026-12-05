@@ -1,0 +1,7 @@
+Rust/Cargo 1.89.0; x86_64 cloud development sandbox.
+V4: locked offline workspace, 103 passed; metering subset, 4 passed.
+Python: 44 installer/import fixtures passed.
+Pinned SSDB CLI and V4 workspace bins: offline build exit 0.
+Signed stage of six built binaries: exit 0, exact cmp on six paths.
+Native Mapper: exit 101; provisioning passed; serve exit 1: Operation not permitted (os error 1).
+No Docker, VPS, GitHub Actions, deployed services or live payments.

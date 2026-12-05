@@ -54,3 +54,5 @@ After verifying the real compiler, run the full local pipeline:
     sh FRESH_SOURCE_PREFIX/v4/scripts/build-local.sh FRESH_SOURCE_PREFIX/v4 FRESH_SOURCE_PREFIX/ssdb-grid LAB_DIR --vendor FRESH_VENDOR_DIR
 
 `--vendor` is mutually exclusive with `--fetch`; the runner checks the vendor manifest/config against exact clean checkouts and invokes Cargo with `--locked --offline` and the generated config. It does not replace host toolchain prerequisites or prove that all build scripts are offline. 17 new fixture tests passed (44 total), including real local Git bundles and synthetic locked crate archives. The actual V4 and SSDB bundles/cache/compiler remain absent from the sandbox. No native build, service activation or release qualification was obtained.
+
+V4-006 exercised pack/stage locally on six real binaries built from verified source. All staged bytes matched the build artifacts under a disposable lab signature. This was development staging only; no services were installed or started and production release provenance is not claimed. Native runner fixture data lives under a short private temporary path recorded in the action directory.

@@ -314,3 +314,9 @@ See [milestone ledger](V4-MILESTONES.md) and [offline import](../installers/READ
 ## V4-005 offline source preparation
 
 See [installer guide](../installers/README.md#offline-source-and-directory-sources-v4-005). The two new Python tools materialize exact Git bundle commits and lock-checked directory sources including the pinned libssdb tree. Local build runner supports --vendor VENDOR_DIR. 44 fixture tests pass, not native or Cargo source-replacement qualification; the actual private source bundles and compiler are unavailable locally. No runtime API, schema, or engine pin change.
+
+## V4-006 local metering and native fixture
+
+The pure reservation reconciler consumes already authenticated reports. Each report must match the full allocation, Ship pair, resource, quote and immutable rate. Four principals must be distinct. Duplicate evidence, overlapping reports or impossible consumption are refused. Gaps and unknown time remain pending. Reserved, fully delivered and consumed time are separate. This function neither authenticates, persists, posts nor authorizes payment.
+
+The native build runner creates a short private temporary root for Unix sockets and explicitly provisions the mapper fixture directory. Mapper uses ARCUM_SSDB_BIN, with legacy SSDB_BIN as a fallback for direct calls. A subprocess exit before startup is reported with its stderr.

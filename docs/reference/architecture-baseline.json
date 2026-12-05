@@ -4,7 +4,7 @@
   "branch": "main",
   "entrypoint": "AGENTS.md",
   "continuation": "checkpoints/LATEST.md",
-  "current_checkpoint": "checkpoints/V4-005-offline-source-and-vendor.md",
+  "current_checkpoint": "checkpoints/V4-006-local-metering-and-build.md",
   "canonical_architecture": [
     "docs/ARCHITECTURE.md",
     "docs/SEMI-SWITCH-MAPPER.md",

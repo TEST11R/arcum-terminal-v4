@@ -27,8 +27,13 @@ umask 077
 run=$(mktemp -d "$lab/v4-build-XXXXXXXX")
 printf '%s\n' "$run"
 export CARGO_TARGET_DIR="$run/target"
-export TMPDIR="$run/tmp"
-mkdir "$TMPDIR"
+# Tests place real Unix sockets several levels below TMPDIR. Keep the
+# disposable root short even when the durable lab path is deeply nested.
+export TMPDIR
+TMPDIR=$(mktemp -d /tmp/at4.XXXXXXXX)
+export ARCUM_MAP_LAB="$TMPDIR/map"
+mkdir "$ARCUM_MAP_LAB"
+printf '%s\n' "$TMPDIR" > "$run/native-fixture-dir.txt"
 export CARGO_HOME="$lab/cargo-home"
 mkdir -p "$CARGO_HOME"
 vendor_config=''
