@@ -13,3 +13,18 @@ Test (synthetic bytes, not executable release):
     PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
 
 Next: reproducible Rust/native SSDB build, signed versioned bundles and architecture/OS checks, dedicated user/service configuration and private native socket, enrollment and qualified native schema provisioning, health checks, migration/backup/rollback, release qualification. Never represent this stage as a running application or a qualified one-click production installer.
+
+## Signed laboratory bundle and local build (V4-002)
+
+Requirements: Linux, Python 3.9+, OpenSSL with Ed25519 pkeyutl support, and a caller-controlled trusted parent directory. For a real build, Git, Rust >=1.89, Cargo, pinned source checkouts, and locked dependencies are required. The local runner invokes the documentation guard, installer suite, engine build, workspace tests, mapper/store/control/MCP/connector live suites and release binary build. No GitHub Actions. Run it from V4:
+
+    sh scripts/build-local.sh /path/to/v4 /path/to/ssdb-grid /path/to/existing-lab --fetch
+
+Omit --fetch to require cached dependencies. A fresh run directory contains logs, revisions and per-step exits. Cargo home and targets are in the lab. On private dependency fetch, use the operator's existing authorized Git access; no credentials are embedded. The runner is not a full release qualification or automatic deployment.
+
+Given a trusted local build output directory and a separately managed Ed25519 signing key:
+
+    python3 installers/bundle.py pack /path/to/release /path/to/new-bundle /path/to/signing-key.pem
+    python3 installers/bundle.py stage /path/to/new-bundle /path/to/fresh-prefix /path/to/trusted-public-key.pem
+
+The public key must be independently authenticated, not supplied by the bundle. Manifest bytes are signed; every binary is checked against signed hashes before staging. The manifest describes lab-only bytes, not proof of binary provenance or platform compatibility. Do not sign untrusted build output. No service starts or data migrations. Signing keys must remain separate from bundles and source. Crash recovery, automatic native provisioning, OS/architecture checks, upgrades and production signing/custody remain open. The 18 local tests use synthetic executable fixtures, not real SSDB binaries. The build runner syntax and missing-Cargo refusal were tested; its full pipeline was not executed here.

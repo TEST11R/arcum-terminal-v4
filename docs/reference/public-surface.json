@@ -354,9 +354,23 @@
       "command": "python3 installers/install.py BUNDLE PREFIX MANIFEST_SHA256",
       "mode": "lab-only staging",
       "services_started": false,
-      "fixture_tests_passed": 9,
-      "release_ready": false
+      "fixture_tests_passed": 18,
+      "release_ready": false,
+      "signed_lab_bundle": {
+        "pack": "python3 installers/bundle.py pack BINARY_DIR DESTINATION SIGNING_KEY",
+        "stage": "python3 installers/bundle.py stage BUNDLE PREFIX TRUSTED_PUBLIC_KEY",
+        "signature": "Ed25519",
+        "synthetic_fixtures": true,
+        "production": false
+      }
     },
-    "inherited_evidence_only": true
+    "inherited_evidence_only": true,
+    "local_build": {
+      "command": "sh scripts/build-local.sh V4_CHECKOUT ENGINE_CHECKOUT LAB_DIR [--fetch]",
+      "syntax_checked": true,
+      "full_pipeline_run": false,
+      "missing_cargo_exit": 2,
+      "no_github_actions": true
+    }
   }
 }

@@ -1,0 +1,23 @@
+test_bundled_trust_key_refused (test_bundle.SignedBundleTests.test_bundled_trust_key_refused) ... ok
+test_manifest_edit_refused (test_bundle.SignedBundleTests.test_manifest_edit_refused) ... ok
+test_missing_signature_refused (test_bundle.SignedBundleTests.test_missing_signature_refused) ... ok
+test_pack_failure_no_destination (test_bundle.SignedBundleTests.test_pack_failure_no_destination) ... ok
+test_pack_never_overwrites (test_bundle.SignedBundleTests.test_pack_never_overwrites) ... ok
+test_signed_manifest_with_tampered_binary_refused (test_bundle.SignedBundleTests.test_signed_manifest_with_tampered_binary_refused) ... ok
+test_signed_round_trip (test_bundle.SignedBundleTests.test_signed_round_trip) ... ok
+test_symlink_signature_refused (test_bundle.SignedBundleTests.test_symlink_signature_refused) ... ok
+test_wrong_key_refused (test_bundle.SignedBundleTests.test_wrong_key_refused) ... ok
+test_bad_manifest_digest (test_installer.InstallerTests.test_bad_manifest_digest) ... ok
+test_binary_tampering_rolls_back (test_installer.InstallerTests.test_binary_tampering_rolls_back) ... ok
+test_existing_prefix_preserved (test_installer.InstallerTests.test_existing_prefix_preserved) ... ok
+test_manifest_unexpected_path (test_installer.InstallerTests.test_manifest_unexpected_path) ... ok
+test_missing_binary (test_installer.InstallerTests.test_missing_binary) ... ok
+test_production_refused (test_installer.InstallerTests.test_production_refused) ... ok
+test_stage_fixture_and_never_start_services (test_installer.InstallerTests.test_stage_fixture_and_never_start_services) ... ok
+test_symlink_binary (test_installer.InstallerTests.test_symlink_binary) ... ok
+test_wrong_engine_pin (test_installer.InstallerTests.test_wrong_engine_pin) ... ok
+
+----------------------------------------------------------------------
+Ran 18 tests in 0.210s
+
+OK

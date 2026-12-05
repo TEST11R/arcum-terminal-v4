@@ -4,7 +4,7 @@
   "branch": "main",
   "entrypoint": "AGENTS.md",
   "continuation": "checkpoints/LATEST.md",
-  "current_checkpoint": "checkpoints/V4-001-local-bootstrap.md",
+  "current_checkpoint": "checkpoints/V4-002-local-build-bundle.md",
   "canonical_architecture": [
     "docs/ARCHITECTURE.md",
     "docs/SEMI-SWITCH-MAPPER.md",
@@ -33,7 +33,7 @@
   ],
   "one_common_libssdb": true,
   "legacy_runtime": "compatibility only; no migration",
-  "historical_checkpoint_revision": "2ea74ec959ef2a54b59c195b11f38ebbb28606c7",
+  "historical_checkpoint_revision": "717f404c30665e1868ca719010d41128c576782a",
   "historical_evidence": "checkpoints/evidence/",
   "historical_design_authoritative": false,
   "inventory_model": {

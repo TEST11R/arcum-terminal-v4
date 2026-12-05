@@ -298,3 +298,7 @@ MAP-011 mapping v3 adds MAPT-056–074 and SCP-12–17; no new native schema, pa
 ## V4-001 offline bundle staging and domain candidates
 
 See [installer guide](../installers/README.md). Command: `python3 installers/install.py BUNDLE PREFIX MANIFEST_SHA256`. Only a complete lab-only bundle with an independently trusted manifest SHA-256 and exact native engine pin is accepted. Fresh user-controlled prefix only; no services started, no migration or payment. Rust economy candidates are not compiled or wired. Existing runtime commands and routes remain unchanged. Nine Python fixture tests passed; inherited V3 qualification is historical only.
+
+## V4-002 local build and signed staging
+
+See [installer guide](../installers/README.md) for the local locked build runner and Ed25519 signed lab bundle commands. All 18 synthetic installer tests passed. The full native build/test runner was not executed (missing Cargo); no new runtime route, schema, or production qualification. Signed staging verifies a separately trusted publisher key and existing lab manifest constraints, not provenance or OS compatibility by itself.

@@ -44,3 +44,7 @@ MAP-011 target: Administration Ship Manager, Provider Manager, verification, ant
 ## V4-001 — local implementation start
 
 The full V3 MAP-011 tree was imported at 458187d3cecec51501366f0b9281d8b391fcd4e8 with identical Git blob hashes. V3 remains unchanged; V4 is a separate implementation line. The approved architecture and mapping registry are retained. The new economy domain module contains capacity, reservation/SLA arithmetic and balanced posting candidates; none is wired to runtime, persistent authority or real payments. The sandbox had no Rust toolchain; the Rust tests are written but not run. [Offline lab bundle staging](installers/README.md) passed nine fixture tests using Python 3.13.5. It is not a runnable release or production installer. See [LATEST](checkpoints/LATEST.md) for the next gates.
+
+## V4-002 — local build runner and signed lab bundles
+
+Run the pinned local build/test sequence from clean checkouts with `sh scripts/build-local.sh V4_CHECKOUT ENGINE_CHECKOUT LAB_DIR --fetch` (omit `--fetch` when dependencies are cached). See [installer guide](installers/README.md). Signed bundle creation and independent-key verification were exercised with synthetic executable fixtures; all 18 installer tests passed locally. Real Rust/native compilation remains blocked by missing toolchain and unavailable dependency downloads in the sandbox. No production installation or deployment is claimed.

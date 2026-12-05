@@ -1,0 +1,6 @@
+Local sandbox curl attempts:
+https://static.rust-lang.org/dist/channel-rust-stable.toml: curl (6) Could not resolve host: static.rust-lang.org
+https://index.crates.io/config.json: curl (6) Could not resolve host: index.crates.io
+https://github.com/TEST11R/arcum-terminal-v4: curl (6) Could not resolve host: github.com
+https://deb.debian.org/debian/dists/trixie/Release: curl (6) Could not resolve host: deb.debian.org
+No rustc or cargo found on PATH. A public Rust channel retrieval through the available download facility also failed. No VPS or GitHub Actions used.
