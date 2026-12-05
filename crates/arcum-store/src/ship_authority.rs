@@ -592,3 +592,7 @@ pub mod enrollment;
 pub mod access;
 
 pub mod leases;
+
+pub mod runtime_registry;
+
+pub mod relations;

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Implement native resource, relation and read-binding registry; typed signed read dispatch, connector host/file read adapter and grant-filtered native Bridge read routes. Internal/opt-in lab implementation, not a deployed runtime.
+
 - Add native Ship grants, source-bound MCP delegation/session storage and durable exact-lease admission with nonce, concurrency, one-time dispatch and cancellation/outcome transitions. Internal lab adapters; no runtime cutover.
 
 - Implement common Ship/MCP execution authority, device-bound enrollment, Marketplace order lifecycle and finance domain workflows; add native fenced operating-policy and enrollment adapters. No public runtime or live payment activation.

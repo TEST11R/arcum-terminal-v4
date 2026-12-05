@@ -220,7 +220,7 @@ struct Resolved {
     challenge: Option<([u8; 32], Uuid)>,
 }
 #[derive(Clone)]
-pub struct ShipLeaseStore(ShipAccessStore);
+pub struct ShipLeaseStore(pub(super) ShipAccessStore);
 impl ShipLeaseStore {
     pub fn open(
         registry: &RouteRegistry,

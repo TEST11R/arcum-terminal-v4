@@ -1,0 +1,790 @@
+//! Internal native runtime registry for brought-in resources and connector
+//! read bindings. All writes are same-table CAS against Ship authority.
+//! The platform qualification catalog remains independently trusted; no
+//! customer-selected issuer or tool can extend its ceiling.
+use super::access::{typed_row, NativeRows, Row, ShipAccessStore, Stored};
+use super::leases::{ExecutionInput, Job, McpCall, ShipLeaseStore};
+use super::*;
+use arcum_domain::{
+    common_authority::{
+        AllocationPin, Connection, Connector, ExecutionPolicy, Issuer, Subject, Target, Tool,
+    },
+    execution_authority::{Capability, CurrentAuthority, Lease, MAX_LEASE_SECONDS},
+    inventory::{
+        validate_inventory, InventoryResource, RelationRule, ResourceRelation, ResourceType,
+    },
+    organization::CollectionKind,
+    typed_read::{ReadDispatch, ReadRequest, ReadTool},
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum Origin {
+    BroughtIn,
+    Rental { allocation: Uuid },
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Resource {
+    pub record: InventoryResource,
+    pub origin: Origin,
+    pub active: bool,
+}
+impl Resource {
+    fn row(&self) -> Result<Row, StoreError> {
+        typed_row(
+            format!("@resource/{}", self.record.id),
+            format!("@resource/{}", self.record.ship_id),
+            "RESOURCE_V1",
+            if self.active { "ACTIVE" } else { "INACTIVE" },
+            self.record.revision,
+            self,
+        )
+    }
+}
+/// Host evidence is a short-lived signed statement from the enrolled device.
+/// An independent trusted observer must additionally match the pinned host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostObservation {
+    pub id: Uuid,
+    pub ship: Uuid,
+    pub resource: Uuid,
+    pub connector: Uuid,
+    pub generation: u64,
+    pub host_identity: [u8; 32],
+    pub observed_at: u64,
+    pub expires: u64,
+}
+pub fn observation_bytes(o: &HostObservation) -> Vec<u8> {
+    let mut b = b"arcum-v4/host-observation/v1\0".to_vec();
+    for id in [o.id, o.ship, o.resource, o.connector] {
+        b.extend_from_slice(id.as_bytes());
+    }
+    for n in [o.generation, o.observed_at, o.expires] {
+        b.extend_from_slice(&n.to_be_bytes());
+    }
+    b.extend_from_slice(&o.host_identity);
+    b
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeBinding {
+    pub id: Uuid,
+    pub ship: Uuid,
+    pub resource: Uuid,
+    pub revision: u64,
+    pub resource_revision: u64,
+    pub connector: Uuid,
+    pub generation: u64,
+    pub host_identity: [u8; 32],
+    pub issuer: Issuer,
+    pub policies: Vec<ExecutionPolicy>,
+    pub active: bool,
+}
+impl RuntimeBinding {
+    fn row(&self) -> Result<Row, StoreError> {
+        typed_row(
+            format!("@runtime-binding/{}", self.resource),
+            format!("@runtime-binding/{}", self.ship),
+            "RUNTIME_BINDING_V1",
+            if self.active { "ACTIVE" } else { "INACTIVE" },
+            self.revision,
+            self,
+        )
+    }
+}
+/// Catalog inputs must be obtained through independently qualified platform
+/// custody; this lab adapter does not expose catalog publication to Ships.
+pub struct Catalog<'a> {
+    pub types: &'a HashSet<ResourceType>,
+    pub relations: &'a HashSet<RelationRule>,
+    pub tools: &'a [ReadTool],
+    pub issuers: &'a [Issuer],
+}
+#[derive(Clone, Debug)]
+pub struct RegistryGrant {
+    pub id: Uuid,
+    pub ship: Uuid,
+    pub membership: Uuid,
+    pub membership_revision: u64,
+    pub policy_revision: u64,
+    pub resource: Option<Uuid>,
+    pub revision: u64,
+    pub expires: u64,
+    pub active: bool,
+}
+fn allowed(g: &RegistryGrant, ctx: &ShipContext, id: Uuid, now: u64) -> bool {
+    !g.id.is_nil()
+        && g.active
+        && g.revision != 0
+        && g.ship == ctx.ship_id()
+        && g.membership == ctx.membership_id()
+        && g.membership_revision == ctx.membership_revision()
+        && g.policy_revision == ctx.policy_revision()
+        && g.resource.is_none_or(|r| r == id)
+        && now < g.expires
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Intent {
+    request: Uuid,
+    actor: Uuid,
+    resource: Uuid,
+    action: String,
+    revision: u64,
+}
+fn intent(
+    scope: ScopeKey,
+    request: Uuid,
+    actor: Uuid,
+    resource: Uuid,
+    action: &str,
+    revision: u64,
+) -> Result<Row, StoreError> {
+    if request.is_nil() {
+        return Err(StoreError::Denied);
+    }
+    typed_row(
+        format!("@registry-intent/{request}"),
+        format!("@registry-intent/{}", scope.tenant),
+        "REGISTRY_INTENT_V1",
+        "COMMITTED",
+        revision,
+        &Intent {
+            request,
+            actor,
+            resource,
+            action: action.into(),
+            revision,
+        },
+    )
+}
+#[derive(Clone)]
+pub struct ShipRuntimeRegistry(ShipAccessStore);
+impl ShipRuntimeRegistry {
+    pub fn open(
+        registry: &RouteRegistry,
+        scope: ScopeKey,
+        connection: &Path,
+    ) -> Result<Self, StoreError> {
+        Ok(Self(ShipAccessStore::open(registry, scope, connection)?))
+    }
+    pub(super) fn rows(&self) -> &NativeRows {
+        &self.0 .0
+    }
+    pub(super) fn reader(&self) -> &ShipAuthorityReader {
+        &self.rows().0
+    }
+    pub(super) fn snapshot(&self, expected: u64) -> Result<Snapshot, StoreError> {
+        let snap = self.reader().snapshot(self.reader().scope)?;
+        if snap.fence_version != expected {
+            return Err(StoreError::Conflict);
+        }
+        Ok(snap)
+    }
+    pub(super) fn resources(
+        &self,
+        snap: &Snapshot,
+        catalog: &Catalog<'_>,
+    ) -> Result<Vec<Stored<Resource>>, StoreError> {
+        let ship = self.reader().scope.tenant;
+        let rows =
+            self.rows()
+                .list::<Resource>(snap, &format!("@resource/{ship}"), "RESOURCE_V1")?;
+        let mut stored = Vec::new();
+        for (id, r, rev, state) in rows {
+            let v = &r.value;
+            if id != format!("@resource/{}", v.record.id)
+                || v.record.ship_id != ship
+                || v.record.revision != rev
+                || state != if v.active { "ACTIVE" } else { "INACTIVE" }
+                || matches!(v.origin,Origin::Rental{allocation} if allocation.is_nil())
+            {
+                return Err(StoreError::Decode);
+            }
+            stored.push(r);
+        }
+        let records: Vec<_> = stored.iter().map(|r| r.value.record.clone()).collect();
+        validate_inventory(ship, catalog.types, &HashSet::new(), &records, &[])
+            .map_err(|_| StoreError::Decode)?;
+        Ok(stored)
+    }
+    fn binding(
+        &self,
+        snap: &Snapshot,
+        resource: Uuid,
+    ) -> Result<Option<Stored<RuntimeBinding>>, StoreError> {
+        let ship = self.reader().scope.tenant;
+        let result = self.rows().read::<RuntimeBinding>(
+            snap,
+            &format!("@runtime-binding/{resource}"),
+            &format!("@runtime-binding/{ship}"),
+            "RUNTIME_BINDING_V1",
+        )?;
+        let Some((r, rev, state)) = result else {
+            return Ok(None);
+        };
+        let b = &r.value;
+        if b.ship != ship
+            || b.resource != resource
+            || b.id.is_nil()
+            || b.revision != rev
+            || state != if b.active { "ACTIVE" } else { "INACTIVE" }
+        {
+            return Err(StoreError::Decode);
+        }
+        Ok(Some(r))
+    }
+    /// Add/rename/disable an existing brought-in identity. No host deletion,
+    /// no ownership transfer, no unverified rental creation. Resource type is
+    /// immutable in this adapter. New revisions fence old leases.
+    pub fn put_resource(
+        &self,
+        ctx: &ShipContext,
+        expected_fence: u64,
+        grant: &RegistryGrant,
+        catalog: &Catalog<'_>,
+        request: Uuid,
+        resource: Resource,
+        expected_revision: Option<u64>,
+        now: u64,
+    ) -> Result<Resource, StoreError> {
+        let snap = self.snapshot(expected_fence)?;
+        let scope = self.reader().scope;
+        snap.domain
+            .require_master(ctx)
+            .map_err(|_| StoreError::Denied)?;
+        let id = resource.record.id;
+        if resource.record.ship_id != scope.tenant
+            || !allowed(grant, ctx, id, now)
+            || resource.origin != Origin::BroughtIn
+        {
+            return Err(StoreError::Denied);
+        }
+        let stored = self.resources(&snap, catalog)?;
+        let old = stored.iter().find(|r| r.value.record.id == id);
+        match (old, expected_revision) {
+            (None, None) if resource.record.revision == 1 && resource.active => (),
+            (Some(r), Some(rev))
+                if r.value.record.revision == rev
+                    && r.value.origin == resource.origin
+                    && r.value.record.resource_type == resource.record.resource_type
+                    && rev.checked_add(1) == Some(resource.record.revision) =>
+            {
+                ()
+            }
+            _ => return Err(StoreError::Conflict),
+        }
+        let mut candidate: Vec<_> = stored
+            .iter()
+            .filter(|r| r.value.record.id != id)
+            .map(|r| r.value.record.clone())
+            .collect();
+        candidate.push(resource.record.clone());
+        if candidate.len() >= usize::from(LIST_LIMIT) {
+            return Err(StoreError::Limit);
+        }
+        validate_inventory(
+            scope.tenant,
+            catalog.types,
+            &HashSet::new(),
+            &candidate,
+            &[],
+        )
+        .map_err(|_| StoreError::Denied)?;
+        let event = intent(
+            scope,
+            request,
+            ctx.user_id(),
+            id,
+            "PUT_RESOURCE",
+            resource.record.revision,
+        )?;
+        match old {
+            Some(r) => self.rows().commit(
+                &snap,
+                vec![(r.row, r.version, resource.row()?)],
+                vec![event],
+            )?,
+            None => self
+                .rows()
+                .commit(&snap, vec![], vec![resource.row()?, event])?,
+        }
+        Ok(resource)
+    }
+    /// Trusted qualified connector binding. All execution policies must be
+    /// bounded read-only policies and refer to this exact current resource.
+    pub fn put_binding(
+        &self,
+        ctx: &ShipContext,
+        expected_fence: u64,
+        grant: &RegistryGrant,
+        catalog: &Catalog<'_>,
+        request: Uuid,
+        binding: RuntimeBinding,
+        expected_revision: Option<u64>,
+        now: u64,
+    ) -> Result<(), StoreError> {
+        let snap = self.snapshot(expected_fence)?;
+        let scope = self.reader().scope;
+        snap.domain
+            .require_master(ctx)
+            .map_err(|_| StoreError::Denied)?;
+        let resources = self.resources(&snap, catalog)?;
+        let r = resources
+            .iter()
+            .find(|r| r.value.record.id == binding.resource)
+            .ok_or(StoreError::Missing)?;
+        if !allowed(grant, ctx, binding.resource, now)
+            || !r.value.active
+            || binding.ship != scope.tenant
+            || binding.resource_revision != r.value.record.revision
+            || binding.id.is_nil()
+            || binding.connector.is_nil()
+            || binding.generation == 0
+            || binding.host_identity == [0; 32]
+            || binding.issuer.ship != scope.tenant
+            || !binding.issuer.active
+            || binding.issuer.expires <= now
+            || binding.issuer.id.is_nil()
+            || binding.issuer.generation == 0
+            || binding.issuer.public_key == [0; 32]
+            || catalog
+                .issuers
+                .iter()
+                .filter(|i| i.id == binding.issuer.id)
+                .count()
+                != 1
+            || !catalog.issuers.contains(&binding.issuer)
+            || binding.policies.is_empty()
+            || binding.policies.len() > 2
+        {
+            return Err(StoreError::Denied);
+        }
+        for (idx, p) in binding.policies.iter().enumerate() {
+            if p.ship != scope.tenant
+                || p.resource != binding.resource
+                || p.policy_revision != scope.policy_revision
+                || p.revision != binding.revision
+                || !p.capability.read_only()
+                || p.max_lease_seconds == 0
+                || p.max_lease_seconds > MAX_LEASE_SECONDS
+                || p.concurrency_limit == 0
+                || p.concurrency_limit > 32
+                || binding.policies[..idx]
+                    .iter()
+                    .any(|x| x.capability == p.capability)
+            {
+                return Err(StoreError::Denied);
+            }
+        }
+        let (generation, fence) = super::enrollment::ShipEnrollmentStore(self.reader().clone())
+            .current_generation(ctx, binding.resource)?;
+        let g = generation.ok_or(StoreError::Denied)?;
+        if fence != snap.fence_version
+            || g.connector != binding.connector
+            || g.generation != binding.generation
+            || binding
+                .policies
+                .iter()
+                .any(|p| !g.ceiling.capabilities.contains(&p.capability))
+        {
+            return Err(StoreError::Denied);
+        }
+        let old = self.binding(&snap, binding.resource)?;
+        match (&old, expected_revision) {
+            (None, None) if binding.revision == 1 => (),
+            (Some(r), Some(rev))
+                if r.value.revision == rev
+                    && r.value.id == binding.id
+                    && rev.checked_add(1) == Some(binding.revision) =>
+            {
+                ()
+            }
+            _ => return Err(StoreError::Conflict),
+        }
+        let event = intent(
+            scope,
+            request,
+            ctx.user_id(),
+            binding.resource,
+            "PUT_BINDING",
+            binding.revision,
+        )?;
+        match old {
+            Some(r) => {
+                self.rows()
+                    .commit(&snap, vec![(r.row, r.version, binding.row()?)], vec![event])
+            }
+            None => self
+                .rows()
+                .commit(&snap, vec![], vec![binding.row()?, event]),
+        }
+    }
+    /// Internal trusted resource view; never use as a public listing without
+    /// applying per-resource visibility and grants. It includes inactive IDs.
+    pub fn select_member(&self, authenticated_user: Uuid) -> Result<ShipContext, StoreError> {
+        let snap = self.reader().snapshot(self.reader().scope)?;
+        let ctx = snap
+            .domain
+            .select(authenticated_user)
+            .map_err(|_| StoreError::Denied)?;
+        self.rows().recheck(&snap)?;
+        Ok(ctx)
+    }
+    /// A member's grant-filtered Inventory projection, not a complete RACK dump.
+    pub fn visible_inventory(
+        &self,
+        ctx: &ShipContext,
+        catalog: &Catalog<'_>,
+        grant_id: Uuid,
+        now: u64,
+    ) -> Result<(Vec<InventoryResource>, Vec<ResourceRelation>, u64), StoreError> {
+        let snap = self.reader().snapshot(self.reader().scope)?;
+        snap.domain
+            .revalidate(ctx)
+            .map_err(|_| StoreError::Denied)?;
+        let g = self.0.grant(&snap, grant_id)?.value;
+        let grant = g.grant;
+        if g.source.is_some()
+            || !grant.active
+            || grant.ship != ctx.ship_id()
+            || grant.subject != Subject::Member(ctx.membership_id())
+            || grant.subject_revision != ctx.membership_revision()
+            || grant.policy_revision != ctx.policy_revision()
+            || grant.capability != Capability::InventoryRead
+            || now >= grant.expires
+        {
+            return Err(StoreError::Denied);
+        }
+        let resources = self.resources(&snap, catalog)?;
+        let relations = self.relations(&snap, catalog, &resources)?;
+        let all: Vec<_> = resources.iter().map(|r| r.value.record.clone()).collect();
+        let org = self.0.organization(&snap, ctx, &all)?;
+        let group = match grant.target {
+            Target::Group { id, revision } => {
+                if !org.collections().iter().any(|g| {
+                    g.id == id && g.kind == CollectionKind::Group && g.revision == revision
+                }) {
+                    return Err(StoreError::Denied);
+                }
+                Some(id)
+            }
+            _ => None,
+        };
+        let mut visible: Vec<_> = resources
+            .into_iter()
+            .filter(|r| r.value.active)
+            .map(|r| r.value.record)
+            .filter(|r| match grant.target {
+                Target::Ship => true,
+                Target::Resource(id) => r.id == id,
+                Target::Group { .. } => org.assignments().iter().any(|a| {
+                    a.kind == CollectionKind::Group
+                        && Some(a.collection_id) == group
+                        && a.resource_id == r.id
+                }),
+            })
+            .collect();
+        visible.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+        self.rows().recheck(&snap)?;
+        let ids: HashSet<_> = visible.iter().map(|r| r.id).collect();
+        let mut edges: Vec<_> = relations
+            .into_iter()
+            .filter(|r| {
+                r.value.active
+                    && ids.contains(&r.value.record.source)
+                    && ids.contains(&r.value.record.target)
+            })
+            .map(|r| r.value.record)
+            .collect();
+        edges.sort_by_key(|e| e.id);
+        Ok((visible, edges, snap.fence_version))
+    }
+    pub fn inventory_snapshot(
+        &self,
+        ctx: &ShipContext,
+        catalog: &Catalog<'_>,
+    ) -> Result<(Vec<Resource>, u64), StoreError> {
+        let snap = self.reader().snapshot(self.reader().scope)?;
+        snap.domain
+            .revalidate(ctx)
+            .map_err(|_| StoreError::Denied)?;
+        let resources = self
+            .resources(&snap, catalog)?
+            .into_iter()
+            .map(|r| r.value)
+            .collect();
+        self.rows().recheck(&snap)?;
+        Ok((resources, snap.fence_version))
+    }
+    /// Resolve the current native registry. The observer is independent of the
+    /// caller; neither a client-provided identity nor a self-report suffices.
+    pub fn resolve_read(
+        &self,
+        ctx: &ShipContext,
+        catalog: &Catalog<'_>,
+        query: &ReadQuery<'_>,
+    ) -> Result<ResolvedRead, StoreError> {
+        let snap = self.reader().snapshot(self.reader().scope)?;
+        let scope = self.reader().scope;
+        snap.domain
+            .revalidate(ctx)
+            .map_err(|_| StoreError::Denied)?;
+        let resources = self.resources(&snap, catalog)?;
+        let r = resources
+            .iter()
+            .find(|r| r.value.record.id == query.resource)
+            .ok_or(StoreError::Missing)?
+            .value
+            .clone();
+        let b = self
+            .binding(&snap, query.resource)?
+            .ok_or(StoreError::Denied)?
+            .value;
+        if !r.active
+            || !b.active
+            || b.resource_revision != r.record.revision
+            || !catalog.issuers.contains(&b.issuer)
+            || !b.issuer.active
+            || query.now >= b.issuer.expires
+            || catalog
+                .issuers
+                .iter()
+                .filter(|i| i.id == b.issuer.id)
+                .count()
+                != 1
+        {
+            return Err(StoreError::Denied);
+        }
+        let mut tools = catalog.tools.iter().filter(|t| t.id == query.tool);
+        let tool = tools.next().ok_or(StoreError::Denied)?;
+        if tools.next().is_some() || !tool.matches(query.operation) {
+            return Err(StoreError::Denied);
+        }
+        let cap = query.operation.capability();
+        let mut policies = b.policies.iter().filter(|p| p.capability == cap);
+        let p = policies.next().ok_or(StoreError::Denied)?.clone();
+        if policies.next().is_some()
+            || !p.active
+            || p.revision != b.revision
+            || p.policy_revision != scope.policy_revision
+        {
+            return Err(StoreError::Denied);
+        }
+        let (g, fence) = super::enrollment::ShipEnrollmentStore(self.reader().clone())
+            .current_generation(ctx, query.resource)?;
+        let g = g.ok_or(StoreError::Denied)?;
+        let o = query.observation;
+        if fence != snap.fence_version
+            || g.connector != b.connector
+            || g.generation != b.generation
+            || !g.ceiling.capabilities.contains(&cap)
+            || o.id.is_nil()
+            || o.ship != scope.tenant
+            || o.resource != query.resource
+            || o.connector != g.connector
+            || o.generation != g.generation
+            || o.host_identity != b.host_identity
+            || query.independent_host_identity != b.host_identity
+            || o.observed_at > query.now
+            || query.now >= o.expires
+            || o.expires
+                .checked_sub(o.observed_at)
+                .is_none_or(|ttl| ttl > 120)
+        {
+            return Err(StoreError::Denied);
+        }
+        arcum_domain::verify_execution_outcome(
+            &g.public_key,
+            &observation_bytes(o),
+            query.observation_signature,
+        )
+        .map_err(|_| StoreError::Denied)?;
+        // Rental creation is not exposed. Only a qualified entitlement loader
+        // can supply an active allocation matching an existing rental record.
+        let allocation = match (&r.origin, query.allocation) {
+            (Origin::BroughtIn, None) => None,
+            (Origin::Rental { allocation }, Some(a))
+                if *allocation == a.id
+                    && a.ship == scope.tenant
+                    && a.resource == query.resource
+                    && a.active
+                    && a.verified
+                    && a.starts <= query.now
+                    && query.now < a.expires =>
+            {
+                Some(a.clone())
+            }
+            _ => return Err(StoreError::Denied),
+        };
+        let parameters = query
+            .operation
+            .canonical_bytes()
+            .map_err(|_| StoreError::Denied)?;
+        let connector = Connector {
+            id: g.connector,
+            ship: scope.tenant,
+            resource: query.resource,
+            generation: g.generation,
+            read_only: true,
+            capabilities: vec![cap],
+            active: true,
+            valid_until: o.expires,
+        };
+        let connection = Connection {
+            id: b.id,
+            ship: scope.tenant,
+            resource: query.resource,
+            connector: g.connector,
+            generation: g.generation,
+            host_identity: b.host_identity,
+            observed_host_identity: o.host_identity,
+            allocation,
+            revision: b.revision,
+            active: true,
+        };
+        self.rows().recheck(&snap)?;
+        Ok(ResolvedRead {
+            store: self.lease_store(),
+            fence: snap.fence_version,
+            resources: resources.into_iter().map(|x| x.value.record).collect(),
+            resource: r.record,
+            execution: p,
+            tool: Tool {
+                id: tool.id,
+                version: tool.version,
+                adapter: tool.adapter,
+                adapter_version: tool.adapter_version,
+                capability: cap,
+                active: true,
+            },
+            connector,
+            connection,
+            issuer: b.issuer,
+            parameters,
+            operation: query.operation.clone(),
+            grant: query.grant,
+            job: query.job,
+            now: query.now,
+        })
+    }
+    pub fn lease_store(&self) -> ShipLeaseStore {
+        ShipLeaseStore(self.0.clone())
+    }
+}
+pub struct ReadQuery<'a> {
+    pub resource: Uuid,
+    pub tool: Uuid,
+    pub grant: Uuid,
+    pub job: Uuid,
+    pub operation: &'a ReadRequest,
+    pub observation: &'a HostObservation,
+    pub observation_signature: &'a [u8; 64],
+    pub independent_host_identity: [u8; 32],
+    pub allocation: Option<&'a AllocationPin>,
+    pub now: u64,
+}
+/// Non-public fields prevent construction from arbitrary request JSON.
+/// Must be freshly resolved for each prepare/admit/dispatch call.
+pub struct ResolvedRead {
+    store: ShipLeaseStore,
+    fence: u64,
+    resources: Vec<InventoryResource>,
+    resource: InventoryResource,
+    execution: ExecutionPolicy,
+    tool: Tool,
+    connector: Connector,
+    connection: Connection,
+    issuer: Issuer,
+    parameters: Vec<u8>,
+    operation: ReadRequest,
+    grant: Uuid,
+    job: Uuid,
+    now: u64,
+}
+impl ResolvedRead {
+    fn dispatch(&self, job: Job, request: Uuid) -> Result<ReadDispatch, StoreError> {
+        let envelope = ReadDispatch {
+            lease: job.lease,
+            operation: self.operation.clone(),
+            request,
+            job_revision: job.revision,
+            claimed_at: job.dispatched_at.ok_or(StoreError::Decode)?,
+        };
+        envelope.signing_bytes().map_err(|_| StoreError::Decode)?;
+        Ok(envelope)
+    }
+    fn input(&self) -> Result<ExecutionInput<'_>, StoreError> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| StoreError::Denied)?
+            .as_secs();
+        if now < self.now || now - self.now > 5 {
+            return Err(StoreError::Denied);
+        }
+        Ok(ExecutionInput {
+            expected_fence: self.fence,
+            resources: &self.resources,
+            resource: &self.resource,
+            resource_active: true,
+            rented: self.connection.allocation.is_some(),
+            execution: &self.execution,
+            tool: &self.tool,
+            connector: &self.connector,
+            connection: &self.connection,
+            issuer: &self.issuer,
+            canonical_parameters: &self.parameters,
+            grant: self.grant,
+            job: self.job,
+            now,
+        })
+    }
+    pub fn prepare_member(&self, ctx: &ShipContext) -> Result<CurrentAuthority, StoreError> {
+        self.store.prepare_member(ctx, &self.input()?)
+    }
+    pub fn admit_member(
+        &self,
+        ctx: &ShipContext,
+        lease: &Lease,
+        sig: &[u8; 64],
+    ) -> Result<Job, StoreError> {
+        self.store.admit_member(ctx, &self.input()?, lease, sig)
+    }
+    pub fn claim_member(
+        &self,
+        ctx: &ShipContext,
+        request: Uuid,
+        sig: &[u8; 64],
+    ) -> Result<ReadDispatch, StoreError> {
+        let job = self
+            .store
+            .claim_dispatch_member(ctx, &self.input()?, request, sig)?;
+        self.dispatch(job, request)
+    }
+    pub fn prepare_mcp(&self, call: McpCall<'_>) -> Result<CurrentAuthority, StoreError> {
+        self.store.prepare_mcp(&self.input()?, call)
+    }
+    pub fn admit_mcp(
+        &self,
+        call: McpCall<'_>,
+        lease: &Lease,
+        sig: &[u8; 64],
+    ) -> Result<Job, StoreError> {
+        self.store.admit_mcp(&self.input()?, call, lease, sig)
+    }
+    pub fn claim_mcp(
+        &self,
+        call: McpCall<'_>,
+        request: Uuid,
+        sig: &[u8; 64],
+    ) -> Result<ReadDispatch, StoreError> {
+        let job = self
+            .store
+            .claim_dispatch_mcp(&self.input()?, call, request, sig)?;
+        self.dispatch(job, request)
+    }
+}

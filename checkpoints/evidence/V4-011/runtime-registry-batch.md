@@ -1,0 +1,7 @@
+# Native runtime registry continuation evidence
+
+Parent: `14ad47a6446ba0e9bc3ee8bd9138c5623f0d09a6`. Ubuntu 24.04 lab srv22075. Worktree `/mnt/arcum-lab/arcum-terminal-v4/runtime-registry-LjpCWM/source`; action logs in sibling `actions/`. Official pinned SSDB-GRID libssdb c2715349e4b3fdcfb517e6e86fd7510bdac91742 was temporarily substituted by the corresponding local source in the offline compilation copy; original Cargo.toml and Cargo.lock restored. `cargo check --offline --locked -p arcum-store -p arcum-connector -p arcum-control` passed (relations-check.log). No full tests, live qualification or deployment.
+
+## Development continuation
+
+Build from this source and preserve the exact existing native authority and canonical logical mapping. The registry now supplies the complete resource snapshot and bounded connector read execution inputs to the previous native access/lease modules. The read transport requires independent authenticated platform catalog and dispatch/operation issuer custody, current authority retrieval on the connector, and transport delivery/reconciliation; neither a public lease nor the envelope alone permits execution. Bridge routes are not mounted by the legacy runtime; wire a qualified account identity provider and independently authorized Ship route selection first. Finish actual separate-process/host execution, typed write/PTY adapters, layout/work scope placement, persistent Marketplace/finance transactions and operational installer lifecycle without weakening authority or declaring unqualified gates closed.

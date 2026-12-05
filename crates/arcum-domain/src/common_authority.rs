@@ -248,7 +248,8 @@ pub fn change_mode(
     })
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Tool {
     pub id: Uuid,
     pub version: u64,
@@ -257,7 +258,8 @@ pub struct Tool {
     pub capability: Capability,
     pub active: bool,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExecutionPolicy {
     pub ship: Uuid,
     pub resource: Uuid,
@@ -269,7 +271,8 @@ pub struct ExecutionPolicy {
     pub maintenance_allowed: bool,
     pub active: bool,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Connector {
     pub id: Uuid,
     pub ship: Uuid,
@@ -280,7 +283,8 @@ pub struct Connector {
     pub active: bool,
     pub valid_until: u64,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Issuer {
     pub id: Uuid,
     pub ship: Uuid,
@@ -290,7 +294,8 @@ pub struct Issuer {
     pub active: bool,
 }
 /// Connector-first; alternate credentials are never materialized here.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Connection {
     pub id: Uuid,
     pub ship: Uuid,
@@ -303,7 +308,8 @@ pub struct Connection {
     pub revision: u64,
     pub active: bool,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AllocationPin {
     pub id: Uuid,
     pub ship: Uuid,

@@ -331,3 +331,5 @@ mod tests {
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 }
+
+pub mod native_bridge;

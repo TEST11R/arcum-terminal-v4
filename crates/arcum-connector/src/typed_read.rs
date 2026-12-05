@@ -1,0 +1,319 @@
+//! Connector-side bounded read execution. No shell or mutation path.
+//! Requires both a valid operation lease and an independent dispatch signature,
+//! plus trusted fresh local authority. Local replay claims are durable and never
+//! reopened on errors. No network listener or credential-bearing service.
+use arcum_domain::{
+    common_authority::{request_digest, Connection, ExecutionPolicy, Tool},
+    execution_authority::{operation_digest, verify_exact_lease, CurrentAuthority},
+    inventory::InventoryResource,
+    typed_read::{ReadDispatch, ReadRequest},
+};
+use std::{
+    ffi::CString,
+    fs::{File, OpenOptions},
+    io::{Read, Write},
+    os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::fs::{FileExt, MetadataExt, OpenOptionsExt},
+    },
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use uuid::Uuid;
+
+#[derive(Debug)]
+pub enum ReadError {
+    Denied,
+    Stale,
+    Replay,
+    Io,
+    Unsupported,
+}
+/// These fields come from a locally trusted current authority loader, never
+/// from the request envelope. The dispatch signer is separately pinned.
+pub struct ReadPin<'a> {
+    pub authority: &'a CurrentAuthority,
+    pub resource: &'a InventoryResource,
+    pub tool: &'a Tool,
+    pub connection: &'a Connection,
+    pub policy: &'a ExecutionPolicy,
+    pub dispatch_public_key: [u8; 32],
+    pub dispatch_key_expires: u64,
+    pub checked_at: u64,
+    pub local_ship: Uuid,
+    pub local_resource: Uuid,
+    pub local_connector: Uuid,
+    pub local_generation: u64,
+    pub local_host_identity: [u8; 32],
+}
+pub struct ReadResult {
+    pub job: Uuid,
+    pub nonce: Uuid,
+    pub bytes: Vec<u8>,
+    pub digest: [u8; 32],
+}
+fn unix_now() -> Result<u64, ReadError> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|t| t.as_secs())
+        .map_err(|_| ReadError::Stale)
+}
+fn root_dir(path: &Path, strict_private: bool) -> Result<File, ReadError> {
+    if !path.is_absolute()
+        || path == Path::new("/")
+        || path.canonicalize().map_err(|_| ReadError::Io)? != path
+    {
+        return Err(ReadError::Denied);
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)
+        .map_err(|_| ReadError::Io)?;
+    let meta = file.metadata().map_err(|_| ReadError::Io)?;
+    if !meta.is_dir()
+        || meta.uid() != unsafe { libc::geteuid() }
+        || meta.mode() & if strict_private { 0o077 } else { 0o022 } != 0
+    {
+        return Err(ReadError::Denied);
+    }
+    Ok(file)
+}
+/// Never re-execute a nonce, including after a crash following the durable claim.
+/// The directory is dedicated per device generation and must be kept in protected
+/// local custody across restarts and upgrades. No automatic pruning.
+fn claim_nonce(dir: &File, dispatch: &ReadDispatch) -> Result<(), ReadError> {
+    let name = CString::new(dispatch.lease.nonce.to_string()).map_err(|_| ReadError::Denied)?;
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            0o600,
+        )
+    };
+    if fd < 0 {
+        return Err(
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::AlreadyExists {
+                ReadError::Replay
+            } else {
+                ReadError::Io
+            },
+        );
+    }
+    let mut file = unsafe { File::from_raw_fd(fd) };
+    file.write_all(&operation_digest(
+        &dispatch.signing_bytes().map_err(|_| ReadError::Denied)?,
+    ))
+    .map_err(|_| ReadError::Io)?;
+    file.sync_all().map_err(|_| ReadError::Io)?;
+    dir.sync_all().map_err(|_| ReadError::Io)?;
+    Ok(())
+}
+// Linux openat2 rejects all symlinks, magic links and mount crossings,
+// including bind mounts on the same filesystem. Fail closed on older kernels.
+#[repr(C)]
+struct OpenHow {
+    flags: u64,
+    mode: u64,
+    resolve: u64,
+}
+fn bounded_file(root: &File, path: &str, offset: u64, length: u32) -> Result<Vec<u8>, ReadError> {
+    let name = CString::new(path).map_err(|_| ReadError::Denied)?;
+    const RESOLVE_NO_XDEV: u64 = 0x01;
+    const RESOLVE_NO_SYMLINKS: u64 = 0x04;
+    const RESOLVE_BENEATH: u64 = 0x08;
+    let how = OpenHow {
+        flags: (libc::O_PATH | libc::O_CLOEXEC) as u64,
+        mode: 0,
+        resolve: RESOLVE_NO_XDEV | RESOLVE_NO_SYMLINKS | RESOLVE_BENEATH,
+    };
+    let fd = unsafe {
+        libc::syscall(
+            libc::SYS_openat2,
+            root.as_raw_fd(),
+            name.as_ptr(),
+            &how as *const OpenHow,
+            std::mem::size_of::<OpenHow>(),
+        )
+    };
+    if fd < 0 {
+        return Err(ReadError::Denied);
+    }
+    let pinned = unsafe { File::from_raw_fd(fd as i32) };
+    let m = pinned.metadata().map_err(|_| ReadError::Io)?;
+    if !m.is_file() || m.nlink() != 1 || offset > m.len() {
+        return Err(ReadError::Denied);
+    }
+    // Reopen only the pinned, already inspected regular inode, never the
+    // caller's pathname. Refuse if the file was replaced or gained links.
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
+        .map_err(|_| ReadError::Io)?;
+    let actual = file.metadata().map_err(|_| ReadError::Io)?;
+    if !actual.is_file()
+        || actual.ino() != m.ino()
+        || actual.dev() != m.dev()
+        || actual.nlink() != 1
+    {
+        return Err(ReadError::Denied);
+    }
+    let mut bytes = vec![0u8; length as usize];
+    let count = file
+        .read_at(&mut bytes, offset)
+        .map_err(|_| ReadError::Io)?;
+    bytes.truncate(count);
+    Ok(bytes)
+}
+fn proc_text(path: &str) -> Result<String, ReadError> {
+    let mut s = String::new();
+    File::open(path)
+        .map_err(|_| ReadError::Io)?
+        .take(32768)
+        .read_to_string(&mut s)
+        .map_err(|_| ReadError::Io)?;
+    Ok(s)
+}
+fn host_facts() -> Result<Vec<u8>, ReadError> {
+    let uptime = proc_text("/proc/uptime")?
+        .split_whitespace()
+        .next()
+        .ok_or(ReadError::Io)?
+        .parse::<f64>()
+        .map_err(|_| ReadError::Io)?;
+    if !uptime.is_finite() || uptime < 0.0 || uptime > u64::MAX as f64 {
+        return Err(ReadError::Io);
+    }
+    let mem = proc_text("/proc/meminfo")?;
+    let mut available = None;
+    for line in mem.lines() {
+        if let Some(rest) = line.strip_prefix("MemAvailable:") {
+            let mut fields = rest.split_whitespace();
+            let value = fields
+                .next()
+                .ok_or(ReadError::Io)?
+                .parse::<u64>()
+                .map_err(|_| ReadError::Io)?;
+            if fields.next() != Some("kB") || fields.next().is_some() {
+                return Err(ReadError::Io);
+            }
+            available = Some(value);
+            break;
+        }
+    }
+    serde_json::to_vec(&serde_json::json!({"uptime_seconds":uptime as u64,
+        "memory_available_kib":available.ok_or(ReadError::Io)?}))
+    .map_err(|_| ReadError::Io)
+}
+/// Execute a bounded typed read on this connector host. The caller must use
+/// a fresh authenticated local authority loader; this is not a network API.
+pub fn execute(
+    dispatch: &ReadDispatch,
+    lease_signature: &[u8; 64],
+    dispatch_signature: &[u8; 64],
+    pin: &ReadPin<'_>,
+    journal: &Path,
+    file_root: Option<&Path>,
+) -> Result<ReadResult, ReadError> {
+    let now = unix_now()?;
+    if pin.checked_at > now
+        || now - pin.checked_at > 5
+        || dispatch.claimed_at > now
+        || now >= pin.dispatch_key_expires
+        || pin.dispatch_public_key == [0; 32]
+        || pin.dispatch_public_key == pin.authority.issuer_public_key
+    {
+        return Err(ReadError::Stale);
+    }
+    verify_exact_lease(&dispatch.lease, lease_signature, pin.authority, now)
+        .map_err(|_| ReadError::Denied)?;
+    let bytes = dispatch.signing_bytes().map_err(|_| ReadError::Denied)?;
+    arcum_domain::verify_execution_outcome(&pin.dispatch_public_key, &bytes, dispatch_signature)
+        .map_err(|_| ReadError::Denied)?;
+    let b = &dispatch.lease.binding;
+    let params = dispatch
+        .operation
+        .canonical_bytes()
+        .map_err(|_| ReadError::Denied)?;
+    if pin.local_ship != b.ship
+        || pin.local_resource != b.resource
+        || pin.local_connector != b.connector
+        || pin.local_generation != b.connector_generation
+        || pin.local_host_identity != pin.connection.host_identity
+        || !pin.authority.read_only
+        || !b.capability.read_only()
+        || b.capability != dispatch.operation.capability()
+        || pin.resource.id != b.resource
+        || pin.resource.ship_id != b.ship
+        || pin.resource.revision != b.resource_revision
+        || pin.tool.id != b.tool
+        || pin.tool.version != b.tool_version
+        || pin.tool.adapter != b.adapter
+        || pin.tool.adapter_version != b.adapter_version
+        || pin.tool.capability != b.capability
+        || !pin.tool.active
+        || pin.connection.ship != b.ship
+        || pin.connection.resource != b.resource
+        || pin.connection.connector != b.connector
+        || pin.connection.generation != b.connector_generation
+        || pin.connection.host_identity == [0; 32]
+        || pin.connection.host_identity != pin.connection.observed_host_identity
+        || !pin.connection.active
+        || pin.policy.ship != b.ship
+        || pin.policy.resource != b.resource
+        || pin.policy.policy_revision != b.policy_revision
+        || pin.policy.capability != b.capability
+        || !pin.policy.active
+        || request_digest(
+            pin.resource,
+            pin.tool,
+            pin.connection,
+            pin.policy,
+            b.grant,
+            b.job,
+            &params,
+        ) != b.operation_digest
+    {
+        return Err(ReadError::Denied);
+    }
+    let journal_dir = root_dir(journal, true)?;
+    let root = match &dispatch.operation {
+        ReadRequest::HostFacts => None,
+        ReadRequest::FileRead { .. } => {
+            let path = file_root.ok_or(ReadError::Denied)?;
+            if path.starts_with(journal) || journal.starts_with(path) {
+                return Err(ReadError::Denied);
+            }
+            Some(root_dir(path, false)?)
+        }
+    };
+    claim_nonce(&journal_dir, dispatch)?;
+    if unix_now()? >= dispatch.lease.expires_at {
+        return Err(ReadError::Stale);
+    }
+    let output = match &dispatch.operation {
+        ReadRequest::HostFacts => host_facts()?,
+        ReadRequest::FileRead {
+            path,
+            offset,
+            length,
+        } => bounded_file(
+            root.as_ref().ok_or(ReadError::Denied)?,
+            path,
+            *offset,
+            *length,
+        )?,
+    };
+    if unix_now()? >= dispatch.lease.expires_at {
+        return Err(ReadError::Stale);
+    }
+    let digest = operation_digest(&output);
+    Ok(ReadResult {
+        job: b.job,
+        nonce: dispatch.lease.nonce,
+        bytes: output,
+        digest,
+    })
+}
