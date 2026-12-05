@@ -150,7 +150,7 @@ impl Rack {
         if scope.purpose != purpose
             || !matches!(
                 purpose,
-                Purpose::ShipCommercial | Purpose::ProviderCapacity | Purpose::PlatformAccounting
+                Purpose::ShipCommercial | Purpose::ProviderCapacity | Purpose::PlatformAccounting | Purpose::Platform | Purpose::PlatformVerification | Purpose::PlatformCases | Purpose::Audit
             )
         {
             return Err(StoreError::Denied);
@@ -421,3 +421,5 @@ fn engine(e: libssdb::client::Error) -> StoreError {
 pub mod accounting;
 pub mod capacity;
 pub mod ship;
+
+pub mod administration;

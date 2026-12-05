@@ -93,3 +93,50 @@ Issue or revoke a short-lived session from a separate trusted interactive termin
     python3 installers/native_bridge.py revoke-user STATE/auth/sessions.json SHIP_UUID ACCOUNT_UUID
 
 The external-engine alternative is native_bridge.py launch BUNDLE PREFIX TRUSTED_PUBLIC_KEY PRIVATE_BRIDGE_CONFIG, which starts only the Bridge after verifying the stage. Do not reuse an existing state after an uncertain fresh bootstrap; inspect native evidence first. The launcher intentionally keeps runtime state outside the signed stage. No backup/restore/migration, automated production upgrade, provider/processor activation or OS service installation is claimed. No native install has been run in this batch; only compilation and syntax checks.
+
+## Native Administration laboratory listener
+
+Administration is separate from Bridge and uses a separate HTTPS origin,
+private operator configuration, and a distinct cookie/session store.
+Run the signed arcum-admin binary with ARCUM_NATIVE_ADMIN_CONFIG pointing at
+an absolute 0600 JSON file. Configuration keys: bind (loopback only),
+https_origin, authority ({route, connection}), issuer (32-byte Ed25519
+public key), sessions (absolute private file), sources (array of
+{route, connection}). Each source has its own independent native private
+protected RACK; no physical/principal aliases. The authority uses Platform
+purpose. Sources support ProviderCapacity, PlatformVerification,
+PlatformCases, PlatformAccounting and Audit. Provider routes belong to the
+exact provider Ship; other sources belong to the configured platform scope.
+
+For each newly provisioned empty private app, create the existing six-column
+commercial-v1 table using !text text text text text integer, with the pinned
+native policy budgets. While exclusively holding fresh provisioning custody:
+
+    arcum-schema native-admin-init --fresh-exclusive CONNECTION SCOPE PURPOSE
+
+PURPOSE is platform, verification, cases, accounting, capacity or audit.
+The command returns a route descriptor, never a signing key. Do not retry an
+uncertain bootstrap. Use trusted independent Ed25519 custody to sign the
+exact Grant::signing_bytes transcript (arcum-domain/src/administration.rs).
+The grant JSON has grant and signature (64-byte array) fields. Import using
+the signed binary and the same operator configuration:
+
+    ARCUM_NATIVE_ADMIN_CONFIG=PRIVATE_CONFIG arcum-admin import-grant PRIVATE_SIGNED_GRANT_JSON
+
+A separate native grant is required for each exact module/action/subject/object.
+Initial revision 1 is active; a revocation is the signed next revision with
+the same identity, target and expiry and active=false. No wildcard.
+For the read-only browser listener, issue only exact Read grants.
+Create a separate protected session directory and use:
+
+    python3 installers/native_admin.py init PRIVATE_OPERATOR_SESSIONS
+    python3 installers/native_admin.py issue PRIVATE_OPERATOR_SESSIONS OPERATOR_UUID GRANT_UUID --ttl 900
+    python3 installers/native_admin.py revoke PRIVATE_OPERATOR_SESSIONS OPERATOR_UUID
+
+The operator receives the short-lived token in interactive stdout only.
+Start arcum-admin with ARCUM_NATIVE_ADMIN_CONFIG (no arguments) behind the
+configured HTTPS reverse proxy. Do not expose engine sockets or log tokens
+or body content. No live money or browser mutations. All nine module views
+require current grants and real native records. This is not a complete
+production installation; independent ingest, signer custody and operator
+write workflows are not yet qualified.

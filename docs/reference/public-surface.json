@@ -470,5 +470,36 @@
       "first_concurrent_live_exit": 101,
       "cross_process_qualified": false
     }
+  },
+  "native_admin_candidate": {
+    "production": false,
+    "environment": "ARCUM_NATIVE_ADMIN_CONFIG",
+    "routes": [
+      "/",
+      "/v4/admin",
+      "/v4/admin.js",
+      "/v4/admin.css",
+      "/v4/admin/session",
+      "/v4/admin/signout",
+      "/v4/admin/modules",
+      "/v4/admin/record"
+    ],
+    "authentication": "separate protected operator session and exact native signed read grant",
+    "write_routes": false,
+    "modules": [
+      "ship_manager",
+      "provider_manager",
+      "verification",
+      "anti_cheat",
+      "metering",
+      "billing",
+      "settlement",
+      "disputes",
+      "audit"
+    ],
+    "grant_import": "arcum-admin import-grant PRIVATE_SIGNED_GRANT_JSON",
+    "bootstrap": "arcum-schema native-admin-init --fresh-exclusive CONNECTION SCOPE PURPOSE",
+    "physical_table": "commercial-v1 (dedicated private RACK per purpose, lab only)",
+    "processor_send": false
   }
 }

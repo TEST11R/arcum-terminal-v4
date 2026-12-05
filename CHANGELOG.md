@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add native scoped Administration grants, verification/metering/case/audit persistence, sandbox settlement workflow, and a separate authenticated nine-module read-only platform interface.
+
 - Integrate native Bridge account-session launcher, own-acquisition projection, budget/order lifecycle, typed create-only filesystem operation and fresh signed-bundle laboratory provisioning/supervision. No production cutover.
 
 - Add separate native commercial lab RACK adapters for immutable Ship acquisition intents, provider capacity holds and append-only balanced accounting. No live money movement or cross-scope atomicity claim.

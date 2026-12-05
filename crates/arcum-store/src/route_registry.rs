@@ -10,13 +10,22 @@ pub struct RouteRegistry {
 }
 impl RouteRegistry {
     pub fn validate(routes: Vec<RackRoute>) -> Result<Self, StoreError> {
-        Self::validate_inner(routes, false)
+        Self::validate_inner(routes, false, false)
     }
     /// Explicit lab-only commercial routes; the default registry stays gated.
     pub fn validate_commercial_lab(routes: Vec<RackRoute>) -> Result<Self, StoreError> {
-        Self::validate_inner(routes, true)
+        Self::validate_inner(routes, true, false)
     }
-    fn validate_inner(routes: Vec<RackRoute>, commercial: bool) -> Result<Self, StoreError> {
+    /// Explicit protected laboratory profiles for platform authority, evidence,
+    /// case and audit RACKs. Default and commercial-only registries stay gated.
+    pub fn validate_admin_lab(routes: Vec<RackRoute>) -> Result<Self, StoreError> {
+        Self::validate_inner(routes, true, true)
+    }
+    fn validate_inner(
+        routes: Vec<RackRoute>,
+        commercial: bool,
+        admin: bool,
+    ) -> Result<Self, StoreError> {
         if routes.is_empty() {
             return Err(StoreError::Denied);
         }
@@ -31,6 +40,14 @@ impl RouteRegistry {
                             Purpose::ShipCommercial
                                 | Purpose::ProviderCapacity
                                 | Purpose::PlatformAccounting
+                        )
+                    || admin
+                        && matches!(
+                            r.scope.purpose,
+                            Purpose::Platform
+                                | Purpose::PlatformVerification
+                                | Purpose::PlatformCases
+                                | Purpose::Audit
                         ))
                 || r.visibility != Visibility::Private
                 || r.protection != Protection::Protected

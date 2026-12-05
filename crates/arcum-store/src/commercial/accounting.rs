@@ -79,6 +79,18 @@ impl Ledger {
         now: u64,
     ) -> Result<Transaction, StoreError> {
         let f = self.0.fence()?;
+        // A ledger transaction reserved for settlement cannot be reversed
+        // through the generic correction path. Dedicated reconciliation
+        // must first resolve the reservation (no automatic release).
+        if let Some(id) = tx.reverses {
+            if self
+                .0
+                .get::<Uuid>(&f, &format!("@settlement-source/{id}"), "SETTLEMENT_SOURCE")?
+                .is_some()
+            {
+                return Err(StoreError::Conflict);
+            }
+        }
         let previous = self.read_all(&f)?;
         let snapshot = LedgerSnapshot {
             revision: f.version,
@@ -164,5 +176,457 @@ impl Ledger {
         }
         self.0.check(&f)?;
         Ok(t)
+    }
+}
+
+// Exact transaction projection: no account references, raw evidence or
+// unrestricted ledger listing. Amounts are decimal strings for lossless JSON.
+#[derive(Clone, Debug, Serialize)]
+pub struct BillingView {
+    pub transaction: Uuid,
+    pub subject: Uuid,
+    pub currency: arcum_domain::marketplace::Currency,
+    pub kind: finance::PostingKind,
+    pub total_minor: String,
+    pub lines: u32,
+    pub posted_at: u64,
+    pub policy_version: u64,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct SettlementView {
+    pub id: Uuid,
+    pub provider: Uuid,
+    pub amount_minor: String,
+    pub currency: arcum_domain::marketplace::Currency,
+    pub ledger_transaction: Uuid,
+    pub state: finance::SettlementState,
+    pub revision: u64,
+}
+impl Ledger {
+    fn exact_transaction(
+        &self,
+        f: &Fence,
+        subject: Uuid,
+        id: Uuid,
+    ) -> Result<Transaction, StoreError> {
+        let tx = self
+            .read_all(f)?
+            .into_iter()
+            .find(|t| t.id == id && t.scope == subject)
+            .ok_or(StoreError::Missing)?;
+        self.verify_lines(f, &tx)?;
+        Ok(tx)
+    }
+    pub fn admin_billing(
+        &self,
+        auth: &super::administration::AdminAuthority,
+        p: &super::administration::Permit,
+        now: u64,
+    ) -> Result<BillingView, StoreError> {
+        use arcum_domain::administration::{Action, Module};
+        let g = p.grant();
+        super::administration::compatible(auth, &self.0)?;
+        super::administration::allowed(
+            auth,
+            p,
+            Module::Billing,
+            Action::Read,
+            g.subject,
+            g.object,
+            now,
+        )?;
+        let f = self.0.fence()?;
+        let tx = self.exact_transaction(&f, g.subject, g.object)?;
+        let total = tx
+            .lines
+            .iter()
+            .try_fold(0u128, |a, l| a.checked_add(u128::from(l.debit_minor)))
+            .ok_or(StoreError::Limit)?;
+        let view = BillingView {
+            transaction: tx.id,
+            subject: tx.scope,
+            currency: tx.currency,
+            kind: tx.kind,
+            total_minor: total.to_string(),
+            lines: tx.lines.len() as u32,
+            posted_at: tx.posted_at,
+            policy_version: tx.policy_version,
+        };
+        self.0.check(&f)?;
+        auth.revalidate(p, now)?;
+        Ok(view)
+    }
+    fn settlement(&self, f: &Fence, id: Uuid) -> Result<Record<finance::Settlement>, StoreError> {
+        let r = self
+            .0
+            .get::<finance::Settlement>(f, &format!("@settlement/{id}"), "SETTLEMENT")?
+            .ok_or(StoreError::Missing)?;
+        let s = &r.value;
+        if s.id != id
+            || s.revision != r.rev
+            || [
+                s.provider_ship,
+                s.requester,
+                s.ledger_transaction,
+                s.idempotency,
+            ]
+            .iter()
+            .any(|id| id.is_nil())
+            || s.amount_minor == 0
+            || s.approver == Some(s.requester)
+        {
+            return Err(StoreError::Decode);
+        }
+        Ok(r)
+    }
+    fn settlement_source(
+        &self,
+        f: &Fence,
+        s: &finance::Settlement,
+    ) -> Result<Transaction, StoreError> {
+        let tx = self.exact_transaction(f, s.provider_ship, s.ledger_transaction)?;
+        if tx.kind != finance::PostingKind::Settlement
+            || tx.currency != s.currency
+            || tx
+                .lines
+                .iter()
+                .map(|l| u128::from(l.debit_minor))
+                .sum::<u128>()
+                != u128::from(s.amount_minor)
+            || self.read_all(f)?.iter().any(|t| t.reverses == Some(tx.id))
+        {
+            return Err(StoreError::Denied);
+        }
+        Ok(tx)
+    }
+    /// Accounting custody supplies independently eligible accounts/hold evidence.
+    /// Each already posted settlement transaction can back at most one proposal.
+    /// No processor or payment call is performed here.
+    pub fn propose_settlement(
+        &self,
+        auth: &super::administration::AdminAuthority,
+        p: &super::administration::Permit,
+        s: finance::Settlement,
+        accounts: &[Account],
+        eligible_hold_verified: bool,
+        now: u64,
+    ) -> Result<(), StoreError> {
+        use arcum_domain::{
+            administration::{Action, Module},
+            finance::{AccountKind, SettlementState},
+        };
+        super::administration::compatible(auth, &self.0)?;
+        super::administration::allowed(
+            auth,
+            p,
+            Module::Settlement,
+            Action::Record,
+            s.provider_ship,
+            s.id,
+            now,
+        )?;
+        if !eligible_hold_verified
+            || s.state != SettlementState::Proposed
+            || s.revision != 1
+            || s.requester != p.grant().operator
+            || s.requester == s.provider_ship
+            || s.approver.is_some()
+            || s.processor_ref.is_some()
+            || s.idempotency.is_nil()
+            || s.amount_minor == 0
+        {
+            return Err(StoreError::Denied);
+        }
+        let f = self.0.fence()?;
+        let tx = self.settlement_source(&f, &s)?;
+        for line in &tx.lines {
+            let mut matches = accounts.iter().filter(|a| a.id == line.account);
+            let a = matches.next().ok_or(StoreError::Denied)?;
+            if matches.next().is_some()
+                || !a.active
+                || a.currency != s.currency
+                || (line.debit_minor > 0
+                    && (a.kind != AccountKind::ProviderPayable || a.owner_scope != s.provider_ship))
+                || (line.credit_minor > 0 && a.kind != AccountKind::ProcessorClearing)
+            {
+                return Err(StoreError::Denied);
+            }
+        }
+        let key = format!("@settlement/{}", s.id);
+        if let Some(old) = self.0.get::<finance::Settlement>(&f, &key, "SETTLEMENT")? {
+            if old.value != s || old.rev != 1 {
+                return Err(StoreError::Conflict);
+            }
+            self.0.check(&f)?;
+            return Ok(());
+        }
+        self.0.commit(
+            &f,
+            vec![],
+            vec![
+                Row::new(self.0.scope, key, "SETTLEMENT", &s, 1)?,
+                Row::new(
+                    self.0.scope,
+                    format!("@settlement-source/{}", s.ledger_transaction),
+                    "SETTLEMENT_SOURCE",
+                    &s.id,
+                    1,
+                )?,
+                Row::new(
+                    self.0.scope,
+                    format!("@settlement-key/{}", s.idempotency),
+                    "SETTLEMENT_KEY",
+                    &s.id,
+                    1,
+                )?,
+            ],
+        )
+    }
+    fn save_settlement(
+        &self,
+        f: &Fence,
+        old: Record<finance::Settlement>,
+        s: &finance::Settlement,
+        request: Uuid,
+        action: &str,
+        actor: Uuid,
+    ) -> Result<(), StoreError> {
+        if request.is_nil() || actor.is_nil() {
+            return Err(StoreError::Denied);
+        }
+        let event = (s.id, s.revision, actor, action, s.state);
+        self.0.commit(
+            f,
+            vec![(
+                old.row,
+                old.version,
+                Row::new(
+                    self.0.scope,
+                    format!("@settlement/{}", s.id),
+                    "SETTLEMENT",
+                    s,
+                    s.revision,
+                )?,
+            )],
+            vec![Row::new(
+                self.0.scope,
+                format!("@settlement-event/{request}"),
+                "SETTLEMENT_EVENT",
+                &event,
+                s.revision,
+            )?],
+        )
+    }
+    pub fn approve_settlement(
+        &self,
+        auth: &super::administration::AdminAuthority,
+        p: &super::administration::Permit,
+        expected: u64,
+        request: Uuid,
+        eligible_hold_verified: bool,
+        now: u64,
+    ) -> Result<finance::Settlement, StoreError> {
+        use arcum_domain::administration::{Action, Module};
+        let g = p.grant();
+        super::administration::compatible(auth, &self.0)?;
+        super::administration::allowed(
+            auth,
+            p,
+            Module::Settlement,
+            Action::Approve,
+            g.subject,
+            g.object,
+            now,
+        )?;
+        let f = self.0.fence()?;
+        let old = self.settlement(&f, g.object)?;
+        if old.value.provider_ship != g.subject {
+            return Err(StoreError::Denied);
+        }
+        self.settlement_source(&f, &old.value)?;
+        let s = finance::approve_settlement(
+            &old.value,
+            expected,
+            &finance::SettlementApproval {
+                actor: g.operator,
+                settlement: g.object,
+                expires: g.expires,
+                active: g.active,
+                revision: g.revision,
+            },
+            eligible_hold_verified,
+            now,
+        )
+        .map_err(|_| StoreError::Denied)?;
+        self.save_settlement(&f, old, &s, request, "APPROVE", g.operator)?;
+        Ok(s)
+    }
+    /// Internal sandbox claim only. Separate Reconcile grant, exact ledger
+    /// source and no live send. Stored Submitted never permits resending.
+    pub fn claim_sandbox_settlement(
+        &self,
+        auth: &super::administration::AdminAuthority,
+        p: &super::administration::Permit,
+        expected: u64,
+        processor_ref: Uuid,
+        request: Uuid,
+        now: u64,
+    ) -> Result<finance::Settlement, StoreError> {
+        use arcum_domain::administration::{Action, Module};
+        let g = p.grant();
+        super::administration::compatible(auth, &self.0)?;
+        super::administration::allowed(
+            auth,
+            p,
+            Module::Settlement,
+            Action::Reconcile,
+            g.subject,
+            g.object,
+            now,
+        )?;
+        let f = self.0.fence()?;
+        let old = self.settlement(&f, g.object)?;
+        if old.value.provider_ship != g.subject
+            || old.value.requester == g.operator
+            || old.value.approver == Some(g.operator)
+        {
+            return Err(StoreError::Denied);
+        }
+        self.settlement_source(&f, &old.value)?;
+        let s = finance::submit_settlement(&old.value, expected, processor_ref, true)
+            .map_err(|_| StoreError::Denied)?;
+        if request.is_nil() {
+            return Err(StoreError::Denied);
+        }
+        self.0.commit(
+            &f,
+            vec![(
+                old.row,
+                old.version,
+                Row::new(
+                    self.0.scope,
+                    format!("@settlement/{}", s.id),
+                    "SETTLEMENT",
+                    &s,
+                    s.revision,
+                )?,
+            )],
+            vec![
+                Row::new(
+                    self.0.scope,
+                    format!("@processor-ref/{processor_ref}"),
+                    "PROCESSOR_REF",
+                    &s.id,
+                    1,
+                )?,
+                Row::new(
+                    self.0.scope,
+                    format!("@settlement-event/{request}"),
+                    "SETTLEMENT_EVENT",
+                    &(s.id, s.revision, g.operator, "SANDBOX_CLAIM", s.state),
+                    s.revision,
+                )?,
+            ],
+        )?;
+        Ok(s)
+    }
+    pub fn reconcile_sandbox_settlement(
+        &self,
+        auth: &super::administration::AdminAuthority,
+        p: &super::administration::Permit,
+        expected: u64,
+        request: Uuid,
+        evidence: Option<&finance::ProcessorEvidence>,
+        now: u64,
+    ) -> Result<finance::Settlement, StoreError> {
+        use arcum_domain::administration::{Action, Module};
+        let g = p.grant();
+        super::administration::compatible(auth, &self.0)?;
+        super::administration::allowed(
+            auth,
+            p,
+            Module::Settlement,
+            Action::Reconcile,
+            g.subject,
+            g.object,
+            now,
+        )?;
+        let f = self.0.fence()?;
+        let old = self.settlement(&f, g.object)?;
+        if old.value.provider_ship != g.subject
+            || old.value.requester == g.operator
+            || old.value.approver == Some(g.operator)
+        {
+            return Err(StoreError::Denied);
+        }
+        let processor = old.value.processor_ref.ok_or(StoreError::Denied)?;
+        let marker = self
+            .0
+            .get::<Uuid>(&f, &format!("@processor-ref/{processor}"), "PROCESSOR_REF")?
+            .ok_or(StoreError::Decode)?;
+        if marker.rev != 1 || marker.value != g.object {
+            return Err(StoreError::Decode);
+        }
+        let (s, action) = match evidence {
+            Some(e) => (
+                finance::reconcile_settlement(&old.value, expected, e),
+                "SANDBOX_RECONCILE",
+            ),
+            None => (
+                finance::settlement_unknown(&old.value, expected),
+                "SANDBOX_UNKNOWN",
+            ),
+        };
+        let s = s.map_err(|_| StoreError::Denied)?;
+        // Persist the independent evidence digest in the event action, not
+        // raw processor payload. Unknown carries no fabricated success.
+        let action = match evidence {
+            Some(e) => format!(
+                "{action}/{}",
+                e.digest
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            ),
+            None => action.to_owned(),
+        };
+        self.save_settlement(&f, old, &s, request, &action, g.operator)?;
+        Ok(s)
+    }
+    pub fn admin_settlement(
+        &self,
+        auth: &super::administration::AdminAuthority,
+        p: &super::administration::Permit,
+        now: u64,
+    ) -> Result<SettlementView, StoreError> {
+        use arcum_domain::administration::{Action, Module};
+        let g = p.grant();
+        super::administration::compatible(auth, &self.0)?;
+        super::administration::allowed(
+            auth,
+            p,
+            Module::Settlement,
+            Action::Read,
+            g.subject,
+            g.object,
+            now,
+        )?;
+        let f = self.0.fence()?;
+        let s = self.settlement(&f, g.object)?.value;
+        if s.provider_ship != g.subject {
+            return Err(StoreError::Denied);
+        }
+        let view = SettlementView {
+            id: s.id,
+            provider: s.provider_ship,
+            amount_minor: s.amount_minor.to_string(),
+            currency: s.currency,
+            ledger_transaction: s.ledger_transaction,
+            state: s.state,
+            revision: s.revision,
+        };
+        self.0.check(&f)?;
+        auth.revalidate(p, now)?;
+        Ok(view)
     }
 }

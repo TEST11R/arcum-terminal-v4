@@ -91,7 +91,7 @@ fn bad() -> io::Error {
 }
 /// The trusted operator must own/control the full directory chain. Reject
 /// symlinks, writable parents, non-private files and replacement during open.
-fn read_private<T: serde::de::DeserializeOwned>(path: &Path, max: u64) -> io::Result<T> {
+pub(crate) fn read_private<T: serde::de::DeserializeOwned>(path: &Path, max: u64) -> io::Result<T> {
     if !path.is_absolute() || path.canonicalize()? != path {
         return Err(bad());
     }
@@ -124,13 +124,13 @@ fn read_private<T: serde::de::DeserializeOwned>(path: &Path, max: u64) -> io::Re
     }
     serde_json::from_slice(&bytes).map_err(|_| bad())
 }
-fn now() -> Option<u64> {
+pub(crate) fn now() -> Option<u64> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
         .map(|n| n.as_secs())
 }
-fn credential(req: &Request) -> Option<Vec<u8>> {
+pub(crate) fn credential(req: &Request) -> Option<Vec<u8>> {
     let mut tokens = Vec::new();
     for h in req.headers().get_all(header::AUTHORIZATION) {
         tokens.push(h.to_str().ok()?.strip_prefix("Bearer ")?.to_owned());
@@ -203,7 +203,7 @@ async fn authenticate(State(auth): State<Arc<Auth>>, mut req: Request, next: Nex
         _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
-fn valid_origin(origin: &str) -> bool {
+pub(crate) fn valid_origin(origin: &str) -> bool {
     let Some(host) = origin.strip_prefix("https://") else {
         return false;
     };

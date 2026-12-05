@@ -14,7 +14,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const USAGE: &str = "usage: arcum-schema describe | invoices ABSOLUTE_SSDB_BINARY ENGINE_DIR | native-ship-init --fresh-exclusive CONNECTION SHIP MASTER MEMBERSHIP GRANT REASON EXPIRES | native-commercial-init --fresh-exclusive CONNECTION SHIP";
+const USAGE: &str = "usage: arcum-schema describe | invoices ABSOLUTE_SSDB_BINARY ENGINE_DIR | native-ship-init --fresh-exclusive CONNECTION SHIP MASTER MEMBERSHIP GRANT REASON EXPIRES | native-commercial-init --fresh-exclusive CONNECTION SHIP | native-admin-init --fresh-exclusive CONNECTION SCOPE PURPOSE";
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
@@ -25,6 +25,7 @@ fn main() -> ExitCode {
         }
         Some("native-ship-init") => native_init(args.collect(), true),
         Some("native-commercial-init") => native_init(args.collect(), false),
+        Some("native-admin-init") => native_admin_init(args.collect()),
         Some("invoices") => match (args.next(), args.next(), args.next()) {
             (Some(ssdb), Some(engine), None) => initialize_invoices(ssdb, engine),
             _ => invalid_usage(),
@@ -98,6 +99,55 @@ fn native_init(args: Vec<std::ffi::OsString>, ship: bool) -> ExitCode {
         }
         Err(e) => {
             eprintln!("native bootstrap refused or uncertain: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+fn native_admin_init(args: Vec<std::ffi::OsString>) -> ExitCode {
+    let run = || -> Result<RackRoute, Box<dyn std::error::Error>> {
+        if args.len() != 4 || args[0] != "--fresh-exclusive" {
+            return Err("exclusive fresh provisioning required".into());
+        }
+        let path = Path::new(&args[1]);
+        if !path.is_absolute() {
+            return Err("absolute connection path required".into());
+        }
+        let tenant = Uuid::parse_str(args[2].to_str().ok_or("invalid scope UUID")?)?;
+        let purpose = match args[3].to_str() {
+            Some("platform") => Purpose::Platform,
+            Some("verification") => Purpose::PlatformVerification,
+            Some("cases") => Purpose::PlatformCases,
+            Some("accounting") => Purpose::PlatformAccounting,
+            Some("capacity") => Purpose::ProviderCapacity,
+            Some("audit") => Purpose::Audit,
+            _ => return Err("unsupported Administration purpose".into()),
+        };
+        let scope = ScopeKey {
+            tenant,
+            purpose,
+            policy_revision: 1,
+        };
+        let endpoint = Endpoint::read(path).map_err(|_| "invalid native endpoint")?;
+        let route = RackRoute {
+            scope,
+            visibility: Visibility::Private,
+            protection: Protection::Protected,
+            identity: RackIdentity::from_endpoint(&endpoint),
+        };
+        let registry = RouteRegistry::validate_admin_lab(vec![route])?;
+        initialize_empty_lab_rack(&registry, scope, path, true)?;
+        Ok(route)
+    };
+    match run() {
+        Ok(route) => {
+            println!(
+                "{}",
+                serde_json::to_string(&route).expect("route serialization")
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("native Administration bootstrap refused or uncertain: {e}");
             ExitCode::FAILURE
         }
     }

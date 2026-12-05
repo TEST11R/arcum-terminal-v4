@@ -1,0 +1,1200 @@
+//! Native Administration laboratory records. MAPT-056/061/064/068/072.
+//! All operations use pinned libssdb, exact scopes and native CAS. Cross-RACK
+//! grant checks are not atomic with target writes; writers stay internal.
+use super::*;
+use arcum_domain::{
+    administration::{Action, Grant, Module},
+    finance::{self, Dispute, ReviewGrant, ReviewState},
+    inventory::ResourceType,
+    metering::{self, Allocation, MeterAuthority, MeterSigningKeys, SignedMeterReport},
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SignedGrant {
+    grant: Grant,
+    signature: Vec<u8>,
+}
+#[derive(Clone)]
+pub struct AdminAuthority {
+    rack: Rack,
+    issuer: [u8; 32],
+}
+/// Opaque native grant snapshot, not a transferable bearer or execution lease.
+#[derive(Clone)]
+pub struct Permit {
+    grant: Grant,
+}
+impl Permit {
+    pub fn grant(&self) -> &Grant {
+        &self.grant
+    }
+}
+impl AdminAuthority {
+    pub fn open(
+        registry: &RouteRegistry,
+        scope: ScopeKey,
+        connection: &Path,
+        issuer: [u8; 32],
+    ) -> Result<Self, StoreError> {
+        if issuer == [0; 32] {
+            return Err(StoreError::Denied);
+        }
+        Ok(Self {
+            rack: Rack::open_initialized(registry, scope, connection, Purpose::Platform)?,
+            issuer,
+        })
+    }
+    fn verify(&self, s: &SignedGrant) -> Result<(), StoreError> {
+        let g = &s.grant;
+        if !g.valid()
+            || g.platform != self.rack.scope.tenant
+            || g.policy_revision != self.rack.scope.policy_revision
+        {
+            return Err(StoreError::Denied);
+        }
+        let sig = s
+            .signature
+            .as_slice()
+            .try_into()
+            .map_err(|_| StoreError::Decode)?;
+        arcum_domain::verify_execution_outcome(&self.issuer, &g.signing_bytes(), &sig)
+            .map_err(|_| StoreError::Denied)
+    }
+    fn read(&self, f: &Fence, id: Uuid) -> Result<Option<Record<SignedGrant>>, StoreError> {
+        let r = self
+            .rack
+            .get::<SignedGrant>(f, &format!("@admin-grant/{id}"), "ADMIN_GRANT")?;
+        if let Some(r) = &r {
+            self.verify(&r.value)?;
+            if r.value.grant.id != id || r.value.grant.revision != r.rev {
+                return Err(StoreError::Decode);
+            }
+        }
+        Ok(r)
+    }
+    /// Offline independently signed issuance/revocation only. Identity,
+    /// action and target cannot change in place. Revoked IDs never reopen.
+    pub fn install_grant(
+        &self,
+        grant: Grant,
+        signature: [u8; 64],
+        now: u64,
+    ) -> Result<(), StoreError> {
+        let signed = SignedGrant {
+            grant,
+            signature: signature.to_vec(),
+        };
+        self.verify(&signed)?;
+        let g = &signed.grant;
+        let f = self.rack.fence()?;
+        let old = self.read(&f, g.id)?;
+        if let Some(r) = &old {
+            if r.value == signed {
+                self.rack.check(&f)?;
+                return Ok(());
+            }
+            let prior = &r.value.grant;
+            if !prior.active
+                || g.active
+                || prior.revision.checked_add(1) != Some(g.revision)
+                || prior.operator != g.operator
+                || prior.module != g.module
+                || prior.action != g.action
+                || prior.subject != g.subject
+                || prior.object != g.object
+                || prior.expires != g.expires
+            {
+                return Err(StoreError::Denied);
+            }
+        } else if !g.active || g.revision != 1 || now >= g.expires {
+            return Err(StoreError::Denied);
+        }
+        let row = Row::new(
+            self.rack.scope,
+            format!("@admin-grant/{}", g.id),
+            "ADMIN_GRANT",
+            &signed,
+            g.revision,
+        )?;
+        let event = Row::new(
+            self.rack.scope,
+            format!("@admin-grant-event/{}/{}", g.id, g.revision),
+            "ADMIN_GRANT_EVENT",
+            &signed,
+            g.revision,
+        )?;
+        match old {
+            Some(r) => self
+                .rack
+                .commit(&f, vec![(r.row, r.version, row)], vec![event]),
+            None => self.rack.commit(&f, vec![], vec![row, event]),
+        }
+    }
+    pub fn authorize(&self, operator: Uuid, id: Uuid, now: u64) -> Result<Permit, StoreError> {
+        let f = self.rack.fence()?;
+        let g = self.read(&f, id)?.ok_or(StoreError::Denied)?.value.grant;
+        if !g.allows(
+            operator,
+            self.rack.scope.tenant,
+            self.rack.scope.policy_revision,
+            g.module,
+            g.action,
+            g.subject,
+            g.object,
+            now,
+        ) {
+            return Err(StoreError::Denied);
+        }
+        self.rack.check(&f)?;
+        Ok(Permit { grant: g })
+    }
+    pub fn revalidate(&self, p: &Permit, now: u64) -> Result<(), StoreError> {
+        if self.authorize(p.grant.operator, p.grant.id, now)?.grant != p.grant {
+            return Err(StoreError::Denied);
+        }
+        Ok(())
+    }
+}
+pub(super) fn allowed(
+    auth: &AdminAuthority,
+    p: &Permit,
+    module: Module,
+    action: Action,
+    subject: Uuid,
+    object: Uuid,
+    now: u64,
+) -> Result<(), StoreError> {
+    auth.revalidate(p, now)?;
+    let g = &p.grant;
+    if !g.allows(
+        g.operator,
+        auth.rack.scope.tenant,
+        auth.rack.scope.policy_revision,
+        module,
+        action,
+        subject,
+        object,
+        now,
+    ) {
+        return Err(StoreError::Denied);
+    }
+    Ok(())
+}
+pub(super) fn compatible(auth: &AdminAuthority, rack: &Rack) -> Result<(), StoreError> {
+    if rack.scope.tenant != auth.rack.scope.tenant
+        || rack.scope.policy_revision != auth.rack.scope.policy_revision
+    {
+        return Err(StoreError::Denied);
+    }
+    Ok(())
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShipDirectory {
+    pub ship: Uuid,
+    pub active: bool,
+    pub provider: bool,
+    pub revision: u64,
+    pub verified_at: u64,
+}
+impl AdminAuthority {
+    /// Only independent verified directory metadata, never Ship content or
+    /// a user-supplied membership list. Record grant names this exact Ship.
+    pub fn directory(
+        &self,
+        p: &Permit,
+        v: ShipDirectory,
+        independent_registration_verified: bool,
+        now: u64,
+    ) -> Result<(), StoreError> {
+        allowed(
+            self,
+            p,
+            Module::ShipManager,
+            Action::Record,
+            v.ship,
+            v.ship,
+            now,
+        )?;
+        if !independent_registration_verified || v.verified_at == 0 || v.verified_at > now {
+            return Err(StoreError::Denied);
+        }
+        let f = self.rack.fence()?;
+        if self
+            .read(&f, p.grant.id)?
+            .is_none_or(|r| r.value.grant != p.grant)
+        {
+            return Err(StoreError::Denied);
+        }
+        let key = format!("@ship-directory/{}", v.ship);
+        let old = self.rack.get::<ShipDirectory>(&f, &key, "SHIP_DIRECTORY")?;
+        if let Some(r) = &old {
+            if r.value.ship != v.ship || r.rev != r.value.revision {
+                return Err(StoreError::Decode);
+            }
+            if r.value == v {
+                self.rack.check(&f)?;
+                return Ok(());
+            }
+            if r.rev.checked_add(1) != Some(v.revision) || v.verified_at < r.value.verified_at {
+                return Err(StoreError::Conflict);
+            }
+        } else if v.revision != 1 {
+            return Err(StoreError::Conflict);
+        }
+        let row = Row::new(self.rack.scope, key, "SHIP_DIRECTORY", &v, v.revision)?;
+        match old {
+            Some(r) => self.rack.commit(&f, vec![(r.row, r.version, row)], vec![]),
+            None => self.rack.commit(&f, vec![], vec![row]),
+        }
+    }
+    pub fn read_directory(&self, p: &Permit, now: u64) -> Result<ShipDirectory, StoreError> {
+        let id = p.grant.subject;
+        allowed(self, p, Module::ShipManager, Action::Read, id, id, now)?;
+        let f = self.rack.fence()?;
+        let r = self
+            .rack
+            .get::<ShipDirectory>(&f, &format!("@ship-directory/{id}"), "SHIP_DIRECTORY")?
+            .ok_or(StoreError::Missing)?;
+        if r.value.ship != id || r.value.revision != r.rev {
+            return Err(StoreError::Decode);
+        }
+        self.rack.check(&f)?;
+        self.revalidate(p, now)?;
+        Ok(r.value)
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Verification {
+    pub id: Uuid,
+    pub provider: Uuid,
+    pub resource: Uuid,
+    pub resource_type: ResourceType,
+    pub verifier: Uuid,
+    pub reviewer: Uuid,
+    pub passed: bool,
+    pub measured_at: u64,
+    pub expires: u64,
+    pub evidence: [u8; 32],
+}
+impl Verification {
+    pub fn signing_bytes(&self) -> Vec<u8> {
+        let mut b = b"arcum-v4/resource-verification/v1\0".to_vec();
+        for id in [
+            self.id,
+            self.provider,
+            self.resource,
+            self.verifier,
+            self.reviewer,
+        ] {
+            b.extend_from_slice(id.as_bytes());
+        }
+        b.extend_from_slice(&(self.resource_type.id.len() as u64).to_be_bytes());
+        b.extend_from_slice(self.resource_type.id.as_bytes());
+        for n in [
+            u64::from(self.resource_type.version),
+            self.measured_at,
+            self.expires,
+        ] {
+            b.extend_from_slice(&n.to_be_bytes());
+        }
+        b.push(u8::from(self.passed));
+        b.extend_from_slice(&self.evidence);
+        b
+    }
+}
+#[derive(Clone, Debug)]
+pub struct VerificationKeys {
+    pub verifier: Uuid,
+    pub reviewer: Uuid,
+    pub verifier_key: [u8; 32],
+    pub reviewer_key: [u8; 32],
+    pub expires: u64,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Attestation {
+    verification: Verification,
+    verifier_key: [u8; 32],
+    reviewer_key: [u8; 32],
+    verifier_signature: Vec<u8>,
+    reviewer_signature: Vec<u8>,
+    key_expires: u64,
+}
+impl Attestation {
+    fn verify(&self) -> Result<(), StoreError> {
+        let v = &self.verification;
+        if v.verifier == v.reviewer
+            || self.verifier_key == self.reviewer_key
+            || v.expires > self.key_expires
+            || v.evidence == [0; 32]
+            || v.measured_at >= v.expires
+        {
+            return Err(StoreError::Decode);
+        }
+        let bytes = v.signing_bytes();
+        let a = self
+            .verifier_signature
+            .as_slice()
+            .try_into()
+            .map_err(|_| StoreError::Decode)?;
+        let b = self
+            .reviewer_signature
+            .as_slice()
+            .try_into()
+            .map_err(|_| StoreError::Decode)?;
+        arcum_domain::verify_execution_outcome(&self.verifier_key, &bytes, &a)
+            .map_err(|_| StoreError::Denied)?;
+        let mut reviewed = b"arcum-v4/verification-review/v1\0".to_vec();
+        reviewed.extend_from_slice(&bytes);
+        reviewed.extend_from_slice(&a);
+        arcum_domain::verify_execution_outcome(&self.reviewer_key, &reviewed, &b)
+            .map_err(|_| StoreError::Denied)
+    }
+}
+#[derive(Clone)]
+pub struct EvidenceStore(Rack);
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeterSummary {
+    pub allocation: Uuid,
+    pub customer: Uuid,
+    pub provider: Uuid,
+    pub quote: Uuid,
+    pub starts: u64,
+    pub ends: u64,
+    pub reserved_seconds: u64,
+    pub delivered_seconds: u64,
+    pub consumed_seconds: u64,
+    pub gross_minor: String,
+    pub credit_minor: String,
+    pub net_minor: String,
+    pub evidence_digest: [u8; 32],
+    pub samples: u32,
+}
+impl EvidenceStore {
+    pub fn open(
+        registry: &RouteRegistry,
+        scope: ScopeKey,
+        connection: &Path,
+    ) -> Result<Self, StoreError> {
+        Ok(Self(Rack::open_initialized(
+            registry,
+            scope,
+            connection,
+            Purpose::PlatformVerification,
+        )?))
+    }
+    pub fn record_verification(
+        &self,
+        auth: &AdminAuthority,
+        p: &Permit,
+        v: Verification,
+        keys: &VerificationKeys,
+        verifier_sig: [u8; 64],
+        reviewer_sig: [u8; 64],
+        now: u64,
+    ) -> Result<(), StoreError> {
+        compatible(auth, &self.0)?;
+        allowed(
+            auth,
+            p,
+            Module::Verification,
+            Action::Record,
+            v.provider,
+            v.id,
+            now,
+        )?;
+        if v.verifier != p.grant.operator
+            || v.verifier != keys.verifier
+            || v.reviewer != keys.reviewer
+            || v.verifier == v.reviewer
+            || v.verifier == v.provider
+            || v.reviewer == v.provider
+            || [v.id, v.provider, v.resource, v.verifier, v.reviewer]
+                .iter()
+                .any(|id| id.is_nil())
+            || v.resource_type.id.is_empty()
+            || v.resource_type.id.len() > 64
+            || v.resource_type.version == 0
+            || v.evidence == [0; 32]
+            || v.measured_at > now
+            || now >= v.expires
+            || v.expires > keys.expires
+            || keys.verifier_key == keys.reviewer_key
+        {
+            return Err(StoreError::Denied);
+        }
+        let id = v.id;
+        let attestation = Attestation {
+            verification: v,
+            verifier_key: keys.verifier_key,
+            reviewer_key: keys.reviewer_key,
+            verifier_signature: verifier_sig.to_vec(),
+            reviewer_signature: reviewer_sig.to_vec(),
+            key_expires: keys.expires,
+        };
+        attestation.verify()?;
+        let f = self.0.fence()?;
+        let key = format!("@verification/{id}");
+        if let Some(old) = self.0.get::<Attestation>(&f, &key, "VERIFICATION")? {
+            if old.rev != 1 || old.value != attestation {
+                return Err(StoreError::Conflict);
+            }
+            self.0.check(&f)?;
+            return Ok(());
+        }
+        self.0.commit(
+            &f,
+            vec![],
+            vec![Row::new(
+                self.0.scope,
+                key,
+                "VERIFICATION",
+                &attestation,
+                1,
+            )?],
+        )
+    }
+    pub fn read_verification(
+        &self,
+        auth: &AdminAuthority,
+        p: &Permit,
+        now: u64,
+    ) -> Result<Verification, StoreError> {
+        compatible(auth, &self.0)?;
+        let g = p.grant();
+        allowed(
+            auth,
+            p,
+            Module::Verification,
+            Action::Read,
+            g.subject,
+            g.object,
+            now,
+        )?;
+        let f = self.0.fence()?;
+        let r = self
+            .0
+            .get::<Attestation>(&f, &format!("@verification/{}", g.object), "VERIFICATION")?
+            .ok_or(StoreError::Missing)?;
+        if r.rev != 1
+            || r.value.verification.id != g.object
+            || r.value.verification.provider != g.subject
+        {
+            return Err(StoreError::Decode);
+        }
+        r.value.verify()?;
+        self.0.check(&f)?;
+        auth.revalidate(p, now)?;
+        Ok(r.value.verification)
+    }
+    /// Reconcile a complete signed interval partition. Small native commit
+    /// budget: up to 12 reports. No rounding by fragment, no billing on UNKNOWN.
+    /// The caller independently pins allocation, rate and current signer roster.
+    pub fn record_metering(
+        &self,
+        auth: &AdminAuthority,
+        p: &Permit,
+        a: Allocation,
+        authority: MeterAuthority,
+        keys: MeterSigningKeys,
+        reports: &[SignedMeterReport],
+        now: u64,
+    ) -> Result<MeterSummary, StoreError> {
+        compatible(auth, &self.0)?;
+        let id = Uuid::from_u128(a.allocation_id);
+        let customer = Uuid::from_u128(a.customer_ship);
+        allowed(auth, p, Module::Metering, Action::Record, customer, id, now)?;
+        if p.grant.operator.as_u128() != authority.independent_meter
+            || a.end > now
+            || reports.is_empty()
+            || reports.len() > 12
+        {
+            return Err(StoreError::Denied);
+        }
+        let result = metering::reconcile_signed_reservation(a, authority, keys, reports)
+            .map_err(|_| StoreError::Denied)?;
+        let mut bytes = b"arcum-v4/meter-evidence-set/v1\0".to_vec();
+        for r in reports {
+            bytes.extend(metering::meter_report_bytes(
+                &r.report,
+                keys.meter_epoch,
+                keys.reviewer_epoch,
+            ));
+            bytes.extend_from_slice(&r.meter_signature);
+            bytes.extend_from_slice(&r.reviewer_signature);
+        }
+        let v = MeterSummary {
+            allocation: id,
+            customer,
+            provider: Uuid::from_u128(a.provider_ship),
+            quote: Uuid::from_u128(a.quote_id),
+            starts: a.start,
+            ends: a.end,
+            reserved_seconds: result.charge.reserved_seconds,
+            delivered_seconds: result.charge.delivered_seconds,
+            consumed_seconds: result.consumed_seconds,
+            gross_minor: result.charge.gross_minor.to_string(),
+            credit_minor: result.charge.credit_minor.to_string(),
+            net_minor: result.charge.net_minor.to_string(),
+            evidence_digest: arcum_domain::execution_authority::operation_digest(&bytes),
+            samples: reports.len() as u32,
+        };
+        let f = self.0.fence()?;
+        let key = format!("@meter-summary/{id}");
+        if let Some(old) = self.0.get::<MeterSummary>(&f, &key, "METER_SUMMARY")? {
+            if old.rev != 1 || old.value != v {
+                return Err(StoreError::Conflict);
+            }
+            for r in reports {
+                let index = self
+                    .0
+                    .get::<Uuid>(
+                        &f,
+                        &format!("@meter-evidence/{}", Uuid::from_u128(r.report.evidence_id)),
+                        "METER_EVIDENCE_ID",
+                    )?
+                    .ok_or(StoreError::Decode)?;
+                if index.rev != 1 || index.value != id {
+                    return Err(StoreError::Decode);
+                }
+            }
+            self.0.check(&f)?;
+            return Ok(v);
+        }
+        let mut rows = vec![Row::new(self.0.scope, key, "METER_SUMMARY", &v, 1)?];
+        for r in reports {
+            rows.push(Row::new(
+                self.0.scope,
+                format!("@meter-evidence/{}", Uuid::from_u128(r.report.evidence_id)),
+                "METER_EVIDENCE_ID",
+                &id,
+                1,
+            )?);
+        }
+        self.0.commit(&f, vec![], rows)?;
+        Ok(v)
+    }
+    pub fn read_metering(
+        &self,
+        auth: &AdminAuthority,
+        p: &Permit,
+        now: u64,
+    ) -> Result<MeterSummary, StoreError> {
+        compatible(auth, &self.0)?;
+        let g = p.grant();
+        allowed(
+            auth,
+            p,
+            Module::Metering,
+            Action::Read,
+            g.subject,
+            g.object,
+            now,
+        )?;
+        let f = self.0.fence()?;
+        let r = self
+            .0
+            .get::<MeterSummary>(&f, &format!("@meter-summary/{}", g.object), "METER_SUMMARY")?
+            .ok_or(StoreError::Missing)?;
+        if r.rev != 1 || r.value.allocation != g.object || r.value.customer != g.subject {
+            return Err(StoreError::Decode);
+        }
+        self.0.check(&f)?;
+        auth.revalidate(p, now)?;
+        Ok(r.value)
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Signal {
+    pub id: Uuid,
+    pub observer: Uuid,
+    pub subject: Uuid,
+    pub allocation: Uuid,
+    pub rule_version: u64,
+    pub observed_at: u64,
+    pub evidence: [u8; 32],
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignalDecision {
+    pub signal: Uuid,
+    pub subject: Uuid,
+    pub reviewer: Uuid,
+    pub decision: Uuid,
+    pub state: ReviewState,
+    pub evidence: [u8; 32],
+    pub revision: u64,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct SignalView {
+    pub signal: Signal,
+    pub review: Option<SignalDecision>,
+}
+#[derive(Clone)]
+pub struct Cases(Rack);
+impl Cases {
+    pub fn open(
+        registry: &RouteRegistry,
+        scope: ScopeKey,
+        connection: &Path,
+    ) -> Result<Self, StoreError> {
+        Ok(Self(Rack::open_initialized(
+            registry,
+            scope,
+            connection,
+            Purpose::PlatformCases,
+        )?))
+    }
+    /// Signal is immutable evidence metadata, not guilt or an automatic sanction.
+    pub fn record_signal(
+        &self,
+        auth: &AdminAuthority,
+        p: &Permit,
+        v: Signal,
+        now: u64,
+    ) -> Result<(), StoreError> {
+        compatible(auth, &self.0)?;
+        allowed(
+            auth,
+            p,
+            Module::AntiCheat,
+            Action::Record,
+            v.subject,
+            v.id,
+            now,
+        )?;
+        if v.observer != p.grant.operator
+            || v.observer == v.subject
+            || v.allocation.is_nil()
+            || v.rule_version == 0
+            || v.evidence == [0; 32]
+            || v.observed_at == 0
+            || v.observed_at > now
+        {
+            return Err(StoreError::Denied);
+        }
+        let f = self.0.fence()?;
+        let key = format!("@signal/{}", v.id);
+        if let Some(old) = self.0.get::<Signal>(&f, &key, "FRAUD_SIGNAL")? {
+            if old.rev != 1 || old.value != v {
+                return Err(StoreError::Conflict);
+            }
+            self.0.check(&f)?;
+            return Ok(());
+        }
+        self.0.commit(
+            &f,
+            vec![],
+            vec![Row::new(self.0.scope, key, "FRAUD_SIGNAL", &v, 1)?],
+        )
+    }
+    fn signal(&self, f: &Fence, id: Uuid) -> Result<Signal, StoreError> {
+        let r = self
+            .0
+            .get::<Signal>(f, &format!("@signal/{id}"), "FRAUD_SIGNAL")?
+            .ok_or(StoreError::Missing)?;
+        let v = r.value;
+        if r.rev != 1
+            || v.id != id
+            || v.subject.is_nil()
+            || v.observer.is_nil()
+            || v.observer == v.subject
+            || v.allocation.is_nil()
+            || v.rule_version == 0
+            || v.evidence == [0; 32]
+        {
+            return Err(StoreError::Decode);
+        }
+        Ok(v)
+    }
+    fn signal_decision(
+        &self,
+        f: &Fence,
+        v: &Signal,
+    ) -> Result<Option<Record<SignalDecision>>, StoreError> {
+        let r = self.0.get::<SignalDecision>(
+            f,
+            &format!("@signal-review/{}", v.id),
+            "SIGNAL_REVIEW",
+        )?;
+        if r.as_ref().is_some_and(|r| {
+            r.rev != r.value.revision
+                || r.value.signal != v.id
+                || r.value.subject != v.subject
+                || r.value.reviewer.is_nil()
+                || r.value.reviewer == v.observer
+                || r.value.reviewer == v.subject
+                || r.value.decision.is_nil()
+                || r.value.evidence == [0; 32]
+                || !matches!(
+                    r.value.state,
+                    ReviewState::Upheld | ReviewState::Dismissed | ReviewState::Appealed
+                )
+        }) {
+            return Err(StoreError::Decode);
+        }
+        Ok(r)
+    }
+    /// Independent human review of a signal only. No financial sanctions,
+    /// capacity release, settlement, or customer restriction follows here.
+    pub fn review_signal(
+        &self,
+        auth: &AdminAuthority,
+        p: &Permit,
+        decision: Uuid,
+        expected: Option<u64>,
+        uphold: bool,
+        review_evidence: [u8; 32],
+        human_confirmed: bool,
+        now: u64,
+    ) -> Result<SignalDecision, StoreError> {
+        compatible(auth, &self.0)?;
+        let g = p.grant();
+        allowed(
+            auth,
+            p,
+            Module::AntiCheat,
+            Action::Review,
+            g.subject,
+            g.object,
+            now,
+        )?;
+        let f = self.0.fence()?;
+        let v = self.signal(&f, g.object)?;
+        if v.subject != g.subject
+            || v.observer == g.operator
+            || v.subject == g.operator
+            || decision.is_nil()
+            || review_evidence == [0; 32]
+            || !human_confirmed
+        {
+            return Err(StoreError::Denied);
+        }
+        let old = self.signal_decision(&f, &v)?;
+        let revision = match (&old, expected) {
+            (None, None) => 1,
+            (Some(r), Some(e))
+                if r.rev == e
+                    && r.value.state == ReviewState::Appealed
+                    && r.value.reviewer != g.operator =>
+            {
+                e.checked_add(1).ok_or(StoreError::Limit)?
+            }
+            _ => return Err(StoreError::Conflict),
+        };
+        let next = SignalDecision {
+            signal: v.id,
+            subject: v.subject,
+            reviewer: g.operator,
+            decision,
+            state: if uphold {
+                ReviewState::Upheld
+            } else {
+                ReviewState::Dismissed
+            },
+            evidence: review_evidence,
+            revision,
+        };
+        let row = Row::new(
+            self.0.scope,
+            format!("@signal-review/{}", v.id),
+            "SIGNAL_REVIEW",
+            &next,
+            revision,
+        )?;
+        let event = Row::new(
+            self.0.scope,
+            format!("@signal-decision/{decision}"),
+            "SIGNAL_DECISION",
+            &next,
+            revision,
+        )?;
+        match old {
+            Some(r) => self
+                .0
+                .commit(&f, vec![(r.row, r.version, row)], vec![event])?,
+            None => self.0.commit(&f, vec![], vec![row, event])?,
+        }
+        Ok(next)
+    }
+    /// Independently authenticated affected subject may submit new evidence.
+    pub fn appeal_signal(
+        &self,
+        id: Uuid,
+        subject: Uuid,
+        expected: u64,
+        evidence: [u8; 32],
+        request: Uuid,
+    ) -> Result<SignalDecision, StoreError> {
+        let f = self.0.fence()?;
+        let v = self.signal(&f, id)?;
+        let old = self.signal_decision(&f, &v)?.ok_or(StoreError::Missing)?;
+        if v.subject != subject
+            || old.rev != expected
+            || !matches!(
+                old.value.state,
+                ReviewState::Upheld | ReviewState::Dismissed
+            )
+            || evidence == [0; 32]
+            || evidence == old.value.evidence
+            || request.is_nil()
+        {
+            return Err(StoreError::Denied);
+        }
+        let mut next = old.value;
+        next.state = ReviewState::Appealed;
+        next.evidence = evidence;
+        next.revision = expected.checked_add(1).ok_or(StoreError::Limit)?;
+        self.0.commit(
+            &f,
+            vec![(
+                old.row,
+                old.version,
+                Row::new(
+                    self.0.scope,
+                    format!("@signal-review/{id}"),
+                    "SIGNAL_REVIEW",
+                    &next,
+                    next.revision,
+                )?,
+            )],
+            vec![Row::new(
+                self.0.scope,
+                format!("@signal-appeal/{request}"),
+                "SIGNAL_APPEAL",
+                &next,
+                next.revision,
+            )?],
+        )?;
+        Ok(next)
+    }
+    pub fn read_signal(
+        &self,
+        auth: &AdminAuthority,
+        p: &Permit,
+        now: u64,
+    ) -> Result<SignalView, StoreError> {
+        compatible(auth, &self.0)?;
+        let g = p.grant();
+        allowed(
+            auth,
+            p,
+            Module::AntiCheat,
+            Action::Read,
+            g.subject,
+            g.object,
+            now,
+        )?;
+        let f = self.0.fence()?;
+        let v = self.signal(&f, g.object)?;
+        if v.subject != g.subject {
+            return Err(StoreError::Denied);
+        }
+        let review = self.signal_decision(&f, &v)?.map(|r| r.value);
+        self.0.check(&f)?;
+        auth.revalidate(p, now)?;
+        Ok(SignalView { signal: v, review })
+    }
+    fn dispute(&self, f: &Fence, id: Uuid) -> Result<Record<Dispute>, StoreError> {
+        let r = self
+            .0
+            .get::<Dispute>(f, &format!("@dispute/{id}"), "DISPUTE")?
+            .ok_or(StoreError::Missing)?;
+        let d = &r.value;
+        if d.id != id
+            || d.revision != r.rev
+            || d.claimant_scope.is_nil()
+            || d.respondent_scope.is_nil()
+            || d.claimant_scope == d.respondent_scope
+            || d.invoice.is_nil()
+            || d.contested_minor == 0
+            || d.evidence == [0; 32]
+        {
+            return Err(StoreError::Decode);
+        }
+        Ok(r)
+    }
+    pub fn open_dispute(
+        &self,
+        auth: &AdminAuthority,
+        p: &Permit,
+        d: Dispute,
+        invoice_independently_verified: bool,
+        now: u64,
+    ) -> Result<(), StoreError> {
+        compatible(auth, &self.0)?;
+        allowed(
+            auth,
+            p,
+            Module::Disputes,
+            Action::Record,
+            d.claimant_scope,
+            d.id,
+            now,
+        )?;
+        if !invoice_independently_verified
+            || d.state != ReviewState::Open
+            || d.revision != 1
+            || d.reviewer.is_some()
+            || d.decision.is_some()
+            || d.respondent_scope.is_nil()
+            || d.respondent_scope == d.claimant_scope
+            || d.invoice.is_nil()
+            || d.contested_minor == 0
+            || d.evidence == [0; 32]
+        {
+            return Err(StoreError::Denied);
+        }
+        let f = self.0.fence()?;
+        let key = format!("@dispute/{}", d.id);
+        if let Some(old) = self.0.get::<Dispute>(&f, &key, "DISPUTE")? {
+            if old.rev != 1 || old.value != d {
+                return Err(StoreError::Conflict);
+            }
+            self.0.check(&f)?;
+            return Ok(());
+        }
+        self.0.commit(
+            &f,
+            vec![],
+            vec![Row::new(self.0.scope, key, "DISPUTE", &d, 1)?],
+        )
+    }
+    pub fn review(
+        &self,
+        auth: &AdminAuthority,
+        p: &Permit,
+        expected: u64,
+        decision: Uuid,
+        uphold: bool,
+        human_confirmed: bool,
+        now: u64,
+    ) -> Result<Dispute, StoreError> {
+        compatible(auth, &self.0)?;
+        let g = p.grant();
+        allowed(
+            auth,
+            p,
+            Module::Disputes,
+            Action::Review,
+            g.subject,
+            g.object,
+            now,
+        )?;
+        let f = self.0.fence()?;
+        let old = self.dispute(&f, g.object)?;
+        if old.value.claimant_scope != g.subject {
+            return Err(StoreError::Denied);
+        }
+        let next = finance::review(
+            &old.value,
+            expected,
+            &ReviewGrant {
+                reviewer: g.operator,
+                case: g.object,
+                expires: g.expires,
+                active: g.active,
+                revision: g.revision,
+            },
+            decision,
+            uphold,
+            human_confirmed,
+            now,
+        )
+        .map_err(|_| StoreError::Denied)?;
+        self.0.commit(
+            &f,
+            vec![(
+                old.row,
+                old.version,
+                Row::new(
+                    self.0.scope,
+                    format!("@dispute/{}", g.object),
+                    "DISPUTE",
+                    &next,
+                    next.revision,
+                )?,
+            )],
+            vec![Row::new(
+                self.0.scope,
+                format!("@dispute-decision/{decision}"),
+                "DISPUTE_DECISION",
+                &next,
+                next.revision,
+            )?],
+        )?;
+        Ok(next)
+    }
+    /// Claimant identity is supplied only by separately qualified account custody.
+    pub fn appeal(
+        &self,
+        id: Uuid,
+        claimant: Uuid,
+        expected: u64,
+        evidence: [u8; 32],
+        request: Uuid,
+    ) -> Result<Dispute, StoreError> {
+        if request.is_nil() {
+            return Err(StoreError::Denied);
+        }
+        let f = self.0.fence()?;
+        let old = self.dispute(&f, id)?;
+        let next = finance::appeal(&old.value, expected, claimant, evidence)
+            .map_err(|_| StoreError::Denied)?;
+        self.0.commit(
+            &f,
+            vec![(
+                old.row,
+                old.version,
+                Row::new(
+                    self.0.scope,
+                    format!("@dispute/{id}"),
+                    "DISPUTE",
+                    &next,
+                    next.revision,
+                )?,
+            )],
+            vec![Row::new(
+                self.0.scope,
+                format!("@appeal/{request}"),
+                "DISPUTE_APPEAL",
+                &next,
+                next.revision,
+            )?],
+        )?;
+        Ok(next)
+    }
+    pub fn read_dispute(
+        &self,
+        auth: &AdminAuthority,
+        p: &Permit,
+        now: u64,
+    ) -> Result<Dispute, StoreError> {
+        compatible(auth, &self.0)?;
+        let g = p.grant();
+        allowed(
+            auth,
+            p,
+            Module::Disputes,
+            Action::Read,
+            g.subject,
+            g.object,
+            now,
+        )?;
+        let f = self.0.fence()?;
+        let r = self.dispute(&f, g.object)?;
+        if r.value.claimant_scope != g.subject {
+            return Err(StoreError::Denied);
+        }
+        self.0.check(&f)?;
+        auth.revalidate(p, now)?;
+        Ok(r.value)
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuditRecord {
+    pub id: Uuid,
+    pub subject: Uuid,
+    pub source_event: Uuid,
+    pub module: Module,
+    pub actor: Uuid,
+    pub committed_at: u64,
+    pub digest: [u8; 32],
+}
+#[derive(Clone)]
+pub struct AuditStore(Rack);
+impl AuditStore {
+    pub fn open(
+        registry: &RouteRegistry,
+        scope: ScopeKey,
+        connection: &Path,
+    ) -> Result<Self, StoreError> {
+        Ok(Self(Rack::open_initialized(
+            registry,
+            scope,
+            connection,
+            Purpose::Audit,
+        )?))
+    }
+    /// Trusted independent projector supplies a verified committed source event.
+    /// Append-only metadata, never raw user payload or credential material.
+    pub fn append(
+        &self,
+        auth: &AdminAuthority,
+        p: &Permit,
+        v: AuditRecord,
+        source_verified: bool,
+        now: u64,
+    ) -> Result<(), StoreError> {
+        compatible(auth, &self.0)?;
+        allowed(auth, p, Module::Audit, Action::Record, v.subject, v.id, now)?;
+        if !source_verified
+            || v.source_event.is_nil()
+            || v.actor.is_nil()
+            || v.committed_at == 0
+            || v.committed_at > now
+            || v.digest == [0; 32]
+        {
+            return Err(StoreError::Denied);
+        }
+        let f = self.0.fence()?;
+        let key = format!("@audit/{}", v.id);
+        if let Some(old) = self.0.get::<AuditRecord>(&f, &key, "AUDIT_RECORD")? {
+            if old.rev != 1 || old.value != v {
+                return Err(StoreError::Conflict);
+            }
+            self.0.check(&f)?;
+            return Ok(());
+        }
+        self.0.commit(
+            &f,
+            vec![],
+            vec![
+                Row::new(self.0.scope, key, "AUDIT_RECORD", &v, 1)?,
+                Row::new(
+                    self.0.scope,
+                    format!("@audit-source/{}/{}", v.subject, v.source_event),
+                    "AUDIT_SOURCE",
+                    &v.id,
+                    1,
+                )?,
+            ],
+        )
+    }
+    pub fn read(
+        &self,
+        auth: &AdminAuthority,
+        p: &Permit,
+        now: u64,
+    ) -> Result<AuditRecord, StoreError> {
+        compatible(auth, &self.0)?;
+        let g = p.grant();
+        allowed(
+            auth,
+            p,
+            Module::Audit,
+            Action::Read,
+            g.subject,
+            g.object,
+            now,
+        )?;
+        let f = self.0.fence()?;
+        let r = self
+            .0
+            .get::<AuditRecord>(&f, &format!("@audit/{}", g.object), "AUDIT_RECORD")?
+            .ok_or(StoreError::Missing)?;
+        if r.rev != 1 || r.value.id != g.object || r.value.subject != g.subject {
+            return Err(StoreError::Decode);
+        }
+        self.0.check(&f)?;
+        auth.revalidate(p, now)?;
+        Ok(r.value)
+    }
+}

@@ -40,6 +40,8 @@ pub enum Purpose {
     ShipCommercial,
     ProviderCapacity,
     PlatformAccounting,
+    PlatformVerification,
+    PlatformCases,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ScopeKey {

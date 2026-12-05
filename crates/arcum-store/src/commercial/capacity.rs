@@ -298,3 +298,52 @@ impl CapacityWriter {
         Ok(r)
     }
 }
+
+// Administration projection only: do not return customer identity or quote
+// digests. Capacity counts are reservation state, not consumption or uptime.
+#[derive(Clone, Debug, Serialize)]
+pub struct ProviderView {
+    pub provider: Uuid,
+    pub underlying: Uuid,
+    pub pool: Uuid,
+    pub capacity_units: String,
+    pub active_reservations: u64,
+    pub overdue_unresolved: u64,
+    pub revision: u64,
+}
+impl CapacityWriter {
+    pub fn admin_pool(
+        &self,
+        auth: &super::administration::AdminAuthority,
+        p: &super::administration::Permit,
+        now: u64,
+    ) -> Result<ProviderView, StoreError> {
+        use arcum_domain::administration::{Action, Module};
+        let g = p.grant();
+        auth.revalidate(p, now)?;
+        if g.module != Module::ProviderManager
+            || g.action != Action::Read
+            || g.subject != self.0.scope.tenant
+        {
+            return Err(StoreError::Denied);
+        }
+        let f = self.0.fence()?;
+        let pool = self.pool(&f, g.object)?.value;
+        let holds = self.reservations(&f, &pool)?;
+        let view = ProviderView {
+            provider: pool.provider_ship,
+            underlying: pool.underlying,
+            pool: pool.id,
+            capacity_units: pool.units.to_string(),
+            active_reservations: holds.iter().filter(|r| r.value.active).count() as u64,
+            overdue_unresolved: holds
+                .iter()
+                .filter(|r| r.value.active && r.value.ends <= now)
+                .count() as u64,
+            revision: pool.revision,
+        };
+        self.0.check(&f)?;
+        auth.revalidate(p, now)?;
+        Ok(view)
+    }
+}

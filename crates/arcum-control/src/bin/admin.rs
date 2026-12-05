@@ -3,6 +3,22 @@ use arcum_domain::Panel;
 
 #[tokio::main]
 async fn main() {
+    if let Some(path) = std::env::var_os("ARCUM_NATIVE_ADMIN_CONFIG") {
+        let args: Vec<_> = std::env::args_os().skip(1).collect();
+        if args.len() == 2 && args[0] == "import-grant" {
+            arcum_control::native_admin::import_grant(
+                std::path::Path::new(&path),
+                std::path::Path::new(&args[1]),
+            )
+            .expect("signed grant import");
+            return;
+        }
+        assert!(args.is_empty(), "unsupported native Administration command");
+        arcum_control::native_admin::serve_native_admin(std::path::Path::new(&path))
+            .await
+            .expect("native Administration listener");
+        return;
+    }
     let bind = std::env::var("ARCUM_ADMIN_BIND").unwrap_or_else(|_| "127.0.0.1:8081".into());
     let bind = bind.parse().expect("ARCUM_ADMIN_BIND");
     let mut state = AppState {
