@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- V4-009: make laboratory signed bundle publication recoverable and add read-only verify-bundle.
+
 - V4-008: make inert staging recoverable at process interruption and add signed read-only verification of an existing lab prefix.
 
 - V4-007: require strict meter and independent reviewer signatures at the public reconciliation entry point.

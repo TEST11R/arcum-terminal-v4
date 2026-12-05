@@ -61,7 +61,7 @@ class SignedBundleTests(unittest.TestCase):
         with self.assertRaises(subprocess.SubprocessError):
             bundle.verify_stage(self.target, self.prefix, pub)
         (self.prefix / 'bin/ssdb').write_bytes(b'changed')
-        with self.assertRaisesRegex(ValueError, 'staged binary differs'):
+        with self.assertRaisesRegex(ValueError, 'binary differs'):
             bundle.verify_stage(self.target, self.prefix, self.pub)
 
     def test_parent_sync_error_keeps_the_published_prefix(self):
@@ -81,7 +81,7 @@ class SignedBundleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'fresh prefix'):
             bundle.stage(self.target, self.prefix, self.pub)
 
-    def interrupt_at_rename(self, after):
+    def interrupt_at_rename(self, after, pack_destination=None):
         # Pauses the real installer at the publication boundary, then uses
         # the OS to kill that subprocess. No production failpoint is added.
         code = """
@@ -97,11 +97,15 @@ def pause(path, destination):
     time.sleep(30)
     raise RuntimeError('parent failed to interrupt')
 Path.rename = pause
-bundle.stage(*sys.argv[2:5])
+getattr(bundle, sys.argv[6])(*sys.argv[2:5])
 """
+        if pack_destination is None:
+            verb, arguments = 'stage', (self.target, self.prefix, self.pub)
+        else:
+            verb, arguments = 'pack', (self.build, pack_destination, self.key)
         child = subprocess.Popen(
             [sys.executable, '-B', '-c', code, str(Path(bundle.__file__).parent),
-             str(self.target), str(self.prefix), str(self.pub), 'after' if after else 'before'],
+             *map(str, arguments), 'after' if after else 'before', verb],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
         try:
@@ -110,7 +114,7 @@ bundle.stage(*sys.argv[2:5])
             self.assertEqual(child.stdout.readline().strip(), 'publication boundary')
             if not after:
                 with self.assertRaisesRegex(ValueError, 'parent busy'):
-                    bundle.stage(self.target, self.prefix, self.pub)
+                    getattr(bundle, verb)(*arguments)
             child.kill()
             child.communicate(timeout=10)
             self.assertLess(child.returncode, 0)
@@ -133,6 +137,46 @@ bundle.stage(*sys.argv[2:5])
         self.assertEqual(bundle.verify_stage(self.target, self.prefix, self.pub), self.prefix)
         with self.assertRaisesRegex(ValueError, 'fresh prefix'):
             bundle.stage(self.target, self.prefix, self.pub)
+
+    def test_pack_process_loss_before_rename_can_retry(self):
+        target = self.root / 'interrupted-before'
+        self.interrupt_at_rename(after=False, pack_destination=target)
+        self.assertFalse(target.exists())
+        self.assertEqual(len(list(self.root.glob('.bundle-*'))), 1)
+        self.assertEqual(bundle.pack(self.build, target, self.key), target)
+        self.assertEqual(bundle.verify_bundle(target, self.pub), target)
+
+    def test_pack_process_loss_after_rename_can_verify(self):
+        target = self.root / 'interrupted-after'
+        self.interrupt_at_rename(after=True, pack_destination=target)
+        self.assertEqual(bundle.verify_bundle(target, self.pub), target)
+        with self.assertRaisesRegex(ValueError, 'fresh bundle'):
+            bundle.pack(self.build, target, self.key)
+
+    def test_pack_parent_sync_failure_preserves_verified_bundle(self):
+        target = self.root / 'uncertain'
+        original = os.fsync
+        parent = self.root.stat()
+
+        def fault(fd):
+            st = os.fstat(fd)
+            if stat.S_ISDIR(st.st_mode) and (st.st_dev, st.st_ino) == (parent.st_dev, parent.st_ino):
+                raise OSError(errno.EIO, 'injected parent directory sync failure')
+            return original(fd)
+
+        with patch.object(install.os, 'fsync', side_effect=fault):
+            with self.assertRaises(install.PublicationUncertain):
+                bundle.pack(self.build, target, self.key)
+        self.assertEqual(bundle.verify_bundle(target, self.pub), target)
+
+    def test_verify_bundle_rejects_unexpected_files_and_changed_bytes(self):
+        extra = self.target / 'unexpected'; extra.write_bytes(b'fixture')
+        with self.assertRaisesRegex(ValueError, 'unexpected bundle files'):
+            bundle.verify_bundle(self.target, self.pub)
+        extra.unlink()
+        (self.target / 'arcum-mcp').write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'binary differs'):
+            bundle.verify_bundle(self.target, self.pub)
 
     def test_wrong_key_refused(self):
         key = self.root / 'other.key'; pub = self.root / 'other.pub'

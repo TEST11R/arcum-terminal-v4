@@ -328,3 +328,7 @@ Use the public reconcile_signed_reservation entry point with current distinct pi
 ## V4-008 inert stage interruption
 
 A new cooperative stager locks the trusted real parent via Linux flock; do not mix legacy stagers in that parent. Staging synchronizes binary bytes/modes, metadata and directories before renaming. A failed parent sync after renaming is reported as uncertain instead of deleting or replacing the prefix. Use the independently pinned verification key and original signed bundle to check any visible prefix with bundle.py verify-stage. No content is edited and no service activation follows verification.
+
+## V4-009 signed pack interruption
+
+Pack and stage now share the trusted-parent Linux flock. Pack synchronizes binary bytes and modes, metadata, signature and staging directory before rename, then synchronizes the parent. An uncertain post-rename sync preserves the visible bundle; verify-bundle verifies its independently authenticated manifest, fixed file set and exact binary bytes without installing anything. An absent destination may be packed again after process loss. Legacy pack and stage must not run concurrently in that parent.

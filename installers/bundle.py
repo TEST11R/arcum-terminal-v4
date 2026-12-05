@@ -10,7 +10,7 @@ import stat
 import subprocess
 import tempfile
 
-from install import BINARIES, PIN, install
+from install import BINARIES, PIN, install, locked_parent, sync_directory, sync_publication, write_durable
 
 
 def regular(path):
@@ -46,38 +46,44 @@ def pack(binary_dir, destination, signing_key):
         raise ValueError('separate source and destination required')
     if destination.exists() or destination.is_symlink():
         raise ValueError('fresh bundle destination required')
-    lock = destination.parent / ('.' + destination.name + '.bundle-lock')
-    lock.mkdir(mode=0o700)
-    staged = None
-    try:
-        staged = Path(tempfile.mkdtemp(prefix='.bundle-', dir=destination.parent))
-        files = {}
-        for name in BINARIES:
-            h = hashlib.sha256()
-            with regular(binary_dir / name) as src, (staged / name).open('xb') as out:
-                if not os.fstat(src.fileno()).st_mode & 0o111:
-                    raise ValueError('nonexecutable build input: ' + name)
-                for chunk in iter(lambda: src.read(1024 * 1024), b''):
-                    h.update(chunk)
-                    out.write(chunk)
-                out.flush()
-                os.fsync(out.fileno())
-            (staged / name).chmod(0o700)
-            files[name] = h.hexdigest()
-        manifest = {'format': 1, 'engine_revision': PIN, 'qualification': 'lab-only', 'files': files}
-        path = staged / 'manifest.json'
-        path.write_bytes((json.dumps(manifest, sort_keys=True, separators=(',', ':')) + '\n').encode())
-        openssl('pkeyutl', '-sign', '-rawin', '-inkey', signing_key, '-in', path, '-out', staged / 'manifest.sig')
-        if (staged / 'manifest.sig').stat().st_size != 64:
-            raise ValueError('Ed25519 signature required')
-        if destination.exists() or destination.is_symlink():
-            raise ValueError('destination appeared')
-        staged.rename(destination)
+    with locked_parent(destination, '.bundle-lock') as parent_fd:
         staged = None
-    finally:
-        if staged is not None:
-            shutil.rmtree(staged)
-        lock.rmdir()
+        try:
+            if destination.exists() or destination.is_symlink():
+                raise ValueError('destination appeared')
+            staged = Path(tempfile.mkdtemp(prefix='.bundle-', dir=destination.parent))
+            files = {}
+            for name in BINARIES:
+                h = hashlib.sha256()
+                with regular(binary_dir / name) as src, (staged / name).open('xb') as out:
+                    if not os.fstat(src.fileno()).st_mode & 0o111:
+                        raise ValueError('nonexecutable build input: ' + name)
+                    for chunk in iter(lambda: src.read(1024 * 1024), b''):
+                        h.update(chunk)
+                        out.write(chunk)
+                    out.flush()
+                    os.fchmod(out.fileno(), 0o700)
+                    os.fsync(out.fileno())
+                files[name] = h.hexdigest()
+            manifest = {'format': 1, 'engine_revision': PIN, 'qualification': 'lab-only', 'files': files}
+            path = staged / 'manifest.json'
+            raw = (json.dumps(manifest, sort_keys=True, separators=(',', ':')) + '\n').encode()
+            write_durable(path, raw)
+            signature = staged / 'manifest.sig'
+            openssl('pkeyutl', '-sign', '-rawin', '-inkey', signing_key, '-in', path, '-out', signature)
+            with regular(signature) as signed:
+                if os.fstat(signed.fileno()).st_size != 64:
+                    raise ValueError('Ed25519 signature required')
+                os.fsync(signed.fileno())
+            sync_directory(staged)
+            if destination.exists() or destination.is_symlink():
+                raise ValueError('destination appeared')
+            staged.rename(destination)
+            staged = None
+            sync_publication(parent_fd, "bundle")
+        finally:
+            if staged is not None:
+                shutil.rmtree(staged)
     return destination
 
 
@@ -110,13 +116,7 @@ def stage(bundle, prefix, trusted_public_key):
 def verify_stage(bundle, prefix, trusted_public_key):
     """Read-only verification after an uncertain publication; never activate."""
     raw = authenticate_manifest(bundle, trusted_public_key)
-    manifest = json.loads(raw)
-    if (
-        manifest.get('format') != 1 or manifest.get('engine_revision') != PIN
-        or manifest.get('qualification') != 'lab-only'
-        or set(manifest.get('files', {})) != set(BINARIES)
-    ):
-        raise ValueError('unsupported or unqualified bundle')
+    manifest = lab_manifest(raw)
     prefix = Path(prefix).absolute()
     if prefix.resolve() != prefix or not prefix.is_dir():
         raise ValueError('real staged prefix required')
@@ -137,8 +137,13 @@ def verify_stage(bundle, prefix, trusted_public_key):
         raise ValueError('invalid staging status')
     if {p.name for p in (prefix / 'bin').iterdir()} != set(BINARIES):
         raise ValueError('unexpected staged binaries')
+    verify_binaries(prefix / 'bin', manifest)
+    return prefix
+
+
+def verify_binaries(directory, manifest):
     for name in BINARIES:
-        with regular(prefix / 'bin' / name) as src:
+        with regular(directory / name) as src:
             fstat = os.fstat(src.fileno())
             if (fstat.st_mode & 0o7777) != 0o700 or fstat.st_nlink != 1:
                 raise ValueError('unexpected staged binary permissions or links')
@@ -146,8 +151,28 @@ def verify_stage(bundle, prefix, trusted_public_key):
             for chunk in iter(lambda: src.read(1024 * 1024), b''):
                 h.update(chunk)
             if h.hexdigest() != manifest['files'][name]:
-                raise ValueError('staged binary differs from signed bundle: ' + name)
-    return prefix
+                raise ValueError('binary differs from signed bundle: ' + name)
+
+
+def lab_manifest(raw):
+    manifest = json.loads(raw)
+    if (
+        manifest.get('format') != 1 or manifest.get('engine_revision') != PIN
+        or manifest.get('qualification') != 'lab-only'
+        or set(manifest.get('files', {})) != set(BINARIES)
+    ):
+        raise ValueError('unsupported or unqualified bundle')
+    return manifest
+
+
+def verify_bundle(bundle, trusted_public_key):
+    """Reopen a published pack without modifying or staging it."""
+    bundle = Path(bundle).absolute()
+    manifest = lab_manifest(authenticate_manifest(bundle, trusted_public_key))
+    if {p.name for p in bundle.iterdir()} != set(BINARIES) | {'manifest.json', 'manifest.sig'}:
+        raise ValueError('unexpected bundle files')
+    verify_binaries(bundle, manifest)
+    return bundle
 
 
 def main():
@@ -158,14 +183,18 @@ def main():
     for name in ('stage', 'verify-stage'):
         a = sub.add_parser(name)
         a.add_argument('bundle'); a.add_argument('prefix'); a.add_argument('trusted_public_key')
+    a = sub.add_parser('verify-bundle')
+    a.add_argument('bundle'); a.add_argument('trusted_public_key')
     args = p.parse_args()
     try:
         if args.command == 'pack':
             result = pack(args.binary_dir, args.destination, args.signing_key)
         elif args.command == 'stage':
             result = stage(args.bundle, args.prefix, args.trusted_public_key)
-        else:
+        elif args.command == 'verify-stage':
             result = verify_stage(args.bundle, args.prefix, args.trusted_public_key)
+        else:
+            result = verify_bundle(args.bundle, args.trusted_public_key)
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
         p.exit(1, f'bundle refused: {exc}\n')
     print(f'Lab-only {args.command} complete: {result}; services not started.')

@@ -1,5 +1,5 @@
-# Current continuation — V4-008
+# Current continuation — V4-009
 
-**Only active continuation:** [V4-008 installer interruption](V4-008-installer-interruption.md).
+**Only active continuation:** [V4-009 signed bundle publication](V4-009-bundle-publication.md).
 
-Engine pin: c2715349e4b3fdcfb517e6e86fd7510bdac91742. Local sandbox only, no VPS or GitHub Actions. Fresh-prefix staging can retry safely after process loss before publication or verify an existing stage after it. This does not start services, prove power-loss recovery, or close a native gate. [Delivery ledger](../docs/V4-MILESTONES.md) retains all 33 gates.
+Engine pin: c2715349e4b3fdcfb517e6e86fd7510bdac91742. Local sandbox only, no VPS or GitHub Actions. Pack and stage recover from process interruptions without overwriting a visible destination. Lab-only byte verification is not deployment or power-loss qualification. [Delivery ledger](../docs/V4-MILESTONES.md) retains all 33 gates.

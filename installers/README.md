@@ -64,3 +64,11 @@ Use an operator-controlled local parent. Do not run legacy and new stagers concu
     python3 installers/bundle.py verify-stage BUNDLE EXISTING_PREFIX TRUSTED_PUBLIC_KEY
 
 The command re-authenticates the signed manifest, hashes the six staged binaries and verifies a fresh inactive prefix. It performs no write or activation. It verifies the currently readable bytes, not prior system-wide durability or an application upgrade. If the prefix is absent, a new stage is permitted; abandoned staging trees are not reused.
+
+## Interrupted bundle creation (V4-009)
+
+The packer shares the same cooperative parent-directory lock as the stager. Before publishing by rename it synchronizes the binaries, manifest and signature. If the destination is absent after an interruption, retry pack; the abandoned staging directory is not reused. If the destination is visible, verify it before taking any action:
+
+    python3 installers/bundle.py verify-bundle BUNDLE TRUSTED_PUBLIC_KEY
+
+This confirms the exact signed bundle bytes without staging them. A parent sync error after rename is explicitly uncertain; verification is not a power-loss guarantee. Use an independently trusted public key and do not mix legacy and current packers/stagers in that parent.

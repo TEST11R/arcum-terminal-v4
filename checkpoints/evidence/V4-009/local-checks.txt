@@ -1,0 +1,5 @@
+Cloud local sandbox, unchanged engine pin.
+53 Python installer/import tests passed (4 additional).
+Observed real child process kills on both sides of pack rename and an injected parent fsync failure.
+Six compiled development artifacts passed pack -> verify-bundle -> stage -> verify-stage and exact byte comparison.
+No VPS, GitHub Actions, service activation, production release or power-loss qualification.

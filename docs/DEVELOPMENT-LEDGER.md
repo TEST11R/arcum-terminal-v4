@@ -44,3 +44,5 @@ V4-006: 103 offline Rust workspace tests and 44 installer/import tests passed in
 V4-007: strict Ed25519 report/review verification with scope and epoch binding, sealed behind the candidate domain entry point. Eight metering tests, including an independent encoding vector. No runtime ingest, posted transactions or native gate closure.
 
 V4-008: 49 installer/import tests and 107 Rust tests passed. Real subprocess interruption before and after rename, parent-fsync failure injection, and six real signed binaries verified in a fresh inactive prefix. No service lifecycle, physical power loss or native gate credit.
+
+V4-009: signed pack/stage and read-only verification passed with six real developer binaries. 53 installer/import tests include real process interruption on both sides of pack rename and a parent-fsync fault. No production service or physical power-loss qualification.

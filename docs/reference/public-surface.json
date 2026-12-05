@@ -2,7 +2,7 @@
   "name": "arcum-terminal",
   "version": "0.1.0",
   "production": false,
-  "installer_stage_recovery": {"verify_command": "bundle.py verify-stage", "scope": "inactive fresh lab prefix", "starts_services": false, "power_loss_qualified": false},
+  "installer_stage_recovery": {"verify_command": "bundle.py verify-stage", "verify_pack_command": "bundle.py verify-bundle", "scope": "inactive fresh lab prefix", "starts_services": false, "power_loss_qualified": false},
   "metering_candidate": {"scope": "pure domain", "independent_review": true, "format": "meter-report/v1 and meter-review/v1", "signatures": "strict Ed25519 using current pinned keys and epochs", "runtime_ingest": false, "posting": false},
   "ssdb_grid_rev": "c2715349e4b3fdcfb517e6e86fd7510bdac91742",
   "contract": {

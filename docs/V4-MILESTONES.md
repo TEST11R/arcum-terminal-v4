@@ -34,3 +34,5 @@ V4-006: M00 local offline compilation, workspace and importer tests verified; na
 V4-007: M06 signed evidence verification added. Current scoped enrollment keys and independent review are still prerequisites; runtime submission, durable replay exclusion and settlement are not implemented by this change. All 33 gate assignments and closure criteria remain unchanged.
 
 V4-008: M08 local inert staging recovery exercised. Verified before/after-rename process interruption and exact staged contents, not service installation, rollback, host power loss or upgrades. M08 stays open and the 33 gate assignments are unchanged.
+
+V4-009: M08 lab bundle creation can be retried after pre-publication process loss and verified without overwrite after a visible publication. Fresh service install, upgrades, rollback, physical power loss and M09 are not qualified. All 33 gate requirements are unchanged.
