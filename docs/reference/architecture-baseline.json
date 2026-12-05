@@ -4,7 +4,7 @@
   "branch": "main",
   "entrypoint": "AGENTS.md",
   "continuation": "checkpoints/LATEST.md",
-  "current_checkpoint": "checkpoints/MAP-011-admin-marketplace-integrity.md",
+  "current_checkpoint": "checkpoints/V4-001-local-bootstrap.md",
   "canonical_architecture": [
     "docs/ARCHITECTURE.md",
     "docs/SEMI-SWITCH-MAPPER.md",
@@ -33,7 +33,7 @@
   ],
   "one_common_libssdb": true,
   "legacy_runtime": "compatibility only; no migration",
-  "historical_checkpoint_revision": "0e8732810da133380e72d4ad28af74ac469d27ff",
+  "historical_checkpoint_revision": "2ea74ec959ef2a54b59c195b11f38ebbb28606c7",
   "historical_evidence": "checkpoints/evidence/",
   "historical_design_authoritative": false,
   "inventory_model": {
@@ -142,5 +142,10 @@
       "Disputes",
       "Audit"
     ]
+  },
+  "v4_source": {
+    "repository": "TEST11R/arcum-terminal-v3",
+    "revision": "458187d3cecec51501366f0b9281d8b391fcd4e8",
+    "imported_blob_count": 157
   }
 }

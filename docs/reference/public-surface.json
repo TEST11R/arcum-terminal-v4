@@ -339,5 +339,24 @@
         "Audit"
       ]
     }
+  },
+  "v4_bootstrap": {
+    "source_revision": "458187d3cecec51501366f0b9281d8b391fcd4e8",
+    "qualification": "development-only",
+    "economy": {
+      "source": "crates/arcum-domain/src/economy.rs",
+      "compiled": false,
+      "runtime_wired": false,
+      "persistent": false,
+      "live_payments": false
+    },
+    "installer": {
+      "command": "python3 installers/install.py BUNDLE PREFIX MANIFEST_SHA256",
+      "mode": "lab-only staging",
+      "services_started": false,
+      "fixture_tests_passed": 9,
+      "release_ready": false
+    },
+    "inherited_evidence_only": true
   }
 }

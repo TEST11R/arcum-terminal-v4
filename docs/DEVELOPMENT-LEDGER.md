@@ -27,3 +27,6 @@ MAP-010: MCP authority, READY, rental connection and credential mapping design o
 
 
 MAP-011 Administration and Marketplace integrity design only; FIN-01–08 open; no gate credit.
+
+
+V4-001: verified byte-identical V3 baseline import (157 tracked blobs); nine local installer fixture tests passed. Economy Rust candidate not compiled. No new native acceptance credit, no live deployment. [Evidence](../checkpoints/evidence/V4-001/).

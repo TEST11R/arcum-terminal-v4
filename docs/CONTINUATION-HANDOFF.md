@@ -31,3 +31,6 @@ MAP-010: implement scoped persistent authority first; then MCP identity/delegati
 
 
 MAP-011: keep platform modules distinct from Bridge. Build qualified persistent scope, common authority and leases first; then provider capacity, independent meter, immutable accounting, settlement sandbox and FIN-01–08. No paid operations until qualified.
+
+
+V4-001: continue on TEST11R/arcum-terminal-v4 main, local isolated sandbox only. Restore a Rust toolchain and pinned dependencies; run economy and existing workspace tests plus native SSDB integration before claiming runtime evidence. Build qualified persistent authority, exact leases, connectors and independent Marketplace verification/accounting in parallel without weakening prior gates. Installer path is staging only; produce and verify a real bundle, then qualify native provisioning, isolated services, health, upgrade/rollback and recovery before one-click release. No VPS or GitHub Actions unless owner explicitly changes direction.

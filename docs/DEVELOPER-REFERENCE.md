@@ -294,3 +294,7 @@ MAP-010 adds target mapping IDs MAPT-047–055, REL-13–16 and ACT-11–15. Exi
 
 
 MAP-011 mapping v3 adds MAPT-056–074 and SCP-12–17; no new native schema, payment route or admin API.
+
+## V4-001 offline bundle staging and domain candidates
+
+See [installer guide](../installers/README.md). Command: `python3 installers/install.py BUNDLE PREFIX MANIFEST_SHA256`. Only a complete lab-only bundle with an independently trusted manifest SHA-256 and exact native engine pin is accepted. Fresh user-controlled prefix only; no services started, no migration or payment. Rust economy candidates are not compiled or wired. Existing runtime commands and routes remain unchanged. Nine Python fixture tests passed; inherited V3 qualification is historical only.

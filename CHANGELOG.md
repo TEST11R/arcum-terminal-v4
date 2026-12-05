@@ -58,3 +58,5 @@ This is a development checkpoint, not a release.
 
 
 - MAP-011: provider Ship ownership and independent verification, anti-cheat, metering, billing, settlement and Administration modules; mapping v3, eight open FIN gates.
+
+- V4-001: imported all 157 V3 tracked files from 458187d3cecec51501366f0b9281d8b391fcd4e8 unchanged before additive work. Added uncompiled Rust economy capacity, reservation billing and balanced-posting validators, and lab-only offline bundle staging with nine passing Python fixture tests. No deployment, schema change, payment or release qualification.

@@ -1,5 +1,5 @@
-# Current continuation — MAP-011
+# Current continuation — V4-001
 
-**Only active continuation:** [MAP-011 Administration and Marketplace integrity](MAP-011-admin-marketplace-integrity.md).
+**Only active continuation:** [V4-001 local implementation bootstrap](V4-001-local-bootstrap.md).
 
-Engine pin: c2715349e4b3fdcfb517e6e86fd7510bdac91742. Canonical Ship/Bridge/Inventory/Marketplace, READY, sealed critical and CODE_ONLY remain. Provider is optional Ship role; Administration owns independently scoped Ship Manager, Provider Manager, Verification, Anti-Cheat, Metering, Billing, Settlement, Disputes and Audit modules. [Mapping v3](../docs/reference/INVENTORY-MAPPING.md#marketplace-integrity-map). MAP-01 verified; other MAP/INV/MKT/MCP/FIN gates partial/open. Continue native persistent authority, exact leases, connectors, then qualified Marketplace verification/accounting. No runtime cutover, live charges or payouts.
+Engine pin: c2715349e4b3fdcfb517e6e86fd7510bdac91742. V3 MAP-011 architecture and mapping remain authoritative. V4 development is local sandbox only; no VPS or GitHub Actions. Nine fixture installer tests passed; Rust economy not compiled, no SSDB execution or new gate credit. Continue persistent scoped authority, exact leases, connector, Marketplace verification and accounting, and qualified one-click packaging. No live payments, migration or critical activation.

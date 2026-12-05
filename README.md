@@ -1,4 +1,4 @@
-# Arcum Terminal V3
+# Arcum Terminal V4
 
 Native Rust control plane. The behavioral reference is `TEST11R/arcum-terminal-build` at `45b3ef19a44a50637934ae91c4351a8bd1614df7` and is not modified. Persistence is SSDB-GRID through the official `libssdb` client pinned in `SSDB-GRID-REV` (`c2715349e4b3fdcfb517e6e86fd7510bdac91742`). PostgreSQL, SQLite, and SQL are not used. The engine crates are not dependencies.
 
@@ -40,3 +40,7 @@ MAP-010 target: independent Ship-level MCP delegation, READY mode, connector-fir
 
 
 MAP-011 target: Administration Ship Manager, Provider Manager, verification, anti-cheat, metering, billing, settlement, disputes and audit; provider is optional Ship role. See docs/reference/INVENTORY-MAPPING.md#marketplace-integrity-map.
+
+## V4-001 — local implementation start
+
+The full V3 MAP-011 tree was imported at 458187d3cecec51501366f0b9281d8b391fcd4e8 with identical Git blob hashes. V3 remains unchanged; V4 is a separate implementation line. The approved architecture and mapping registry are retained. The new economy domain module contains capacity, reservation/SLA arithmetic and balanced posting candidates; none is wired to runtime, persistent authority or real payments. The sandbox had no Rust toolchain; the Rust tests are written but not run. [Offline lab bundle staging](installers/README.md) passed nine fixture tests using Python 3.13.5. It is not a runnable release or production installer. See [LATEST](checkpoints/LATEST.md) for the next gates.

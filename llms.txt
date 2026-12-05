@@ -1,8 +1,8 @@
-# Arcum Terminal V3
+# Arcum Terminal V4
 
 > Native Rust. One common libssdb integration. Ship, Bridge, Master, Pilot. Not production.
 
-Canonical repo TEST11R/arcum-terminal-v3, current main HEAD. Start here, in order:
+Canonical repo TEST11R/arcum-terminal-v4, current main HEAD. Start here, in order:
 
 - [AGENTS.md](AGENTS.md) — mandatory builder gate
 - [checkpoints/LATEST.md](checkpoints/LATEST.md) — sole continuation
@@ -27,3 +27,5 @@ MAP-010: MCP uses common authority, per-Ship delegation, READY default, connecto
 
 
 MAP-011: provider Ship, independent verification, immutable contract, reservation/delivery/consumption clocks, balanced ledger and separate admin roles. FIN-01–08 open.
+
+V4-001: local sandbox only; no VPS or GitHub Actions. Economy candidates not compiled; installer staging only, nine fixture tests passed. See installers/README.md and current checkpoint. All existing acceptance gates remain in force.

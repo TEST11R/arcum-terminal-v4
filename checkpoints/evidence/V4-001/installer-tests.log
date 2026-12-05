@@ -1,0 +1,14 @@
+test_bad_manifest_digest (test_installer.InstallerTests.test_bad_manifest_digest) ... ok
+test_binary_tampering_rolls_back (test_installer.InstallerTests.test_binary_tampering_rolls_back) ... ok
+test_existing_prefix_preserved (test_installer.InstallerTests.test_existing_prefix_preserved) ... ok
+test_manifest_unexpected_path (test_installer.InstallerTests.test_manifest_unexpected_path) ... ok
+test_missing_binary (test_installer.InstallerTests.test_missing_binary) ... ok
+test_production_refused (test_installer.InstallerTests.test_production_refused) ... ok
+test_stage_fixture_and_never_start_services (test_installer.InstallerTests.test_stage_fixture_and_never_start_services) ... ok
+test_symlink_binary (test_installer.InstallerTests.test_symlink_binary) ... ok
+test_wrong_engine_pin (test_installer.InstallerTests.test_wrong_engine_pin) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.024s
+
+OK

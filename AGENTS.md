@@ -1,7 +1,7 @@
 # Arcum Terminal agent and developer contract
 
 This file is the permanent default development policy for
-`TEST11R/arcum-terminal-v3`, branch `main`. It is not a one-time
+`TEST11R/arcum-terminal-v4`, branch `main`. It is not a one-time
 documentation task. Every current and future developer, including AI
 builders, inherits and executes these requirements automatically. No
 additional owner prompt is required.
@@ -31,7 +31,7 @@ SSDB-GRID tree. Do not invent engine behavior Terminal has not executed.
 
 ## Canonical Ship and Bridge product model
 
-[Architecture](docs/ARCHITECTURE.md) and [Bridge](docs/OPERATIONS-WORKSPACE.md) supersede the earlier single-tenant-account product design. Use Ship, Bridge, Master and Pilot in new user-facing architecture and UI. One User can be Master of multiple Ships and Pilot in others. Roles belong to memberships, not accounts. Ship-owned groups and custom labels are supported target relationships, not automatic authority. Existing physical schema and API identifiers are compatibility names until qualified migration. No destructive rename or account merge. All new routing must preserve Ship isolation and qualified authority. Distributable shell installers belong in TEST11R/arc-installers.
+[Architecture](docs/ARCHITECTURE.md) and [Bridge](docs/OPERATIONS-WORKSPACE.md) supersede the earlier single-tenant-account product design. Use Ship, Bridge, Master and Pilot in new user-facing architecture and UI. One User can be Master of multiple Ships and Pilot in others. Roles belong to memberships, not accounts. Ship-owned groups and custom labels are supported target relationships, not automatic authority. Existing physical schema and API identifiers are compatibility names until qualified migration. No destructive rename or account merge. All new routing must preserve Ship isolation and qualified authority. V4 offline bundle staging lives in installers/ here; production distribution remains gated. Do not run the V4 laboratory on the user's VPS without explicit approval.
 
 ## Semi-Switch mapper direction
 
@@ -114,3 +114,7 @@ MCP is a first-class channel, independent revocable client and per-Ship delegati
 ## MAP-011 — Administration and Marketplace integrity invariant
 
 Provider is an optional Ship role. Underlying ownership, customer rental entitlement, controller, custodian and authoritative record writer are distinct. Administration contains Ship Manager, Provider Manager, Verification, Anti-Cheat, Metering, Billing, Settlement, Disputes and Audit with separate explicit grants, no blanket Ship/VAULT access. Use native scoped mapping v3, MAPT-056–074, SCP-12–17 and FIN-01–08. Independent verification and capacity admission; provider/customer cannot rewrite meter or ledger. Reservation/delivery/consumption clocks separate; immutable terms, UNKNOWN reconciliation, balanced integer posting, append-only corrections, no cross-RACK atomicity or AI-only financial sanctions. No live money before qualification. Preserve READY, native sealed crucial data, CODE_ONLY and all previous gates.
+
+## V4 local development and one-click installation
+
+V4 is the active implementation successor to V3 source 458187d3cecec51501366f0b9281d8b391fcd4e8. Preserve all inherited MAP/INV/MKT/MCP/FIN gates. Work in an isolated local sandbox, not the user's VPS, and do not use GitHub Actions. If the sandbox lacks Rust or engine dependencies, report that blocker; never call uncompiled Rust verified. Build one signed, pinned release bundle containing the control plane, connector, schema tool, MCP and separate native SSDB process. Keep engine and application data isolated from immutable binaries, fail closed on unqualified activation or migration, and never overwrite an existing deployment. Current installer is staging-only, accepts lab-only manifests with independently trusted digests, and does not provision or start services. No live payments or critical activation. Record actual command exits and evidence. Follow [V4 installer guide](installers/README.md).
