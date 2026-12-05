@@ -370,6 +370,10 @@ impl ShipRuntimeRegistry {
                 || p.policy_revision != scope.policy_revision
                 || p.revision != binding.revision
                 || !p.capability.read_only()
+                || !catalog.tools.iter().any(|t| {
+                    t.supports(&r.value.record.resource_type, p.capability)
+                        && catalog.tools.iter().filter(|x| x.id == t.id).count() == 1
+                })
                 || p.max_lease_seconds == 0
                 || p.max_lease_seconds > MAX_LEASE_SECONDS
                 || p.concurrency_limit == 0
@@ -562,7 +566,7 @@ impl ShipRuntimeRegistry {
         }
         let mut tools = catalog.tools.iter().filter(|t| t.id == query.tool);
         let tool = tools.next().ok_or(StoreError::Denied)?;
-        if tools.next().is_some() || !tool.matches(query.operation) {
+        if tools.next().is_some() || !tool.matches(&r.record.resource_type, query.operation) {
             return Err(StoreError::Denied);
         }
         let cap = query.operation.capability();
@@ -656,6 +660,7 @@ impl ShipRuntimeRegistry {
             execution: p,
             tool: Tool {
                 id: tool.id,
+                resource_type: tool.resource_type.clone(),
                 version: tool.version,
                 adapter: tool.adapter,
                 adapter_version: tool.adapter_version,

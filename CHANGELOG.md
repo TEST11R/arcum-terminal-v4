@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require exact versioned Inventory type for native tool admission and connector execution; distinguish typed resource operations from Marketplace, platform Administration and installer lifecycle.
+
 - Add framed signed connector read delivery, atomic native dispatch/receipt reconciliation, own grants/jobs APIs and opt-in native Bridge read-only UI. No production runtime cutover.
 
 - Implement native resource, relation and read-binding registry; typed signed read dispatch, connector host/file read adapter and grant-filtered native Bridge read routes. Internal/opt-in lab implementation, not a deployed runtime.

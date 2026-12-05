@@ -248,6 +248,7 @@ pub fn execute(
         || pin.resource.id != b.resource
         || pin.resource.ship_id != b.ship
         || pin.resource.revision != b.resource_revision
+        || pin.tool.resource_type != pin.resource.resource_type
         || pin.tool.id != b.tool
         || pin.tool.version != b.tool_version
         || pin.tool.adapter != b.adapter

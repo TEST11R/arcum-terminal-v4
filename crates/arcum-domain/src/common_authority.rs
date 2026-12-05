@@ -6,7 +6,7 @@ use crate::{
     execution_authority::{
         operation_digest, Actor, Binding, Capability, CurrentAuthority, Mode, MAX_LEASE_SECONDS,
     },
-    inventory::InventoryResource,
+    inventory::{InventoryResource, ResourceType},
     organization::{CollectionKind, Organization},
     ship::{ShipContext, ShipMemberships},
 };
@@ -252,6 +252,7 @@ pub fn change_mode(
 #[serde(deny_unknown_fields)]
 pub struct Tool {
     pub id: Uuid,
+    pub resource_type: ResourceType,
     pub version: u64,
     pub adapter: Uuid,
     pub adapter_version: u64,
@@ -400,7 +401,7 @@ pub fn request_digest(
     job: Uuid,
     parameters: &[u8],
 ) -> [u8; 32] {
-    let mut bytes = b"arcum-v4/typed-request/v1\0".to_vec();
+    let mut bytes = b"arcum-v4/typed-request/v2\0".to_vec();
     for id in [
         resource.ship_id,
         resource.id,
@@ -424,6 +425,13 @@ pub fn request_digest(
     ] {
         bytes.extend_from_slice(&rev.to_be_bytes());
     }
+    // The exact versioned type is a part of the execution contract.
+    bytes.extend_from_slice(&(resource.resource_type.id.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(resource.resource_type.id.as_bytes());
+    bytes.extend_from_slice(&resource.resource_type.version.to_be_bytes());
+    bytes.extend_from_slice(&(tool.resource_type.id.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(tool.resource_type.id.as_bytes());
+    bytes.extend_from_slice(&tool.resource_type.version.to_be_bytes());
     bytes.push(tool.capability as u8);
     bytes.extend_from_slice(&connection.host_identity);
     if let Some(a) = &connection.allocation {
@@ -466,6 +474,7 @@ pub fn prepare_authority(i: AuthorityInput<'_>) -> Result<CurrentAuthority, Erro
         u.generation,
     ]
     .contains(&0)
+        || t.resource_type != r.resource_type
         || i.canonical_parameters.is_empty()
         || i.canonical_parameters.len() > 16_384
         || k.host_identity == [0; 32]

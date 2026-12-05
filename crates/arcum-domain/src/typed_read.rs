@@ -1,6 +1,6 @@
 //! Typed, bounded connector read operations. No shell, executable, arbitrary
 //! argument vector or secret locator is accepted by this contract.
-use crate::execution_authority::Capability;
+use crate::{execution_authority::Capability, inventory::ResourceType};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -76,6 +76,7 @@ impl ReadRequest {
 #[serde(deny_unknown_fields)]
 pub struct ReadTool {
     pub id: Uuid,
+    pub resource_type: ResourceType,
     pub version: u64,
     pub adapter: Uuid,
     pub adapter_version: u64,
@@ -83,13 +84,20 @@ pub struct ReadTool {
     pub active: bool,
 }
 impl ReadTool {
-    pub fn matches(&self, request: &ReadRequest) -> bool {
+    pub fn supports(&self, resource_type: &ResourceType, capability: Capability) -> bool {
         self.active
             && !self.id.is_nil()
             && !self.adapter.is_nil()
             && self.version != 0
             && self.adapter_version != 0
-            && self.kind == request.kind()
+            && &self.resource_type == resource_type
+            && match self.kind {
+                ReadKind::HostFacts => capability == Capability::InventoryRead,
+                ReadKind::FileRead => capability == Capability::FilesRead,
+            }
+    }
+    pub fn matches(&self, resource_type: &ResourceType, request: &ReadRequest) -> bool {
+        self.supports(resource_type, request.capability()) && self.kind == request.kind()
     }
 }
 
