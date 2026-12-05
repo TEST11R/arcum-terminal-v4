@@ -34,3 +34,5 @@ V4-001: verified byte-identical V3 baseline import (157 tracked blobs); nine loc
 V4-002: 18/18 local synthetic installer tests passed, signed lab bundle verified, shell syntax and missing-Cargo refusal checked. Native builds blocked before compilation. [Evidence](../checkpoints/evidence/V4-002/). No runtime acceptance credit.
 
 V4-003: delivery ledger checked against all 33 canonical gate IDs (each exactly once). Added offline dependency importer; 27/27 synthetic tests passed. No native build or new gate closure. [Evidence](../checkpoints/evidence/V4-003/).
+
+V4-004: local exact-lease source authored and Git blob matched; five Rust tests unrun, 27 existing installer tests pass. No native gates closed. [Evidence](../checkpoints/evidence/V4-004/).

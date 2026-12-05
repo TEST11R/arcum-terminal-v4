@@ -1,0 +1,11 @@
+Local sandbox: Debian 13 (trixie).
+command -v rustc/cargo: no paths returned.
+Transfer directory: empty.
+curl: (6) Could not resolve host: static.rust-lang.org
+Local execution_authority.rs Git blob: 8e734022ef3681bc48fced87aba2ec1bc3bfd29e
+Command: PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests -v
+Result: Ran 27 tests in 0.304s
+OK
+Exit: 0
+Rust tests: not run; no compiler.
+Full documentation/native tests: not run.

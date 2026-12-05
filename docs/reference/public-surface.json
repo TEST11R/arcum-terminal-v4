@@ -382,6 +382,16 @@
       "document": "docs/V4-MILESTONES.md",
       "registry": "docs/reference/v4-milestones.json",
       "canonical_gates": 33
+    },
+    "execution_authority": {
+      "source": "crates/arcum-domain/src/execution_authority.rs",
+      "compiled": false,
+      "runtime_wired": false,
+      "durable_replay_admission": false,
+      "lease_signature": "Ed25519",
+      "candidate_max_lease_seconds": 300,
+      "rust_tests_written": 5,
+      "rust_tests_run": 0
     }
   }
 }

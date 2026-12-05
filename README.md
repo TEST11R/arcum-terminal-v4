@@ -52,3 +52,7 @@ Run the pinned local build/test sequence from clean checkouts with `sh scripts/b
 ## V4-003 — milestone operation and offline dependency import
 
 See [delivery milestones](docs/V4-MILESTONES.md). All 33 canonical acceptance gates are assigned exactly once across ten delivery workstreams, not redefined. A hash-verified, path-bounded offline importer now stages authenticated Rust and Cargo archives into a fresh local prefix. 27 synthetic tests passed; actual archives are not present locally, Rust/Cargo remain unavailable, and the full native pipeline and documentation guard remain unrun.
+
+## V4-004 — exact operation lease candidate
+
+`crates/arcum-domain/src/execution_authority.rs` defines fixed-width domain-separated Ed25519 lease verification against current trusted bindings, including Ship, actor, membership/delegation, grants, revisions, connector, typed tool/adapter, operation digest and job. Mode, expiry and read-only ceilings are checked; a five-minute absolute lease ceiling is a conservative candidate default. Five Rust tests are written but not compiled or run. No runtime wiring, replay protection, durable admission or acceptance closure. The local sandbox is still missing Cargo/Rust and real dependency archives; the 27 existing installer tests passed again.

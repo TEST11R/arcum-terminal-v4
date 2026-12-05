@@ -24,3 +24,5 @@ This is a work allocation ledger subordinate to the canonical architecture and m
 5. M09 requires supported Ubuntu 24/26 evidence. Current Debian sandbox is development only; future isolated supported-target lab must be available for actual qualification. Do not silently substitute Debian or use VPS without permission. No live financial activation or critical activation until the required separate qualification.
 
 Current results: 27/27 synthetic installer/import tests pass locally; Rust and native gates have no new V4 acceptance evidence. Current repository source is authoritative; the local workspace currently holds only eight source/test/runner files. No full build, full docs verification or complete source import has occurred.
+
+V4-004: M03/M04 source progress — exact lease verifier candidate added; five unrun Rust tests. No new qualification. M00 still blocked (empty local transfer directory, no Rust/Cargo, DNS resolution failure); nine local source/test/runner files and no full checkout. 27 existing fixture tests rerun. All fixed exit requirements remain unchanged.

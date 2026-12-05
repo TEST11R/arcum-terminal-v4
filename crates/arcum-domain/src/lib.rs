@@ -386,3 +386,4 @@ pub mod inventory;
 
 pub mod safety;
 pub mod economy;
+pub mod execution_authority;

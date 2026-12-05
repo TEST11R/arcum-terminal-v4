@@ -1,5 +1,5 @@
-# Current continuation — V4-003
+# Current continuation — V4-004
 
-**Only active continuation:** [V4-003 milestones and offline dependency import](V4-003-milestones-offline-import.md).
+**Only active continuation:** [V4-004 exact lease candidate](V4-004-exact-lease-candidate.md).
 
-Engine pin: c2715349e4b3fdcfb517e6e86fd7510bdac91742. Local sandbox only; no VPS development or GitHub Actions. [Delivery ledger](../docs/V4-MILESTONES.md) assigns all 33 canonical gates exactly once. 27/27 synthetic installer/import tests passed. Actual Rust archives and full source transfer remain blocked; no new V4 native qualification. M00 is the immediate build dependency; continue qualified persistent authority, remote operations, economy and installer workstreams against canonical design.
+Engine pin: c2715349e4b3fdcfb517e6e86fd7510bdac91742. [Delivery ledger](../docs/V4-MILESTONES.md) retains all 33 canonical gates. Local sandbox only, no VPS development or GitHub Actions. Exact-lease verifier source added; five Rust tests unrun, 27 existing fixture tests rerun. No runtime wiring or new native gate credit. M00 remains blocked by actual toolchain/source transfer; current authority, atomic durable replay admission and connector fencing required before execution. Completion is the objective, checkpoints are coordination records.

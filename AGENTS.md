@@ -126,3 +126,7 @@ Use `sh scripts/build-local.sh V4_CHECKOUT ENGINE_CHECKOUT LAB_DIR [--fetch]` on
 ## V4-003 milestone operation
 
 Use [V4 delivery milestones](docs/V4-MILESTONES.md) and the [machine ledger](docs/reference/v4-milestones.json) to allocate parallel work. All 33 inherited acceptance IDs remain fixed; no gate is closed by synthetic installer tests. Work locally, synchronize main, preserve source hashes and action evidence, and require explicit scoped qualification before deployment. Import dependencies only from independently verified archive hashes using installers/import_dependencies.py. Fresh prefix only; the importer does not execute binaries or establish complete source/registry compatibility. The pinned private Git dependency remains separate.
+
+## Completion-driven operation
+
+The objective is the complete qualified V4 application, not another numbered checkpoint. Continue all safely executable implementation and test work in substantial batches; checkpoints exist for coordination and recovery, not to replace implementation. Do not repeatedly request instructions for already-authorized work. Preserve the fixed gates and report real environmental blockers, not invented acceptance. Local-only development and no GitHub Actions remain mandatory. V4-004 adds an unwired exact-lease verifier candidate, requiring trusted current authority and atomic durable nonce/revision/audit admission before any execution. Never treat its successful signature check as an execution grant.

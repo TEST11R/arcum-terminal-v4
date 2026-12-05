@@ -306,3 +306,7 @@ See [installer guide](../installers/README.md) for the local locked build runner
 ## V4-003 delivery and offline dependency bootstrap
 
 See [milestone ledger](V4-MILESTONES.md) and [offline import](../installers/README.md#offline-dependency-import-v4-003). 27 synthetic installer and import tests passed locally. Actual dependency archives, full source and pinned Cargo Git source still need transfer; no runtime or native qualification claim.
+
+## V4-004 internal exact-lease candidate
+
+`execution_authority::{Binding, Lease, CurrentAuthority, verify_exact_lease}` is an internal source candidate, not a network API. Uses fixed-width domain-separated bytes, Ed25519 strict verification and SHA-256 operation digest; exact current scope/generation/grant/tool/adapter/parameter binding, half-open time interval and operating-mode ceiling. Trusted current authority must be independently assembled and revalidated; do not accept caller-supplied snapshots. A 300-second maximum candidate lease TTL may be narrowed by policy. Verification does not consume nonce, audit, reserve concurrency, execute a tool, or revoke running work. Atomic durable admission and actual connector fencing must be implemented and tested before wiring; five Rust tests are unrun. Existing API and storage unchanged.
