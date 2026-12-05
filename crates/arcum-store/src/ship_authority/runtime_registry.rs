@@ -116,7 +116,7 @@ pub struct RegistryGrant {
     pub expires: u64,
     pub active: bool,
 }
-fn allowed(g: &RegistryGrant, ctx: &ShipContext, id: Uuid, now: u64) -> bool {
+pub(super) fn allowed(g: &RegistryGrant, ctx: &ShipContext, id: Uuid, now: u64) -> bool {
     !g.id.is_nil()
         && g.active
         && g.revision != 0
@@ -430,6 +430,16 @@ impl ShipRuntimeRegistry {
     }
     /// Internal trusted resource view; never use as a public listing without
     /// applying per-resource visibility and grants. It includes inactive IDs.
+    /// Authenticated Ship mode projection. Missing policy does not mean READY.
+    pub fn operating_mode(&self, ctx: &ShipContext) -> Result<&'static str, StoreError> {
+        use arcum_domain::execution_authority::Mode;
+        let (p, _) = super::operating_policy::ShipPolicyStore(self.reader().clone()).load(ctx)?;
+        Ok(match p.mode {
+            Mode::Ready => "READY",
+            Mode::Locked => "LOCKED",
+            Mode::Maintenance => "MAINTENANCE",
+        })
+    }
     pub fn select_member(&self, authenticated_user: Uuid) -> Result<ShipContext, StoreError> {
         let snap = self.reader().snapshot(self.reader().scope)?;
         let ctx = snap

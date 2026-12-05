@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Develop Server Inventory: signed native descriptions, Linux metrics and exact systemd status adapters, connection inspector, server-specific tabs and the reference-inspired Bridge UI.
+
 - Add native scoped Administration grants, verification/metering/case/audit persistence, sandbox settlement workflow, and a separate authenticated nine-module read-only platform interface.
 
 - Integrate native Bridge account-session launcher, own-acquisition projection, budget/order lifecycle, typed create-only filesystem operation and fresh signed-bundle laboratory provisioning/supervision. No production cutover.

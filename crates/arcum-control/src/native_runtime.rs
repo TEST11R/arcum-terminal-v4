@@ -225,9 +225,9 @@ fn public_response(body: &'static str) -> Response {
             (header::CACHE_CONTROL, "private, no-store"),
             (
                 header::CONTENT_SECURITY_POLICY,
-                "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+                "default-src 'none'; style-src 'sha256-JOuaoxYP5y0LQiWeCiQ9gGlClqJMUgXzcLt8jF8/MaI='; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
             ),
-            (header::REFERRER_POLICY, "no-referrer"),
+            (header::REFERRER_POLICY, "same-origin"),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         body,
@@ -236,7 +236,7 @@ fn public_response(body: &'static str) -> Response {
 }
 async fn login_page() -> Response {
     public_response(
-        r#"<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Arcum Bridge access</title><h1>Arcum Bridge</h1><p>Use the account session issued to you by the authorized Ship operator.</p><form method="post" action="/v4/session"><label>Access token <input name="token" type="password" minlength="64" maxlength="64" required autocomplete="off"></label><button type="submit">Open Bridge</button></form></html>"#,
+        r#"<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Arcum Terminal — Bridge</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;font:15px/1.6 system-ui,sans-serif;background:radial-gradient(ellipse at 70% 15%,#222665,#090c20 65%);color:#b9f3fa}main{width:min(90vw,440px);border:1px solid #365c9f;border-radius:16px;padding:32px;background:linear-gradient(140deg,#111d44,#20194d);box-shadow:0 0 60px #22367466}.brand{color:#4af2df;letter-spacing:.14em;font-size:12px;font-weight:800}h1{font-size:32px;margin:12px 0}p,label{color:#abc2ed}input{width:100%;display:block;margin:8px 0 18px;padding:12px;border:1px solid #5375b9;border-radius:8px;background:#0d1738;color:#b9f3fa;font:inherit}button{width:100%;border:0;border-radius:8px;padding:12px;background:#4af2df;color:#09243a;font:inherit;font-weight:750;cursor:pointer}small{display:block;margin-top:18px;color:#cca0ff}input:focus-visible,button:focus-visible{outline:2px solid #cca0ff;outline-offset:3px}</style><main><div class="brand">△ ARCUM TERMINAL / V4</div><h1>Enter your Bridge</h1><p>Sign in to your real Ship account using the access token issued by your operator.</p><form method="post" action="/v4/session"><label>Account access token<input name="token" type="password" minlength="64" maxlength="64" required autocomplete="off"></label><button type="submit">Open Bridge ↗</button></form><small>Native account authentication · Private Ship workspace</small></main></html>"#,
     )
 }
 #[derive(Deserialize)]

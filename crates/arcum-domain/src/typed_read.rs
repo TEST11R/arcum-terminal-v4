@@ -9,6 +9,9 @@ pub const MAX_FILE_CREATE: u32 = 2048;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OperationKind {
     HostFacts,
+    ServerMetrics,
+    ServerDescribe,
+    ServiceStatus,
     FileRead,
     FileStat,
     DirectoryList,
@@ -18,6 +21,13 @@ pub enum OperationKind {
 #[serde(tag = "operation", deny_unknown_fields, rename_all = "snake_case")]
 pub enum OperationRequest {
     HostFacts,
+    ServerMetrics,
+    ServerDescribe {
+        revision: u64,
+    },
+    ServiceStatus {
+        unit: String,
+    },
     FileCreate {
         path: String,
         length: u32,
@@ -45,6 +55,9 @@ impl OperationRequest {
     pub fn kind(&self) -> OperationKind {
         match self {
             Self::HostFacts => OperationKind::HostFacts,
+            Self::ServerMetrics => OperationKind::ServerMetrics,
+            Self::ServerDescribe { .. } => OperationKind::ServerDescribe,
+            Self::ServiceStatus { .. } => OperationKind::ServiceStatus,
             Self::FileCreate { .. } => OperationKind::FileCreate,
             Self::DirectoryList { .. } => OperationKind::DirectoryList,
             Self::FileStat { .. } => OperationKind::FileStat,
@@ -53,7 +66,10 @@ impl OperationRequest {
     }
     pub fn capability(&self) -> Capability {
         match self.kind() {
-            OperationKind::HostFacts => Capability::InventoryRead,
+            OperationKind::HostFacts
+            | OperationKind::ServerMetrics
+            | OperationKind::ServerDescribe
+            | OperationKind::ServiceStatus => Capability::InventoryRead,
             OperationKind::FileCreate => Capability::FilesWrite,
             OperationKind::FileRead | OperationKind::FileStat | OperationKind::DirectoryList => {
                 Capability::FilesRead
@@ -83,6 +99,29 @@ impl OperationRequest {
         let mut b = b"arcum-v4/connector-read/v1\0".to_vec();
         match self {
             Self::HostFacts => b.push(1),
+            Self::ServerMetrics => b.push(6),
+            Self::ServerDescribe { revision } => {
+                if *revision == 0 {
+                    return Err(Error::Invalid);
+                }
+                b.push(8);
+                b.extend_from_slice(&revision.to_be_bytes());
+            }
+            Self::ServiceStatus { unit } => {
+                if unit.len() > 128
+                    || !unit.ends_with(".service")
+                    || unit.starts_with('-')
+                    || unit.starts_with('.')
+                    || !unit.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'@' | b':')
+                    })
+                {
+                    return Err(Error::Invalid);
+                }
+                b.push(7);
+                b.extend_from_slice(&(unit.len() as u32).to_be_bytes());
+                b.extend_from_slice(unit.as_bytes());
+            }
             Self::FileCreate {
                 path,
                 length,
@@ -183,7 +222,10 @@ impl OperationTool {
                     matches!(resource_type.id.as_str(), "server" | "storage")
                         && capability == Capability::FilesWrite
                 }
-                OperationKind::HostFacts => {
+                OperationKind::HostFacts
+                | OperationKind::ServerMetrics
+                | OperationKind::ServerDescribe
+                | OperationKind::ServiceStatus => {
                     resource_type.id == "server" && capability == Capability::InventoryRead
                 }
                 OperationKind::FileRead

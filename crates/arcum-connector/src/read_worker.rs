@@ -99,7 +99,7 @@ pub fn serve_one(
         local_generation: device.generation,
         local_host_identity: device.host_identity,
     };
-    let result = typed_read::execute_operation(
+    let mut result = typed_read::execute_operation(
         d,
         &lease_sig,
         &dispatch_sig,
@@ -110,6 +110,23 @@ pub fn serve_one(
         &request.payload,
     )
     .map_err(WorkerError::Operation)?;
+    if matches!(
+        d.operation,
+        arcum_domain::typed_read::ReadRequest::ServerDescribe { .. }
+    ) {
+        let details: arcum_domain::server::ServerDetails = serde_json::from_slice(&result.bytes)
+            .map_err(|_| WorkerError::Operation(ReadError::Io))?;
+        let sig = signer.sign(&details.signing_bytes().ok_or(WorkerError::Authority)?)?;
+        let evidence = arcum_domain::server::SignedServerDetails {
+            details,
+            signature: sig.to_vec(),
+        };
+        if !evidence.verify(&device.public_key) {
+            return Err(WorkerError::Signature);
+        }
+        result.bytes = serde_json::to_vec(&evidence).map_err(|_| WorkerError::Wire)?;
+        result.digest = arcum_domain::execution_authority::operation_digest(&result.bytes);
+    }
     let receipt = Receipt::new(d, ResultState::Succeeded, &result.bytes, now()?)
         .map_err(|_| WorkerError::Clock)?;
     if receipt.job != result.job

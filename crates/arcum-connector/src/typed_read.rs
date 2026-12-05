@@ -454,7 +454,10 @@ pub fn execute_operation(
     }
     let journal_dir = root_dir(journal, true)?;
     let root = match &dispatch.operation {
-        ReadRequest::HostFacts => None,
+        ReadRequest::HostFacts
+        | ReadRequest::ServerMetrics
+        | ReadRequest::ServerDescribe { .. }
+        | ReadRequest::ServiceStatus { .. } => None,
         ReadRequest::FileCreate { .. } => {
             let path = write_root.ok_or(ReadError::Denied)?;
             if path.starts_with(journal) || journal.starts_with(path) {
@@ -474,11 +477,22 @@ pub fn execute_operation(
         }
     };
     claim_nonce(&journal_dir, dispatch)?;
-    if unix_now()? >= dispatch.lease.expires_at {
+    if unix_now()?
+        >= dispatch
+            .lease
+            .expires_at
+            .min(pin.dispatch_key_expires)
+            .min(pin.authority.valid_until)
+    {
         return Err(ReadError::Stale);
     }
     let output = match &dispatch.operation {
         ReadRequest::HostFacts => host_facts()?,
+        ReadRequest::ServerMetrics => crate::server::metrics()?,
+        ReadRequest::ServerDescribe { revision } => {
+            crate::server::describe(pin, *revision, unix_now()?)?
+        }
+        ReadRequest::ServiceStatus { unit } => crate::server::service_status(unit)?,
         ReadRequest::FileCreate { path, .. } => create_file(
             root.as_ref().ok_or(ReadError::Denied)?,
             path,
@@ -507,7 +521,13 @@ pub fn execute_operation(
             *length,
         )?,
     };
-    if unix_now()? >= dispatch.lease.expires_at {
+    if unix_now()?
+        >= dispatch
+            .lease
+            .expires_at
+            .min(pin.dispatch_key_expires)
+            .min(pin.authority.valid_until)
+    {
         return Err(ReadError::Stale);
     }
     let digest = operation_digest(&output);

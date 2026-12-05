@@ -600,3 +600,5 @@ pub mod relations;
 pub mod workspace;
 
 pub mod bootstrap;
+
+pub mod server;

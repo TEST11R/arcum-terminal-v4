@@ -501,5 +501,29 @@
     "bootstrap": "arcum-schema native-admin-init --fresh-exclusive CONNECTION SCOPE PURPOSE",
     "physical_table": "commercial-v1 (dedicated private RACK per purpose, lab only)",
     "processor_send": false
+  },
+  "native_server_candidate": {
+    "production": false,
+    "mapping": [
+      "MAPT-007",
+      "MAPT-021",
+      "MAPT-023",
+      "MAPT-024",
+      "ACT-01",
+      "ACT-04"
+    ],
+    "workspace": "GET /v4/ship/workspace",
+    "server_field": "nullable; only exact server type",
+    "operations": [
+      "server_describe",
+      "server_metrics",
+      "service_status"
+    ],
+    "required_capability": "InventoryRead with separately registered exact tool, current authority, lease and dispatch",
+    "details_import": "internal completed receipt and independently verified host identity",
+    "metrics": "Linux procfs point-in-time counters; no persistent observation stream",
+    "service_status": "exact systemd service, read only; 2-second bound",
+    "execution_http": false,
+    "deployed": false
   }
 }

@@ -103,6 +103,7 @@ impl NativeBridge {
 struct ShipView {
     ship: Uuid,
     role: ShipRole,
+    mode: &'static str,
     membership_revision: u64,
     policy_revision: u64,
 }
@@ -151,9 +152,11 @@ async fn ship(
         if now().is_none_or(|n| n >= a.expires) {
             return Err(StatusCode::UNAUTHORIZED);
         }
+        let mode = state.registry.operating_mode(&ctx).map_err(status)?;
         Ok::<_, StatusCode>(ShipView {
             ship: ctx.ship_id(),
             role: ctx.role(),
+            mode,
             membership_revision: ctx.membership_revision(),
             policy_revision: ctx.policy_revision(),
         })
@@ -282,7 +285,7 @@ fn asset(content_type: &'static str, body: &'static str) -> Response {
         (header::CACHE_CONTROL,"private, no-store"),
         (header::CONTENT_SECURITY_POLICY,"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"),
         (header::X_CONTENT_TYPE_OPTIONS,"nosniff"),
-        (header::REFERRER_POLICY,"no-referrer")],body).into_response()
+        (header::REFERRER_POLICY,"same-origin")],body).into_response()
 }
 async fn bridge_page(auth: Option<Extension<VerifiedAccount>>) -> Result<Response, StatusCode> {
     account(auth)?;

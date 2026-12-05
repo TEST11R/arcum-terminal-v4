@@ -43,10 +43,14 @@ pub struct Workspace {
     pub mode: &'static str,
     pub tools: Vec<ToolView>,
     pub visibility_expires: u64,
+    pub server: Option<super::server::ServerView>,
 }
 fn cap(t: &ReadTool) -> Capability {
     match t.kind {
-        ReadKind::HostFacts => Capability::InventoryRead,
+        ReadKind::HostFacts
+        | ReadKind::ServerMetrics
+        | ReadKind::ServerDescribe
+        | ReadKind::ServiceStatus => Capability::InventoryRead,
         ReadKind::FileCreate => Capability::FilesWrite,
         ReadKind::FileRead | ReadKind::FileStat | ReadKind::DirectoryList => Capability::FilesRead,
     }
@@ -216,6 +220,7 @@ impl ShipRuntimeRegistry {
             });
         }
         tools.sort_by_key(|t| t.id);
+        let server = self.server_view(&snap, &resource, binding.as_ref(), generation.as_ref())?;
         self.rows().recheck(&snap)?;
         Ok(Workspace {
             resource,
@@ -229,6 +234,7 @@ impl ShipRuntimeRegistry {
             },
             tools,
             visibility_expires,
+            server,
         })
     }
 }

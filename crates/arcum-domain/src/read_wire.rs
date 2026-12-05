@@ -116,7 +116,10 @@ impl Receipt {
     pub fn matches(&self, d: &ReadDispatch, output: &[u8], now: u64) -> io::Result<()> {
         let b = &d.lease.binding;
         let limit = match &d.operation {
+            ReadRequest::ServerDescribe { .. } => 2048,
             ReadRequest::HostFacts
+            | ReadRequest::ServerMetrics
+            | ReadRequest::ServiceStatus { .. }
             | ReadRequest::FileStat { .. }
             | ReadRequest::FileCreate { .. } => 1024,
             ReadRequest::DirectoryList { .. } => MAX_FILE_READ as usize,
