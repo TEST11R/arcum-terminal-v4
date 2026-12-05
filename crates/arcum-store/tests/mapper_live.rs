@@ -371,3 +371,142 @@ fn native_profile_and_tenant_rack_boundary() {
     // Keep the lab fixture for inspection. It contains only synthetic records
     // and private test keys; never commit this directory or its credentials.
 }
+
+#[test]
+fn native_ship_membership_snapshot() {
+    use arcum_domain::ship::ShipRole;
+    use arcum_store::route_registry::RouteRegistry;
+    use arcum_store::ship_authority::{ShipAuthorityReader, MEMBERSHIP_COLUMNS, MEMBERSHIP_TABLE};
+    let bin = PathBuf::from(std::env::var_os("ARCUM_SSDB_BIN").expect("ARCUM_SSDB_BIN"));
+    let parent = PathBuf::from(std::env::var_os("ARCUM_MAP_LAB").unwrap())
+        .join(format!("m-{}", &Uuid::new_v4().simple().to_string()[..12]));
+    fs::create_dir(&parent).unwrap();
+    let db = parent.join("db");
+    let dbs = db.to_str().unwrap();
+    run(&bin, &["init", dbs]);
+    for name in ["ship-a", "ship-b"] {
+        let mut args = vec![
+            "enroll".to_string(),
+            dbs.into(),
+            name.into(),
+            "private".into(),
+        ];
+        args.extend(ENROLL_POLICY.iter().map(|(k, v)| format!("{k}={v}")));
+        run(&bin, &args.iter().map(String::as_str).collect::<Vec<_>>());
+        let mut table = vec!["table", dbs, name, "create", MEMBERSHIP_TABLE];
+        table.extend(MEMBERSHIP_COLUMNS);
+        run(&bin, &table);
+    }
+    let mut engine = Engine {
+        bin: bin.clone(),
+        db: db.clone(),
+        process: Some(
+            Command::new(&bin)
+                .args(["serve", dbs])
+                .stdout(Stdio::null())
+                .stderr(Stdio::from(
+                    fs::File::create(parent.join("engine.log")).unwrap(),
+                ))
+                .spawn()
+                .unwrap(),
+        ),
+    };
+    let a = db.join("apps/ship-a/connection");
+    let b = db.join("apps/ship-b/connection");
+    let ea = Endpoint::read(&a).unwrap();
+    let eb = Endpoint::read(&b).unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    while !ea.socket.exists() || !eb.socket.exists() {
+        assert!(engine
+            .process
+            .as_mut()
+            .unwrap()
+            .try_wait()
+            .unwrap()
+            .is_none());
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let ship_a = Uuid::new_v4();
+    let ship_b = Uuid::new_v4();
+    let master_a = Uuid::new_v4();
+    let pilot = Uuid::new_v4();
+    let master_b = Uuid::new_v4();
+    let ra = route(ship_a, &ea);
+    let rb = route(ship_b, &eb);
+    let registry = RouteRegistry::validate(vec![ra, rb]).unwrap();
+    let reader_a = ShipAuthorityReader::open(&registry, ra.scope, &a).unwrap();
+    let reader_b = ShipAuthorityReader::open(&registry, rb.scope, &b).unwrap();
+    assert!(ShipAuthorityReader::open(&registry, ra.scope, &b).is_err());
+    assert!(reader_a.memberships(rb.scope).is_err());
+    assert!(reader_a.memberships(ra.scope).is_err());
+    let seed = |connection: &Path, row: u64, ship: Uuid, user: Uuid, role: &str, state: &str| {
+        let s = Session::open(connection).unwrap();
+        let table = s.bind(MEMBERSHIP_TABLE).unwrap();
+        let id = Uuid::new_v4().to_string();
+        let ship = ship.to_string();
+        let user = user.to_string();
+        assert!(
+            table
+                .insert(
+                    *Uuid::new_v4().as_bytes(),
+                    row,
+                    &[
+                        ScalarRef::Text(&id),
+                        ScalarRef::Text(&ship),
+                        ScalarRef::Text(&user),
+                        ScalarRef::Text(role),
+                        ScalarRef::Text(state),
+                        ScalarRef::Integer(1)
+                    ]
+                )
+                .unwrap()
+                > 0
+        );
+    };
+    seed(&a, 1, ship_a, master_a, "MASTER", "ACTIVE");
+    seed(&a, 2, ship_a, pilot, "PILOT", "ACTIVE");
+    seed(&b, 1, ship_b, master_b, "MASTER", "ACTIVE");
+    let members = reader_a.memberships(ra.scope).unwrap();
+    let ctx = members.select(master_a).unwrap();
+    assert_eq!(ctx.role(), ShipRole::Master);
+    assert_eq!(members.select(pilot).unwrap().role(), ShipRole::Pilot);
+    assert!(members.select(master_b).is_err());
+    assert!(reader_b
+        .memberships(rb.scope)
+        .unwrap()
+        .select(master_a)
+        .is_err());
+    let mut stale = ra.scope;
+    stale.policy_revision += 1;
+    assert!(reader_a.memberships(stale).is_err());
+    println!("PASS persisted Master/Pilot scoped snapshot and wrong-RACK/stale scope rejection");
+    run(&bin, &["stop", dbs]);
+    assert!(engine.process.take().unwrap().wait().unwrap().success());
+    engine.process = Some(
+        Command::new(&bin)
+            .args(["serve", dbs])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let until = Instant::now() + Duration::from_secs(20);
+    while !ea.socket.exists() || !eb.socket.exists() {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(reader_a
+        .memberships(ra.scope)
+        .unwrap()
+        .revalidate(&ctx)
+        .is_ok());
+    seed(&a, 3, ship_a, Uuid::new_v4(), "MASTER", "ACTIVE");
+    assert!(reader_a.memberships(ra.scope).is_err());
+    assert!(reader_b
+        .memberships(rb.scope)
+        .unwrap()
+        .select(master_b)
+        .is_ok());
+    println!("PASS native restart and duplicate Master fails closed; other Ship unchanged");
+}

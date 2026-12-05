@@ -74,3 +74,5 @@ mod tests {
 }
 
 pub mod route_registry;
+
+pub mod ship_authority;

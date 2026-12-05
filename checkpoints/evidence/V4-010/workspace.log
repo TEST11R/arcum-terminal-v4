@@ -1,0 +1,276 @@
+   Compiling libc v0.2.191
+   Compiling syn v3.0.10
+   Compiling serde_core v1.0.229
+   Compiling serde_derive v1.0.229
+   Compiling serde v1.0.229
+   Compiling getrandom v0.4.3
+   Compiling uuid v1.29.3
+   Compiling getrandom v0.2.17
+   Compiling rand_core v0.6.4
+   Compiling rand_chacha v0.3.1
+   Compiling ed25519-dalek v2.2.0
+   Compiling rand v0.8.8
+   Compiling arcum-domain v0.1.0 (/mnt/arcum-lab/arcum-terminal-v4/native-010/source/crates/arcum-domain)
+   Compiling rustix v1.1.6
+   Compiling serde_json v1.0.154
+   Compiling memchr v2.8.3
+   Compiling linux-raw-sys v0.12.1
+   Compiling getrandom v0.3.4
+   Compiling pin-project-lite v0.2.19
+   Compiling libssdb v0.1.0 (/mnt/arcum-lab/arcum-terminal-v3/wave-023-secondary/ssdb-grid-c2715349/libssdb)
+   Compiling futures-core v0.3.34
+   Compiling bytes v1.12.2
+   Compiling http v1.6.0
+   Compiling arcum-store v0.1.0 (/mnt/arcum-lab/arcum-terminal-v4/native-010/source/crates/arcum-store)
+   Compiling http-body v1.1.0
+   Compiling arcum-fleet v0.1.0 (/mnt/arcum-lab/arcum-terminal-v4/native-010/source/crates/arcum-fleet)
+   Compiling tokio-macros v2.7.2
+   Compiling socket2 v0.6.5
+   Compiling mio v1.2.5
+   Compiling httparse v1.10.1
+   Compiling once_cell v1.21.4
+   Compiling tracing-core v0.1.36
+   Compiling tokio v1.54.1
+   Compiling log v0.4.35
+   Compiling tower-service v0.3.3
+   Compiling tracing v0.1.44
+   Compiling sync_wrapper v1.0.2
+   Compiling percent-encoding v2.3.2
+   Compiling tower-layer v0.3.3
+   Compiling slab v0.4.12
+   Compiling httpdate v1.0.3
+   Compiling atomic-waker v1.1.2
+   Compiling smallvec v1.16.6
+   Compiling futures-task v0.3.34
+   Compiling futures-util v0.3.34
+   Compiling hyper v1.13.0
+   Compiling form_urlencoded v1.2.3
+   Compiling http-body-util v0.1.5
+   Compiling arcum-updater v0.1.0 (/mnt/arcum-lab/arcum-terminal-v4/native-010/source/crates/arcum-updater)
+   Compiling mime v0.3.18
+   Compiling ryu v1.0.23
+   Compiling serde_urlencoded v0.7.1
+   Compiling axum-core v0.5.6
+   Compiling hyper-util v0.1.21
+   Compiling tower v0.5.3
+   Compiling serde_path_to_error v0.1.20
+   Compiling matchit v0.8.4
+   Compiling axum v0.8.9
+   Compiling arcum-control v0.1.0 (/mnt/arcum-lab/arcum-terminal-v4/native-010/source/crates/arcum-control)
+   Compiling arcum-connector v0.1.0 (/mnt/arcum-lab/arcum-terminal-v4/native-010/source/crates/arcum-connector)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10m 58s
+     Running unittests src/lib.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/arcum_connector-e819155a30155ebc)
+
+running 1 test
+test lab::tests::lab_units_and_packages_change_only_their_directory ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/arcum_connector-54b307538ae72ed6)
+
+running 1 test
+test tests::stdin_accepts_one_canonical_ticket_only ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/arcum_control-bfb49f93abe61cdd)
+
+running 46 tests
+test api::tests::bearer_session_expiry_is_exclusive_and_malformed_expiry_denies ... ok
+test billing::tests::authentication_panel_and_missing_store_denials_are_not_cacheable ... ok
+test billing::tests::exact_whitelist_rejects_other_tenant_tombstone_and_unsupported_status ... ok
+test demo_auth::tests::attempts_are_bounded_and_reset_after_window ... ok
+test demo_auth::tests::only_private_regular_credentials_and_correct_password_are_usable ... ok
+test demo_auth::tests::router_enforces_operations_only_opt_in_and_cache_control ... ok
+test demo_ui::tests::demo_password_form_is_tenant_only ... ok
+test demo_ui::tests::panel_assets_restrict_active_content ... ok
+test file_browser::create::tests::audit_failure_is_fail_closed_or_explicitly_uncertain ... ok
+test file_browser::create::tests::bounded_entry_quota_is_checked_under_exclusive_lock ... ok
+test file_browser::create::tests::confines_parent_paths_and_preserves_existing_links ... ok
+test file_browser::create::tests::create_is_durable_bounded_and_does_not_replace ... ok
+test file_browser::create::tests::kernel_publication_will_not_replace_a_concurrent_creation ... ok
+test file_browser::create::tests::logical_byte_quota_covers_existing_subdirectories ... ok
+test file_browser::create::tests::writes_default_off_and_no_store_denies_access ... ok
+test file_browser::tests::a_path_replaced_after_pin_cannot_redirect_the_read ... ok
+test file_browser::tests::bounds_file_and_directory_results ... ok
+test file_browser::tests::no_store_is_fail_closed_before_accessing_files ... ok
+test file_browser::tests::refuses_outside_links_and_hidden_entries ... ok
+test file_browser::tests::tenants_have_separate_namespaces ... ok
+test file_browser::trash::tests::default_off_and_no_store_denies_access ... ok
+test file_browser::trash::tests::fail_closed_before_audit_and_recoverable_after_audit_failure ... ok
+test file_browser::trash::tests::rejects_unapproved_paths_links_dirs_and_trash_modes ... ok
+test file_browser::trash::tests::restore_does_not_replace_even_if_name_reappears_during_audit ... ok
+test file_browser::trash::tests::reversible_move_keeps_bytes_and_matches_exact_path_once ... ok
+test mcp::tests::mcp_stays_inside_the_tenant_credential ... ok
+test mcp_stdio::tests::bounded_framing_stops_after_an_oversized_record ... ok
+test mcp_stdio::tests::lifecycle_and_read_only_tool_shape ... ok
+test oidc_transaction::bound_callback_consumes_once_and_preserves_nonce ... ok
+test oidc_transaction::exact_expiry_discards_transaction ... ok
+test oidc_transaction::pkce_uses_rfc7636_appendix_b ... ok
+test tests::development_actors_stay_on_their_panel ... ok
+test tests::health_names_ssdb ... ok
+test tests::mutations_without_ssdb_are_unavailable ... ok
+test tests::regular_operations_routes_are_not_anonymous_or_platform_routes ... ok
+test user_jobs::tests::projects_only_known_records_and_redacts_non_public_columns ... ok
+test user_jobs::tests::route_rejects_missing_token_and_wrong_panel_without_caching ... ok
+test user_jobs::tests::server_ids_require_actual_same_tenant_records ... ok
+test user_server::tests::active_inventory_check_denies_missing_or_revoked_capabilities ... ok
+test user_server::tests::counts_require_current_capability_and_are_bounded_and_timestamped ... ok
+test user_server::tests::enrollment_body_cannot_assign_privileges_or_attach_an_existing_server ... ok
+test user_server::tests::enrollment_router_rejects_anonymous_unknown_and_oversized_bodies ... ok
+test user_server::tests::health_never_infers_reachability_and_uses_only_scoped_facts ... ok
+test user_server::tests::revocation_body_rejects_extra_duplicate_and_missing_id ... ok
+test user_server::tests::revocation_router_rejects_bad_scope_and_shape_before_store_mutation ... ok
+test work::tests::file_place_rejects_escape ... ok
+
+test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+     Running unittests src/bin/admin.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/arcum_admin-dd0f8a6db99fed60)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/arcum-mcp.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/arcum_mcp-5b11b4a1be7ed0ed)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/operations.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/arcum_operations-a35dd9789e73aa7b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/mcp_stdio_live.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/mcp_stdio_live-9c0d4e0240f4c31e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/arcum_domain-03b02c22f1226894)
+
+running 40 tests
+test economy::tests::charges_reserved_time_and_credits_provider_failures ... ok
+test economy::tests::rejects_double_rent_and_overcapacity ... ok
+test economy::tests::unknown_missing_overlap_are_not_billable_evidence ... ok
+test economy::tests::validates_balanced_nonzero_posting ... ok
+test execution_authority::tests::exact_current_read_is_valid ... ok
+test execution_authority::tests::expiry_future_and_authority_cutoff_denied ... ok
+test execution_authority::tests::mode_revocation_and_readonly_are_enforced ... ok
+test execution_authority::tests::modified_nonce_and_wrong_issuer_key_rejected ... ok
+test execution_authority::tests::stale_ship_generation_policy_parameters_or_delegation_are_denied ... ok
+test inventory::tests::cycles_and_duplicate_edges_denied ... ok
+test inventory::tests::extensible_types_and_nested_resources ... ok
+test inventory::tests::unknown_type_wrong_scope_and_unqualified_relation_denied ... ok
+test inventory_telemetry::tests::canonical_bytes_are_exact_and_allowlisted_metrics_round_trip ... ok
+test inventory_telemetry::tests::contiguous_replay_policy_returns_exact_persistence_watermark ... ok
+test inventory_telemetry::tests::current_metric_permissions_narrow_authenticated_input ... ok
+test inventory_telemetry::tests::pinned_tenant_server_epoch_and_key_cannot_be_substituted ... ok
+test inventory_telemetry::tests::rejects_future_expired_and_long_lived_samples ... ok
+test inventory_telemetry::tests::signature_binds_value_and_domain_and_rejects_malformed_frames ... ok
+test lifecycle::tests::heartbeat_and_release_order ... ok
+test lifecycle::tests::jobs_cannot_skip_the_lease ... ok
+test lifecycle::tests::model_cannot_publish_native_modules ... ok
+test lifecycle::tests::module_class_gates_the_actor ... ok
+test metering::signature_tests::report_transcript_matches_independent_v1_vector ... ok
+test metering::signature_tests::substituted_verdict_interval_or_quoted_price_fails ... ok
+test metering::signature_tests::two_valid_signatures_reconcile_exact_evidence ... ok
+test metering::signature_tests::wrong_signer_shared_key_or_rotated_epoch_fails ... ok
+test metering::tests::gaps_and_unknown_stay_pending_overlap_is_invalid ... ok
+test metering::tests::independent_reports_keep_reservation_delivery_and_consumption_separate ... ok
+test metering::tests::never_accepts_provider_self_report_or_meter_self_review ... ok
+test metering::tests::rejects_foreign_quote_reused_evidence_and_impossible_consumption ... ok
+test safety::tests::layout_is_not_group_or_host_or_spend_authority ... ok
+test safety::tests::master_not_automatic_execution_and_pilot_narrow_grant ... ok
+test safety::tests::read_only_rental_expiry_and_inactive_resource_deny ... ok
+test safety::tests::stale_expired_revoked_and_foreign_grants_denied ... ok
+test ship::tests::duplicate_master_membership_and_foreign_rows_denied ... ok
+test ship::tests::one_user_master_twice_pilot_elsewhere ... ok
+test ship::tests::stale_role_policy_revision_and_revocation_denied ... ok
+test tests::connector_signature_and_capability ... ok
+test tests::enrollment_is_single_use_and_tenant_bound ... ok
+test tests::panels_do_not_share_sessions ... ok
+
+test result: ok. 40 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s
+
+     Running unittests src/lib.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/arcum_fleet-6f0c650b5a3c9ed7)
+
+running 3 tests
+test tests::diagnostic_needs_a_different_owner ... ok
+test tests::preview_rejects_other_tenants_and_empty_sets ... ok
+test tests::terminal_file_script_and_deploy_follow_the_token ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/arcum_store-f5ecdcf20585be58)
+
+running 8 tests
+test mapper::tests::registration_projection_rejects_foreign_and_malformed_records ... ok
+test record::tests::documents_round_trip_without_secrets ... ok
+test record::tests::other_tenant_is_not_visible ... ok
+test route_registry::tests::distinct_racks_resolve_exact_scope ... ok
+test route_registry::tests::rack_principal_and_logical_aliases_rejected ... ok
+test route_registry::tests::unsupported_route_denied ... ok
+test schema::tests::specs_match_fields_and_names ... ok
+test tests::libssdb_v1_plan_is_accepted_without_the_engine_crate ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/arcum-schema.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/arcum_schema-9eb689f44747e212)
+
+running 1 test
+test tests::schema_description_matches_the_native_specs ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/arcum_updater-0f09145580967717)
+
+running 7 tests
+test tests::atomic_stage_keeps_original_inode_for_open_readers_and_pins_rollback ... ok
+test tests::backup_copies_files_and_refuses_overlap ... ok
+test tests::concurrent_in_process_stages_cannot_replace_the_original_rollback ... ok
+test tests::signed_stage_verifies_exact_bytes_before_creating_a_rollback ... ok
+test tests::stage_file_replaces_bytes_and_restore_puts_them_back ... ok
+test tests::symlink_and_hardlink_are_never_used_as_targets_or_rollbacks ... ok
+test tests::upgrade_rejects_tamper_and_downgrade ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.66s
+
+   Doc-tests arcum_connector
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests arcum_control
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests arcum_domain
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests arcum_fleet
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests arcum_store
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests arcum_updater
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -1,0 +1,11 @@
+   Compiling arcum-store v0.1.0 (/mnt/arcum-lab/arcum-terminal-v4/native-011/source/crates/arcum-store)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.64s
+     Running tests/mapper_live.rs (/mnt/arcum-lab/arcum-terminal-v4/native-011/target/debug/deps/mapper_live-2ee4021bec338538)
+
+running 1 test
+test native_ship_membership_snapshot ... PASS persisted Master/Pilot scoped snapshot and wrong-RACK/stale scope rejection
+PASS native restart and duplicate Master fails closed; other Ship unchanged
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 22.43s
+

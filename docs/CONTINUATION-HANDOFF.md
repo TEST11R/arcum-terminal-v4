@@ -48,3 +48,5 @@ V4-006: the Dot cloud sandbox has a pinned checkout and verified offline depende
 V4-007: call the signed meter candidate only with verification keys and epochs resolved from scoped authority. Do not use it as proof of enrollment, evidence persistence or posting authority. The v1 signing transcript has an independent regression vector.
 
 V4-008: for an interrupted fresh stage, do not overwrite a visible prefix. Verify it against the original signed bundle and independent public key, or stage fresh when the prefix is absent. Leave abandoned private staging directories for operator review. No services or data migrations are started.
+
+V4-010: work in authorized isolated VPS labs, no GitHub Actions. Main includes parallel V4-009 and the tested narrow MAPT-003 reader. Native Mapper and membership tests pass on Ubuntu 24.04. Preserve full existing gates; qualify persistent authority writes, durable policy fencing, broader typed tables and all runtime paths. Legacy store live failed at projection page; preserve unknown outcomes and diagnose native transport, not retry writes.

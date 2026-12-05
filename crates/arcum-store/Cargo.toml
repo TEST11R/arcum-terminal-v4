@@ -11,6 +11,7 @@ rust-version.workspace = true
 live = []
 
 [dependencies]
+arcum-domain = { path = "../arcum-domain" }
 libssdb = { workspace = true, features = ["client"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

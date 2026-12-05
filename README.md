@@ -60,3 +60,7 @@ See [delivery milestones](docs/V4-MILESTONES.md). All 33 canonical acceptance ga
 ## V4-005 — Offline exact source and dependency preparation
 
 Added Git-bundle import and lock-checked directory source preparation for crates.io packages and the exact committed libssdb tree. The local build runner accepts `--vendor VENDOR_DIR` and checks source revision, lock hashes and generated configuration. All 44 local tests passed, including 17 new Git and dependency fixtures; the runner's shell syntax and missing-Cargo refusal were checked. The actual private source bundles and toolchain/cache archives have not arrived in the sandbox, so Cargo source replacement and real native builds remain unverified. See [offline build guide](installers/README.md#offline-source-and-directory-sources-v4-005).
+
+## V4-010 — native Ship authority
+
+Parallel V4-009 consolidated into main. Ubuntu 24.04 workspace: 107 passed; native Mapper passed; 53 installer tests passed. Added tested native read-only MAPT-003 membership snapshot adapter (9 store unit tests, 1 new native fixture); the physical label is ship-memberships. The legacy store live projection page failed with transport EAGAIN; remaining runtime and integration qualification stays open. VPS laboratories now authorized; no GitHub Actions or deployed service changes.

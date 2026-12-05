@@ -1,0 +1,20 @@
+   Compiling arcum-store v0.1.0 (/mnt/arcum-lab/arcum-terminal-v4/native-011/source/crates/arcum-store)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 29.62s
+     Running tests/mapper_live.rs (/mnt/arcum-lab/arcum-terminal-v4/native-011/target/debug/deps/mapper_live-2ee4021bec338538)
+
+running 1 test
+test native_ship_membership_snapshot ... 
+thread 'native_ship_membership_snapshot' panicked at crates/arcum-store/tests/mapper_live.rs:14:5:
+table failed: ssdb: application name must be a short lowercase label
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    native_ship_membership_snapshot
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 5.89s
+
+error: test failed, to rerun pass `-p arcum-store --test mapper_live`

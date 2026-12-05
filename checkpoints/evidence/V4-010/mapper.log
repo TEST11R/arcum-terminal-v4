@@ -1,0 +1,24 @@
+   Compiling arcum-store v0.1.0 (/mnt/arcum-lab/arcum-terminal-v4/native-010/source/crates/arcum-store)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 01s
+     Running tests/mapper_live.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/mapper_live-01c987b736323f03)
+
+running 1 test
+test native_profile_and_tenant_rack_boundary ... PASS provision tenant-a profile private
+PASS provision tenant-b profile private
+PASS provision catalog profile public
+PASS provision critical profile vault
+PASS unsupported profile shared refused
+PASS unsupported profile protected refused
+PASS unsupported profile standard refused
+PASS unsupported profile critical refused
+PASS GRID, changed wake pin and reference column refused
+PASS VAULT ordinary mapper/client denied; no listener
+PASS PUBLIC native write/read; not a tenant route
+PASS trusted registry denies physical RACK alias
+PASS tenant mapper scope, route pin, stale locator and unsupported protection gates
+PASS direct foreign-RACK read/write with tenant A signer rejected
+PASS restart retained registration and scoped identity
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 28.45s
+

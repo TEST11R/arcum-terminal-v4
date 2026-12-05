@@ -46,3 +46,5 @@ V4-007: strict Ed25519 report/review verification with scope and epoch binding, 
 V4-008: 49 installer/import tests and 107 Rust tests passed. Real subprocess interruption before and after rename, parent-fsync failure injection, and six real signed binaries verified in a fresh inactive prefix. No service lifecycle, physical power loss or native gate credit.
 
 V4-009: signed pack/stage and read-only verification passed with six real developer binaries. 53 installer/import tests include real process interruption on both sides of pack rename and a parent-fsync fault. No production service or physical power-loss qualification.
+
+V4-010: consolidated V4-009 and tested on Ubuntu 24.04. Baseline workspace 107 passed, native Mapper 1 passed, 53 installer tests passed; legacy store live failed projection page EAGAIN. New scoped membership reader: 9 store unit and 1 live pass, after two fixture corrections. No runtime wiring or full gate closure. See checkpoints/evidence/V4-010/.

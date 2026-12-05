@@ -76,3 +76,5 @@ This is a development checkpoint, not a release.
 - V4-004: added exact operation lease verification source and five unrun Rust tests for MAP-07/MCP-01–04; no durable replay admission or runtime integration. 27 existing local installer tests rerun successfully. Actual Rust build remains blocked.
 
 - V4-005: added exact Git-bundle source importer, locked registry and pinned libssdb directory-source preparation, and --vendor local build mode. Seventeen new fixture tests passed (44 total); actual Cargo and SSDB execution remain blocked by unavailable source/toolchain archives.
+
+- V4-010: integrate V4-009 parallel history and native Ubuntu 24.04 test evidence. Add native typed scoped Ship membership snapshot reader and native fixture. No migration, writes, paid operations, or production release. Legacy store transport failure retained.

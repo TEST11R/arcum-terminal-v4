@@ -41,7 +41,7 @@
     {
       "id": "V4-M00",
       "name": "Build laboratory",
-      "status": "BLOCKED",
+      "status": "PARTIAL",
       "exit_evidence": "Complete authenticated source and toolchain import; run Rust/Cargo version checks, offline locked build, unit tests and native smoke; retain logs.",
       "canonical_gates": []
     },
@@ -150,6 +150,18 @@
     }
   ],
   "native_gates_verified_v4": 0,
-  "synthetic_tests_passed": 44,
-  "production": false
+  "synthetic_tests_passed": 53,
+  "production": false,
+  "native_evidence": {
+    "ubuntu": "24.04",
+    "baseline_workspace_passed": 107,
+    "mapper_live_passed": 1,
+    "legacy_store_live_exit": 101,
+    "ship_store_unit_passed": 9,
+    "ship_membership_live_passed": 1,
+    "source_blobs_matched": 186,
+    "engine_build_input_blobs_matched": 187,
+    "runtime_wired": false,
+    "full_pipeline_qualified": false
+  }
 }

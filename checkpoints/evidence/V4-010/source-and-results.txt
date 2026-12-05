@@ -1,0 +1,7 @@
+Ubuntu 24.04 srv22075; isolated /mnt/arcum-lab; Rust/Cargo 1.89.0.
+V4-009 branch fast-forward into main, 186/186 inherited Git blobs matched. SSDB pin: c2715349e4b3fdcfb517e6e86fd7510bdac91742; 187/187 build-input files and 8/8 libssdb files match, full upstream docs/history not materialized.
+Temporary local path substitution for libssdb and corresponding lock source removal only; original root manifest and lock source restored. Added arcum-domain path dependency to arcum-store and matching lock entry. No registry version change.
+Baseline workspace 107 passed; native Mapper 1 passed; installer fixtures 53 passed; legacy store live 1 failed at projection page with transport EAGAIN. Baseline control/MCP/connector sequence not qualified at checkpoint.
+Ship store unit 9 passed; membership live 1 passed; first two fixture attempts failed on underscore label and duplicate row number; fixed actual native label and distinct row IDs. No runtime wiring or membership writer.
+New tested Git blobs: Cargo.lock 5f0674c3a5ba048797bf2f4266f469650cff56c5; store/Cargo.toml eed44d938360fd74642401c1dcf72e9c71593ee9; store/src/lib.rs f2b9ba6cf5040a3d014a5d19b9d2cf22b212a0b7; ship_authority.rs e294a22bf8fa80aeb40c3b254fb881dc58478854; mapper_live.rs 489b3d62125882e3aee9974e7f71f5722501edbf.
+No GitHub Actions, live deployment, payment, or critical activation. All 33 full gates remain open or partial.

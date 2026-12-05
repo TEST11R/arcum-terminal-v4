@@ -1,0 +1,16 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.36s
+     Running unittests src/lib.rs (/mnt/arcum-lab/arcum-terminal-v4/native-011/target/debug/deps/arcum_store-661bb0fb1477e800)
+
+running 9 tests
+test mapper::tests::registration_projection_rejects_foreign_and_malformed_records ... ok
+test record::tests::documents_round_trip_without_secrets ... ok
+test record::tests::other_tenant_is_not_visible ... ok
+test route_registry::tests::distinct_racks_resolve_exact_scope ... ok
+test route_registry::tests::rack_principal_and_logical_aliases_rejected ... ok
+test route_registry::tests::unsupported_route_denied ... ok
+test schema::tests::specs_match_fields_and_names ... ok
+test ship_authority::tests::decoder_rejects_wrong_scope_role_state_revision_and_nil ... ok
+test tests::libssdb_v1_plan_is_accepted_without_the_engine_crate ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+

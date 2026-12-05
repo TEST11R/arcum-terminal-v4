@@ -61,6 +61,7 @@ dependencies = [
 name = "arcum-store"
 version = "0.1.0"
 dependencies = [
+ "arcum-domain",
  "libssdb",
  "serde",
  "serde_json",

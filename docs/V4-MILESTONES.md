@@ -4,7 +4,7 @@ This is a work allocation ledger subordinate to the canonical architecture and m
 
 | Milestone | Workstream | Status | Exit evidence | Existing gates |
 |---|---|---|---|---|
-| V4-M00 | Build laboratory | BLOCKED | Complete authenticated source and toolchain import; run Rust/Cargo version checks, offline locked build, unit tests and native smoke; retain logs. | Additional delivery acceptance |
+| V4-M00 | Build laboratory | PARTIAL | Complete authenticated source and toolchain import; run Rust/Cargo version checks, offline locked build, unit tests and native smoke; retain logs. | Additional delivery acceptance |
 | V4-M01 | Native SSDB storage and security | OPEN | Scoped RACK routes, typed persistence, public/shared boundaries, native critical lifecycle, migration, recovery, load and limits. | MAP-01, MAP-02, MAP-03, MAP-04, MAP-09, MAP-10, MAP-11 |
 | V4-M02 | Ship authority and Universal Inventory | OPEN | Account/Master/Pilot membership, enrollment fencing, read-only ceilings, typed inventory, groups, labels and layout; test cross-Ship isolation. | MAP-05, MAP-06, INV-01, INV-02, INV-03 |
 | V4-M03 | Connector and remote operations | OPEN | Exact operation lease, PTY, files, package/service/container operations, scripts/deployments, cancellation, audit and actual separate processes. | MAP-07, MAP-08 |
@@ -18,10 +18,10 @@ This is a work allocation ledger subordinate to the canonical architecture and m
 ## Operation
 
 1. Synchronize current main and inspect parallel changes. Reserve a distinct local worktree per stream, explicit source hashes, action logs and test results. Never blindly overwrite another builder or bypass a gate.
-2. M00 is the immediate dependency. The local sandbox lacks Rust/Cargo and outbound DNS. The two verified dependency archives remain on srv22075 at `/mnt/arcum-lab/arcum-v4-offline-transfer/`; no VPS development or GitHub Actions. The source trees and exact pinned Git dependency must also be materialized independently; registry cache alone is insufficient.
+2. M00 is the immediate dependency. The local sandbox lacks Rust/Cargo and outbound DNS. The two verified dependency archives remain on srv22075 at `/mnt/arcum-lab/arcum-v4-offline-transfer/`; VPS laboratory now owner-authorized; no GitHub Actions. The source trees and exact pinned Git dependency must also be materialized independently; registry cache alone is insufficient.
 3. Import authenticated archives into a new local prefix with the new importer, verify actual executable versions, then run the pinned offline build runner. Start M01-M06 source work in parallel when the toolchain and trusted source are available; integration follows actual dependency boundaries. Bridge and Administration UI must use the same qualified authority and persisted data, not mock success.
 4. Run focused positive/negative tests, full workspace and real SSDB/process integration, then reconcile evidence to the gate descriptions. Each closure records source/engine revisions, commands, host, actual exits and artifacts. Unknown or unrun stays open. Update implementation, docs, mapping references and checkpoint together. Use non-forced expected-parent commits and main only after integration. Do not start production services or paid operations merely because the installer stages files.
-5. M09 requires supported Ubuntu 24/26 evidence. Current Debian sandbox is development only; future isolated supported-target lab must be available for actual qualification. Do not silently substitute Debian or use VPS without permission. No live financial activation or critical activation until the required separate qualification.
+5. M09 requires supported Ubuntu 24/26 evidence. Current Debian sandbox is development only; future isolated supported-target lab must be available for actual qualification. Do not silently substitute Debian; owner authorized isolated VPS laboratories on 2026-12-05. No live financial activation or critical activation until the required separate qualification.
 
 Current results: 27/27 synthetic installer/import tests pass locally; Rust and native gates have no new V4 acceptance evidence. Current repository source is authoritative; the local workspace currently holds only eight source/test/runner files. No full build, full docs verification or complete source import has occurred.
 
@@ -36,3 +36,5 @@ V4-007: M06 signed evidence verification added. Current scoped enrollment keys a
 V4-008: M08 local inert staging recovery exercised. Verified before/after-rename process interruption and exact staged contents, not service installation, rollback, host power loss or upgrades. M08 stays open and the 33 gate assignments are unchanged.
 
 V4-009: M08 lab bundle creation can be retried after pre-publication process loss and verified without overwrite after a visible publication. Fresh service install, upgrades, rollback, physical power loss and M09 are not qualified. All 33 gate requirements are unchanged.
+
+V4-010: native Ubuntu 24.04 workspace and real SSDB Mapper smoke pass; M00 no longer blocked by cloud sandbox permissions, partial pending complete release build/qualification. M01/M02 scoped native membership snapshot passes separate RACK/restart tests; no durable writer or runtime wiring. M08 53 fixtures pass. Legacy store full live suite failed projection-page transport EAGAIN. 33 gate definitions unchanged; no full gate closed.

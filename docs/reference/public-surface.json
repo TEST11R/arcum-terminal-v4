@@ -2,8 +2,21 @@
   "name": "arcum-terminal",
   "version": "0.1.0",
   "production": false,
-  "installer_stage_recovery": {"verify_command": "bundle.py verify-stage", "verify_pack_command": "bundle.py verify-bundle", "scope": "inactive fresh lab prefix", "starts_services": false, "power_loss_qualified": false},
-  "metering_candidate": {"scope": "pure domain", "independent_review": true, "format": "meter-report/v1 and meter-review/v1", "signatures": "strict Ed25519 using current pinned keys and epochs", "runtime_ingest": false, "posting": false},
+  "installer_stage_recovery": {
+    "verify_command": "bundle.py verify-stage",
+    "verify_pack_command": "bundle.py verify-bundle",
+    "scope": "inactive fresh lab prefix",
+    "starts_services": false,
+    "power_loss_qualified": false
+  },
+  "metering_candidate": {
+    "scope": "pure domain",
+    "independent_review": true,
+    "format": "meter-report/v1 and meter-review/v1",
+    "signatures": "strict Ed25519 using current pinned keys and epochs",
+    "runtime_ingest": false,
+    "posting": false
+  },
   "ssdb_grid_rev": "c2715349e4b3fdcfb517e6e86fd7510bdac91742",
   "contract": {
     "minimum": 1,
@@ -347,7 +360,7 @@
     "qualification": "development-only",
     "economy": {
       "source": "crates/arcum-domain/src/economy.rs",
-      "compiled": false,
+      "compiled": true,
       "runtime_wired": false,
       "persistent": false,
       "live_payments": false
@@ -356,7 +369,7 @@
       "command": "python3 installers/install.py BUNDLE PREFIX MANIFEST_SHA256",
       "mode": "lab-only staging",
       "services_started": false,
-      "fixture_tests_passed": 44,
+      "fixture_tests_passed": 53,
       "release_ready": false,
       "signed_lab_bundle": {
         "pack": "python3 installers/bundle.py pack BINARY_DIR DESTINATION SIGNING_KEY",
@@ -387,13 +400,13 @@
     },
     "execution_authority": {
       "source": "crates/arcum-domain/src/execution_authority.rs",
-      "compiled": false,
+      "compiled": true,
       "runtime_wired": false,
       "durable_replay_admission": false,
       "lease_signature": "Ed25519",
       "candidate_max_lease_seconds": 300,
       "rust_tests_written": 5,
-      "rust_tests_run": 0
+      "rust_tests_run": 5
     },
     "offline_source": {
       "importer": "installers/import_source.py",
@@ -403,6 +416,27 @@
       "actual_sources_imported": false,
       "cargo_source_replacement_verified": false,
       "lockfiles_modified": false
+    },
+    "native_lab": {
+      "ubuntu": "24.04",
+      "baseline_workspace_passed": 107,
+      "mapper_live_passed": 1,
+      "legacy_store_live_exit": 101,
+      "ship_store_unit_passed": 9,
+      "ship_membership_live_passed": 1,
+      "source_blobs_matched": 186,
+      "engine_build_input_blobs_matched": 187,
+      "runtime_wired": false,
+      "full_pipeline_qualified": false
+    },
+    "ship_membership_reader": {
+      "source": "crates/arcum-store/src/ship_authority.rs",
+      "mapping_id": "MAPT-003",
+      "physical_table": "ship-memberships",
+      "reader_only": true,
+      "runtime_wired": false,
+      "native_credential_readonly_proven": false,
+      "durable_policy_fence": false
     }
   }
 }

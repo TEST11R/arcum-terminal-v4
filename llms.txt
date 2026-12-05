@@ -37,3 +37,5 @@ V4-003: docs/V4-MILESTONES.md and docs/reference/v4-milestones.json are the deli
 V4-004: exact operation lease verifier source candidate in crates/arcum-domain/src/execution_authority.rs; trusted current snapshots and durable atomic nonce/revision/audit admission required. Five Rust tests unrun; 27 installer tests rerun. Continue completion-driven work; no gate closure.
 
 V4-005: installers/import_source.py and installers/prepare_vendor.py, build-local.sh --vendor; 44 local fixture tests passed. Actual source/toolchain/cache transfer and Cargo acceptance still unverified. Exact pins and all 33 canonical gates unchanged.
+
+V4-010: owner-authorized VPS laboratory permitted. Native Ship membership snapshot adapter tested (one bounded native Match; complete domain validation). No writer, runtime authorization or full gate closure. See current checkpoint.
