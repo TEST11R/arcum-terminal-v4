@@ -140,3 +140,7 @@ or body content. No live money or browser mutations. All nine module views
 require current grants and real native records. This is not a complete
 production installation; independent ingest, signer custody and operator
 write workflows are not yet qualified.
+
+## Native Server enrollment lab
+
+See [enrollment package](enrollment/README.md). The protected gateway JSON contains bind (loopback), route (TenantAuthority), connection, master (explicit current Master UUID), types (registered type/version entries). Run native-enroll serve CONFIG under private control-plane custody and route only /v4/enrollment/ through verified HTTPS with body limits and rate limits; do not expose SSDB or log request payloads. Local operator explicitly registers a brought-in server using native-enroll register-server CONFIG NAME, then approves its device public key using native-enroll issue CONFIG RESOURCE PUBLIC_KEY. Never send private keys. Ticket is printed once; keep it out of logs and prefer stdin on device. No automatic retry or replacement after uncertain commit. First lab uses InventoryRead only, no execution transport or root privilege. Public package signer must be anchored independently via trusted installer commit.

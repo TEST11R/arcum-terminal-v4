@@ -11,6 +11,8 @@ name = "arcum-connector"
 path = "src/main.rs"
 
 [dependencies]
+serde = { workspace = true }
+ed25519-dalek = { workspace = true }
 arcum-domain = { path = "../arcum-domain" }
 arcum-fleet = { path = "../arcum-fleet" }
 arcum-store = { path = "../arcum-store" }

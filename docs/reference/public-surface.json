@@ -525,5 +525,28 @@
     "service_status": "exact systemd service, read only; 2-second bound",
     "execution_http": false,
     "deployed": false
+  },
+  "native_server_enrollment_candidate": {
+    "production": false,
+    "commands": [
+      "native-enroll serve CONFIG",
+      "native-enroll register-server CONFIG NAME",
+      "native-enroll issue CONFIG RESOURCE PUBLIC_KEY",
+      "arcum-enroll key PRIVATE_STATE",
+      "arcum-enroll enroll PRIVATE_STATE HTTPS_ORIGIN",
+      "arcum-enroll status PRIVATE_STATE"
+    ],
+    "routes": [
+      "POST /v4/enrollment/ticket",
+      "POST /v4/enrollment/claim"
+    ],
+    "authentication": "first-generation one-time 600s ticket bound to preauthorized device key and signed proof",
+    "ceiling": [
+      "InventoryRead"
+    ],
+    "package": "https://github.com/TEST11R/arc-installers/tree/61272ac7998c81b2161b21c31849bffac8c9ff87/arcum-terminal-v4/enrollment",
+    "replacement": false,
+    "execution_daemon": false,
+    "live_enrollment_confirmed": false
   }
 }

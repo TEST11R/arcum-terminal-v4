@@ -9,8 +9,10 @@ dependencies = [
  "arcum-domain",
  "arcum-fleet",
  "arcum-store",
+ "ed25519-dalek 2.2.0",
  "hex",
  "libc",
+ "serde",
  "serde_json",
  "uuid",
 ]
