@@ -582,3 +582,5 @@ mod tests {
         assert!(decode_fence(&v, scope).is_err());
     }
 }
+
+pub mod organization;

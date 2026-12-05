@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add native fenced Ship Inventory group/label and assignment persistence adapter with atomic request-intent digest, bounded snapshots and retired identities; no public runtime cutover.
+
 - Implement internal Ship Inventory group, label, assignment and layout mutation engine with explicit grants, revision checks and group authority fencing. Native persistence and Bridge integration remain gated.
 
 - V4-011: bound native membership intent reconciliation to the authorized allocation fence; reject invalid native versions. Real Ubuntu 24 fixture and 11 store unit tests passed.

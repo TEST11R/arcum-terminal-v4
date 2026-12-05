@@ -89,7 +89,7 @@ pub struct OrganizationGrant {
     pub target: Target,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub enum Change {
     Create {
         id: Uuid,
