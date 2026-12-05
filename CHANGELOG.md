@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- V4-011: bound native membership intent reconciliation to the authorized allocation fence; reject invalid native versions. Real Ubuntu 24 fixture and 11 store unit tests passed.
+
 - V4-009: make laboratory signed bundle publication recoverable and add read-only verify-bundle.
 
 - V4-008: make inert staging recoverable at process interruption and add signed read-only verification of an existing lab prefix.

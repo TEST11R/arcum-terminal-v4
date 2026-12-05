@@ -439,8 +439,8 @@ impl ShipAuthorityWriter {
             return Err(StoreError::Denied);
         }
         let scope = self.0.scope;
-        self.0
-            .snapshot(scope)?
+        let snapshot = self.0.snapshot(scope)?;
+        snapshot
             .domain
             .require_master(context)
             .map_err(|_| StoreError::Denied)?;
@@ -457,12 +457,15 @@ impl ShipAuthorityWriter {
         else {
             return Ok(None);
         };
+        // A concurrent writer may have appended an intent after this snapshot.
+        // Never confirm an intent outside the authorized allocator fence.
+        validate_intent_row(row, snapshot.next_row)?;
         self.0.admit()?;
         let values = match table
             .read(*Uuid::new_v4().as_bytes(), row, &[0, 1, 2, 3, 4, 5])
             .map_err(|_| StoreError::Denied)?
         {
-            Outcome::Data { bytes, .. } => {
+            Outcome::Data { version, bytes } if version != 0 => {
                 decode_scalars(&bytes).map_err(|_| StoreError::Decode)?
             }
             _ => return Err(StoreError::Decode),
@@ -502,9 +505,27 @@ impl ShipAuthorityWriter {
     }
 }
 
+fn validate_intent_row(row: u64, next_row: u64) -> Result<(), StoreError> {
+    if row <= FENCE_ROW || row >= next_row {
+        return Err(StoreError::Denied);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn intent_reconciliation_is_bounded_by_authorized_snapshot() {
+        for invalid in [0, FENCE_ROW, 5, 6, u64::MAX] {
+            assert!(matches!(
+                validate_intent_row(invalid, 5),
+                Err(StoreError::Denied)
+            ));
+        }
+        assert!(validate_intent_row(2, 5).is_ok());
+        assert!(validate_intent_row(4, 5).is_ok());
+    }
     #[test]
     fn decoder_rejects_wrong_scope_role_state_revision_and_nil() {
         let ship = Uuid::new_v4();

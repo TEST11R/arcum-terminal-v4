@@ -653,9 +653,39 @@ fn native_ship_membership_snapshot() {
         writer4.reconcile(&ctx4, winner.intent.request).unwrap(),
         Some(winner.intent)
     );
-    // Deliberate synthetic fixture corruption: make the original Pilot a second Master.
+    // An independently injected intent outside the durable allocator fence
+    // must not be accepted, even with a matching Ship and current revision.
     let native = Session::open(&a).unwrap();
     let table = native.bind(MEMBERSHIP_TABLE).unwrap();
+    let outside_request = Uuid::new_v4();
+    let outside_id = format!("@intent/{outside_request}");
+    let intent_scope = format!("@intent/{ship_a}");
+    let actor = master_a.to_string();
+    let target = format!("{new_id}:{new_user}");
+    table
+        .insert(
+            *Uuid::new_v4().as_bytes(),
+            100,
+            &[
+                ScalarRef::Text(&outside_id),
+                ScalarRef::Text(&intent_scope),
+                ScalarRef::Text(&actor),
+                ScalarRef::Text("ADD_PILOT"),
+                ScalarRef::Text(&target),
+                ScalarRef::Integer(winner.new_scope.policy_revision as i64),
+            ],
+        )
+        .unwrap();
+    assert!(matches!(
+        writer4.reconcile(&ctx4, outside_request),
+        Err(StoreError::Denied)
+    ));
+    assert_eq!(
+        writer4.reconcile(&ctx4, winner.intent.request).unwrap(),
+        Some(winner.intent)
+    );
+    println!("PASS native out-of-fence intent rejected; valid intent retained");
+    // Deliberate synthetic fixture corruption: make the original Pilot a second Master.
     let version = match table.read(*Uuid::new_v4().as_bytes(), 3, &[0]).unwrap() {
         Outcome::Data { version, .. } => version,
         _ => panic!("missing pilot"),
