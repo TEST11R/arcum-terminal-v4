@@ -390,3 +390,11 @@ pub mod metering;
 pub mod execution_authority;
 
 pub mod organization;
+
+pub mod common_authority;
+
+pub mod enrollment;
+
+pub mod marketplace;
+
+pub mod finance;

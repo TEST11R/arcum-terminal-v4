@@ -12,7 +12,7 @@ pub const MAX_LEASE_SECONDS: u64 = 300;
 pub enum Actor { Member, McpClient }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode { Ready, Locked, Maintenance }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum Capability {
     InventoryRead = 1, FilesRead = 2, FilesWrite = 3, TerminalOpen = 4,

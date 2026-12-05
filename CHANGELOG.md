@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Implement common Ship/MCP execution authority, device-bound enrollment, Marketplace order lifecycle and finance domain workflows; add native fenced operating-policy and enrollment adapters. No public runtime or live payment activation.
+
 - Add native fenced Ship Inventory group/label and assignment persistence adapter with atomic request-intent digest, bounded snapshots and retired identities; no public runtime cutover.
 
 - Implement internal Ship Inventory group, label, assignment and layout mutation engine with explicit grants, revision checks and group authority fencing. Native persistence and Bridge integration remain gated.

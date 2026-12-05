@@ -279,6 +279,9 @@ impl Organization {
         })
     }
 
+    pub fn ship_id(&self) -> Uuid {
+        self.ship
+    }
     pub fn revision(&self) -> u64 {
         self.revision
     }
