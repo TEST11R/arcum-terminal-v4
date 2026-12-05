@@ -55,6 +55,12 @@ impl ShipContext {
     pub fn user_id(&self) -> Uuid {
         self.user_id
     }
+    pub fn membership_id(&self) -> Uuid {
+        self.membership_id
+    }
+    pub fn membership_revision(&self) -> u64 {
+        self.membership_revision
+    }
     pub fn ship_id(&self) -> Uuid {
         self.ship_id
     }

@@ -388,3 +388,5 @@ pub mod safety;
 pub mod economy;
 pub mod metering;
 pub mod execution_authority;
+
+pub mod organization;
