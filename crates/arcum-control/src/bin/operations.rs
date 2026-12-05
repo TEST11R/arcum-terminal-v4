@@ -1,0 +1,26 @@
+use arcum_control::{open_store, serve, AppState, DemoAuth};
+use arcum_domain::Panel;
+
+#[tokio::main]
+async fn main() {
+    let bind = std::env::var("ARCUM_OPERATIONS_BIND").unwrap_or_else(|_| "127.0.0.1:8080".into());
+    let bind = bind.parse().expect("ARCUM_OPERATIONS_BIND");
+    let mut state = AppState {
+        panel: Panel::Operations,
+        bind,
+        store: open_store(),
+        platform_token: std::env::var("ARCUM_PLATFORM_TOKEN").ok(),
+        ..AppState::bare(Panel::Operations)
+    };
+    state.demo_auth = DemoAuth::from_env().expect("demo credential configuration");
+    state.file_browser_root =
+        std::env::var_os("ARCUM_FILE_BROWSER_ROOT").map(std::path::PathBuf::from);
+    if let Ok(root) = std::env::var("ARCUM_FILES_ROOT") {
+        state.files_root = Some(root.into());
+    }
+    state.file_browser_write_enabled =
+        std::env::var("ARCUM_FILE_BROWSER_WRITE").as_deref() == Ok("1");
+    state.file_browser_trash_enabled =
+        std::env::var("ARCUM_FILE_BROWSER_TRASH").as_deref() == Ok("1");
+    serve(state).await.expect("operations listener");
+}

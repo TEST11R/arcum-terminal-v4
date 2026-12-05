@@ -1,0 +1,22 @@
+srv22075
+VERSION_ID="24.04"
+2eac951ff88dad160929c3e01f098b9b67b60e7d4c5c269ac9d5eeb8310d81c1  /mnt/arcum-lab/arcum-terminal-v3/map-002/engine-target/debug/ssdb
+
+running 1 test
+test native_profile_and_tenant_rack_boundary ... PASS provision tenant-a profile private
+PASS provision tenant-b profile private
+PASS provision catalog profile public
+PASS provision critical profile vault
+PASS unsupported profile shared refused
+PASS unsupported profile protected refused
+PASS unsupported profile standard refused
+PASS unsupported profile critical refused
+PASS GRID, changed wake pin and reference column refused
+PASS VAULT ordinary mapper/client denied; no listener
+PASS PUBLIC native write/read; not a tenant route
+PASS tenant mapper scope, route pin, stale locator and unsupported protection gates
+PASS direct foreign-RACK read/write with tenant A signer rejected
+PASS restart retained registration and scoped identity
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.16s

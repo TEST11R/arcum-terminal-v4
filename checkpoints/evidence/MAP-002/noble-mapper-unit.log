@@ -1,0 +1,58 @@
+Compiling proc-macro2 v1.0.107
+   Compiling typenum v1.20.1
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling version_check v0.9.5
+   Compiling cfg-if v1.0.5
+   Compiling generic-array v0.14.7
+   Compiling hybrid-array v0.4.15
+   Compiling syn v2.0.119
+   Compiling libc v0.2.191
+   Compiling semver v1.0.28
+   Compiling rustc_version v0.4.1
+   Compiling crypto-common v0.2.2
+   Compiling block-buffer v0.12.1
+   Compiling serde_core v1.0.229
+   Compiling digest v0.11.3
+   Compiling curve25519-dalek v5.1.0
+   Compiling cpufeatures v0.3.1
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling curve25519-dalek-derive v0.1.1
+   Compiling zmij v1.0.23
+   Compiling subtle v2.6.1
+   Compiling signature v3.0.0
+   Compiling getrandom v0.3.4
+   Compiling getrandom v0.4.3
+   Compiling rustix v1.1.6
+   Compiling zeroize v1.8.2
+   Compiling ed25519 v3.0.0
+   Compiling digest v0.10.7
+   Compiling sha2 v0.11.3
+   Compiling syn v3.0.10
+   Compiling serde_json v1.0.154
+   Compiling cpufeatures v0.2.17
+   Compiling thiserror v2.0.18
+   Compiling serde v1.0.229
+   Compiling linux-raw-sys v0.12.1
+   Compiling bitflags v2.13.2
+   Compiling sha2 v0.10.9
+   Compiling serde_derive v1.0.229
+   Compiling ed25519-dalek v3.0.0
+   Compiling thiserror-impl v2.0.18
+   Compiling itoa v1.0.19
+   Compiling memchr v2.8.3
+   Compiling uuid v1.29.3
+   Compiling libssdb v0.1.0 (/mnt/arcum-lab/arcum-terminal-v3/wave-023-secondary/ssdb-grid-c2715349/libssdb)
+   Compiling arcum-store v0.1.0 (/mnt/arcum-lab/arcum-terminal-v3/map-002/source/crates/arcum-store)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 31s
+     Running unittests src/lib.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/arcum_store-c9068b56b67429a9)
+
+running 5 tests
+test mapper::tests::registration_projection_rejects_foreign_and_malformed_records ... ok
+test record::tests::documents_round_trip_without_secrets ... ok
+test record::tests::other_tenant_is_not_visible ... ok
+test schema::tests::specs_match_fields_and_names ... ok
+test tests::libssdb_v1_plan_is_accepted_without_the_engine_crate ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

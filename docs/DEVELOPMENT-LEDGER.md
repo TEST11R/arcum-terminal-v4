@@ -1,0 +1,29 @@
+# Development ledger — current summary
+
+Current continuation: [LATEST](../checkpoints/LATEST.md). Do not resume historical architecture.
+
+| Evidence | Status |
+|---|---|
+| Prior runtime implementation | Existing 14-table schema and routes; see [compatibility reference](DEVELOPER-REFERENCE.md) and [parity](PARITY.md). |
+| MAP-002 | Separate private RACK registration projection and cross-RACK rejection on Ubuntu 24/26; [raw evidence](../checkpoints/evidence/MAP-002/). |
+| MAP-003 | Ship/Bridge architecture, multi-Ship memberships, Master/Pilot, groups/labels; design only. |
+| MAP-004 | Canonical builder routing and superseded checkpoint cleanup; documentation only. |
+
+Historical narrative records remain immutable in Git at [archived checkpoint revision](https://github.com/TEST11R/arcum-terminal-v3/tree/a7c1b0272c80cc2469765864deb9fbc7917cc2a2/checkpoints) for evidence and traceability only. They are not builder instructions. No data or source history was removed.
+
+MAP-005: Universal Inventory, draggable organization and hourly/monthly Marketplace rental are canonical target additions. INV/MKT gates open; no runtime changes.
+
+MAP-006 starts native Ship and Inventory validation in separate laboratory workspaces. Existing parallel branches are integration candidates, not authoritative architecture.
+
+MAP-007: safety preflight and trusted route descriptor validation; current authority persistence and exact execution leases still pending.
+
+MAP-008: restored pinned native activation and closure design; no runtime change, no additional gate credit.
+
+
+MAP-009: anchored human and machine mapping reference; no runtime change or gate credit.
+
+
+MAP-010: MCP authority, READY, rental connection and credential mapping design only. MCP-01–06 open; no implementation credit.
+
+
+MAP-011 Administration and Marketplace integrity design only; FIN-01–08 open; no gate credit.

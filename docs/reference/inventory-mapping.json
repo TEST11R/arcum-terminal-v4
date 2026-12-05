@@ -1,0 +1,1322 @@
+{
+  "version": 3,
+  "status": "target_logical_mapping_not_deployed",
+  "engine_revision": "c2715349e4b3fdcfb517e6e86fd7510bdac91742",
+  "reference": "docs/reference/INVENTORY-MAPPING.md",
+  "sections": {
+    "mapping-contract": "Mapping contract",
+    "scope-map": "Native RACK placement and protection",
+    "inventory-type-map": "Inventory Type registry",
+    "target-table-map": "Target logical table and field map",
+    "relationship-map": "Relationship map",
+    "authority-map": "Action and authority map",
+    "legacy-table-map": "Existing native tables and migration map",
+    "lifecycle-map": "Native activation and rental lifecycle",
+    "builder-checklist": "Builder checklist",
+    "mcp-ready-map": "MCP, READY and rental credential mapping",
+    "marketplace-integrity-map": "Administration, ownership and verified billing"
+  },
+  "scope_map": [
+    {
+      "id": "SCP-01",
+      "purpose": "Account and platform authority",
+      "visibility": "PRIVATE",
+      "protection": "PROTECTED",
+      "profile_at_pin": "Private",
+      "rule": "Account identities, Ship discovery; separate platform and account custody",
+      "qualification": "GATED"
+    },
+    {
+      "id": "SCP-02",
+      "purpose": "Ship authority",
+      "visibility": "PRIVATE",
+      "protection": "PROTECTED",
+      "profile_at_pin": "Private",
+      "rule": "Membership, Inventory, relationships, grants, enrollment",
+      "qualification": "REGISTRATION ONLY tested slice; new tables gated"
+    },
+    {
+      "id": "SCP-03",
+      "purpose": "Ship work",
+      "visibility": "PRIVATE",
+      "protection": "PROTECTED",
+      "profile_at_pin": "Private",
+      "rule": "Layouts, jobs, scripts, deployments, modules, artifacts",
+      "qualification": "GATED"
+    },
+    {
+      "id": "SCP-04",
+      "purpose": "Ship observation",
+      "visibility": "PRIVATE",
+      "protection": "STANDARD",
+      "profile_at_pin": "Unsupported",
+      "rule": "Bounded non-sensitive telemetry; no fallback",
+      "qualification": "GATED"
+    },
+    {
+      "id": "SCP-05",
+      "purpose": "Public catalog",
+      "visibility": "PUBLIC",
+      "protection": "STANDARD",
+      "profile_at_pin": "Public",
+      "rule": "Whitelisted type and offer projections; no private origin wake",
+      "qualification": "GATED"
+    },
+    {
+      "id": "SCP-06",
+      "purpose": "Ship commercial",
+      "visibility": "PRIVATE",
+      "protection": "PROTECTED",
+      "profile_at_pin": "Private",
+      "rule": "Orders, allocations, usage, billing, spending",
+      "qualification": "GATED"
+    },
+    {
+      "id": "SCP-07",
+      "purpose": "Shared resources",
+      "visibility": "SHARED",
+      "protection": "PROTECTED",
+      "profile_at_pin": "Unsupported",
+      "rule": "Explicit recipient-specific shares with expiry and revocation",
+      "qualification": "GATED"
+    },
+    {
+      "id": "SCP-08",
+      "purpose": "Audit",
+      "visibility": "PRIVATE",
+      "protection": "PROTECTED",
+      "profile_at_pin": "Private",
+      "rule": "Scoped intent/outcome and native evidence; separate readers",
+      "qualification": "GATED"
+    },
+    {
+      "id": "SCP-09",
+      "purpose": "Ship critical",
+      "visibility": "PRIVATE",
+      "protection": "CRITICAL",
+      "profile_at_pin": "Vault",
+      "rule": "Credentials and recovery secrets; SEALED by default",
+      "qualification": "GATED; ordinary session refused"
+    },
+    {
+      "id": "SCP-10",
+      "purpose": "Platform commercial",
+      "visibility": "PRIVATE",
+      "protection": "PROTECTED",
+      "profile_at_pin": "Private",
+      "rule": "Provider verification and offer authority, no raw credentials",
+      "qualification": "GATED"
+    },
+    {
+      "id": "SCP-11",
+      "purpose": "Platform critical",
+      "visibility": "PRIVATE",
+      "protection": "CRITICAL",
+      "profile_at_pin": "Vault",
+      "rule": "Platform-operated payment/provider integration secrets; not provider-owned Ship secrets; SEALED by default",
+      "qualification": "GATED; ordinary session refused"
+    },
+    {
+      "id": "SCP-12",
+      "purpose": "Provider Ship capacity",
+      "visibility": "PRIVATE",
+      "protection": "PROTECTED",
+      "profile_at_pin": "Private",
+      "rule": "Provider Ship-owned offer intent and capacity claims; authoritative reservation writer independent; no provider self-release of accepted reservations",
+      "qualification": "GATED"
+    },
+    {
+      "id": "SCP-13",
+      "purpose": "Independent verification",
+      "visibility": "PRIVATE",
+      "protection": "PROTECTED",
+      "profile_at_pin": "Private",
+      "rule": "Platform-owned evidence, challenges, policy thresholds, reputation and meter authority",
+      "qualification": "GATED"
+    },
+    {
+      "id": "SCP-14",
+      "purpose": "Ship service evidence",
+      "visibility": "PRIVATE",
+      "protection": "PROTECTED",
+      "profile_at_pin": "Private",
+      "rule": "Ship-scoped verified delivery projection; platform-authoritative source, no customer/provider edits",
+      "qualification": "GATED"
+    },
+    {
+      "id": "SCP-15",
+      "purpose": "Anti-cheat and disputes",
+      "visibility": "PRIVATE",
+      "protection": "PROTECTED",
+      "profile_at_pin": "Private",
+      "rule": "Platform case custody, narrow redacted evidence access, review and appeal",
+      "qualification": "GATED"
+    },
+    {
+      "id": "SCP-16",
+      "purpose": "Accounting and settlement",
+      "visibility": "PRIVATE",
+      "protection": "PROTECTED",
+      "profile_at_pin": "Private",
+      "rule": "Platform authoritative accounting, settlement and processor reconciliation; separated writer roles",
+      "qualification": "GATED"
+    },
+    {
+      "id": "SCP-17",
+      "purpose": "Provider Ship earnings",
+      "visibility": "PRIVATE",
+      "protection": "PROTECTED",
+      "profile_at_pin": "Private",
+      "rule": "Provider Ship-scoped financial projection from ledger; not authoritative mutable balance",
+      "qualification": "GATED"
+    }
+  ],
+  "inventory_types": [
+    {
+      "id": "TYP-01",
+      "type_key": "server",
+      "display_name": "Server",
+      "subtypes": "vps, dedicated, vm, workstation, laptop, edge host",
+      "detail_mapping": "server_details",
+      "connection": "Connector / host API",
+      "specialized_data": "OS, CPU, RAM, architecture, endpoint ref",
+      "capability_examples": "Terminal, files, packages, services, containers"
+    },
+    {
+      "id": "TYP-02",
+      "type_key": "container",
+      "display_name": "Container",
+      "subtypes": "docker, podman, lxc",
+      "detail_mapping": "container_details",
+      "connection": "Host / orchestrator adapter",
+      "specialized_data": "Runtime, image digest, external ID",
+      "capability_examples": "Start, stop, restart, logs"
+    },
+    {
+      "id": "TYP-03",
+      "type_key": "database",
+      "display_name": "Database",
+      "subtypes": "ssdb-grid, postgresql, mysql, redis",
+      "detail_mapping": "database_details",
+      "connection": "Database / host adapter",
+      "specialized_data": "Engine, version, endpoint ref, identity",
+      "capability_examples": "Observe, backup, restore"
+    },
+    {
+      "id": "TYP-04",
+      "type_key": "storage",
+      "display_name": "Storage",
+      "subtypes": "block, filesystem, nas, object",
+      "detail_mapping": "storage_details",
+      "connection": "Host / storage adapter",
+      "specialized_data": "Capacity, kind, provider ref",
+      "capability_examples": "Observe, attach, detach, snapshot"
+    },
+    {
+      "id": "TYP-05",
+      "type_key": "network",
+      "display_name": "Network",
+      "subtypes": "router, switch, firewall, vpn, load balancer",
+      "detail_mapping": "network_details",
+      "connection": "Device / provider API",
+      "specialized_data": "Kind, endpoint, network identity",
+      "capability_examples": "Observe, authorized configuration"
+    },
+    {
+      "id": "TYP-06",
+      "type_key": "application",
+      "display_name": "Application",
+      "subtypes": "website, api, service",
+      "detail_mapping": "application_details",
+      "connection": "Deployment / application adapter",
+      "specialized_data": "Runtime, version, deployment ref",
+      "capability_examples": "Deploy, logs, configuration"
+    },
+    {
+      "id": "TYP-07",
+      "type_key": "agent",
+      "display_name": "Agent",
+      "subtypes": "worker, bot, mcp, optional r2d2",
+      "detail_mapping": "agent_details",
+      "connection": "Agent / module adapter",
+      "specialized_data": "Kind, runtime ref, limits",
+      "capability_examples": "Observe, tasks, stop"
+    },
+    {
+      "id": "TYP-08",
+      "type_key": "cloud",
+      "display_name": "Cloud resource",
+      "subtypes": "managed service, provider resource",
+      "detail_mapping": "cloud_details",
+      "connection": "Provider API",
+      "specialized_data": "Provider, region, service kind",
+      "capability_examples": "Declared typed operations"
+    },
+    {
+      "id": "TYP-09",
+      "type_key": "custom",
+      "display_name": "Custom registered type",
+      "subtypes": "adapter-defined versioned key",
+      "detail_mapping": "Adapter-specific typed table",
+      "connection": "Qualified adapter",
+      "specialized_data": "Declared versioned fields",
+      "capability_examples": "Only qualified declared actions"
+    }
+  ],
+  "target_tables": [
+    {
+      "id": "MAPT-001",
+      "table": "users",
+      "scope": "SCP-01",
+      "fields": "user_id, display_name, identity_ref, state, revision",
+      "invariant": "Global identity; no global Ship role; no raw credential",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-002",
+      "table": "ships",
+      "scope": "SCP-01",
+      "fields": "ship_id, display_name, state, created_at, revision",
+      "invariant": "Discovery only; authoritative membership is Ship-scoped",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-003",
+      "table": "ship_memberships",
+      "scope": "SCP-02",
+      "fields": "membership_id, ship_id, user_id, role, state, revision",
+      "invariant": "Exactly one active Master; unique active Ship/User",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-004",
+      "table": "sessions",
+      "scope": "SCP-01",
+      "fields": "session_id, user_id, token_verifier_ref, expires_at, state, revision",
+      "invariant": "No raw bearer; revalidate selected Ship",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-005",
+      "table": "resource_types",
+      "scope": "SCP-01",
+      "fields": "type_id, type_version, adapter_ref, schema_ref, state, revision",
+      "invariant": "Versioned registry; safe subset may be published",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-006",
+      "table": "inventory_resources",
+      "scope": "SCP-02",
+      "fields": "resource_id, ship_id, type_id, type_version, name, subtype, origin, lifecycle_state, observation_state, connection_ref, capability_ref, revision",
+      "invariant": "Stable identity and one authoritative managing Ship",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-007",
+      "table": "server_details",
+      "scope": "SCP-02",
+      "fields": "resource_id, ship_id, os_name, os_version, architecture, cpu_count, ram_bytes, host_identity_ref, endpoint_ref, revision",
+      "invariant": "Same resource ID; Server is a type",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-008",
+      "table": "container_details",
+      "scope": "SCP-02",
+      "fields": "resource_id, ship_id, runtime, external_id, image_digest, revision",
+      "invariant": "Same resource ID; host relation separate",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-009",
+      "table": "database_details",
+      "scope": "SCP-02",
+      "fields": "resource_id, ship_id, engine, engine_version, endpoint_ref, database_identity_ref, revision",
+      "invariant": "Managed database, never additional Terminal persistence",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-010",
+      "table": "storage_details",
+      "scope": "SCP-02",
+      "fields": "resource_id, ship_id, storage_kind, capacity_bytes, provider_ref, external_id, revision",
+      "invariant": "Typed attachments; no automatic deletion",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-011",
+      "table": "network_details",
+      "scope": "SCP-02",
+      "fields": "resource_id, ship_id, device_kind, endpoint_ref, network_identity_ref, configuration_revision, revision",
+      "invariant": "No raw credentials or implicit configuration authority",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-012",
+      "table": "application_details",
+      "scope": "SCP-02",
+      "fields": "resource_id, ship_id, runtime, deployment_ref, endpoint_ref, version, revision",
+      "invariant": "Typed deployment reference; no inherited host authority",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-013",
+      "table": "agent_details",
+      "scope": "SCP-02",
+      "fields": "resource_id, ship_id, agent_kind, version, runtime_ref, limit_ref, revision",
+      "invariant": "No automatic AI authority; CODE_ONLY default",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-014",
+      "table": "cloud_details",
+      "scope": "SCP-02",
+      "fields": "resource_id, ship_id, provider_ref, external_id, region, service_kind, revision",
+      "invariant": "Verified provider identity; not proof of hardware ownership",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-015",
+      "table": "resource_relations",
+      "scope": "SCP-02",
+      "fields": "relation_id, ship_id, source_id, target_id, kind, revision",
+      "invariant": "Typed same-Ship unique edge, containment acyclic",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-016",
+      "table": "resource_groups",
+      "scope": "SCP-02",
+      "fields": "group_id, ship_id, name, revision",
+      "invariant": "Stable custom group, no grant by name",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-017",
+      "table": "resource_labels",
+      "scope": "SCP-02",
+      "fields": "label_id, ship_id, name, revision",
+      "invariant": "Metadata only",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-018",
+      "table": "group_assignments",
+      "scope": "SCP-02",
+      "fields": "assignment_id, ship_id, resource_id, group_id, revision",
+      "invariant": "Unique pair, separately authorized mutation",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-019",
+      "table": "label_assignments",
+      "scope": "SCP-02",
+      "fields": "assignment_id, ship_id, resource_id, label_id, revision",
+      "invariant": "Unique pair, no inherited authority",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-020",
+      "table": "inventory_layout",
+      "scope": "SCP-03",
+      "fields": "layout_id, ship_id, owner_user_id_or_shared_scope, item_kind, item_id, order_or_position, revision",
+      "invariant": "Personal default; shared layout grant; no relocation/spend",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-021",
+      "table": "capability_grants",
+      "scope": "SCP-02",
+      "fields": "grant_id, ship_id, subject_kind, membership_or_delegation_id, target_kind, target_id, action, constraints_ref, expires_at, state, revision, policy_revision",
+      "invariant": "Exact common grant for member or service delegation; group membership rechecked; no separate MCP authority engine",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-022",
+      "table": "enrollment_tickets",
+      "scope": "SCP-02",
+      "fields": "ticket_id, ship_id, token_hash, expires_at, state, ceiling_ref, revision",
+      "invariant": "One-time hashed ticket; no raw token",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-023",
+      "table": "enrollment_generations",
+      "scope": "SCP-02",
+      "fields": "generation_id, ship_id, resource_id, connector_public_key, generation, ceiling_ref, state, revision",
+      "invariant": "One active generation; proof and fencing",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-024",
+      "table": "activation_leases",
+      "scope": "SCP-02",
+      "fields": "lease_id, ship_id, actor_kind, actor_id, resource_id, grant_ref, generation_ref, issuer_ref, operation_digest, nonce, expires_at, policy_revision, state",
+      "invariant": "Exact signed lease; binds delegation when applicable; not native SSDB permit",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-025",
+      "table": "observations",
+      "scope": "SCP-04",
+      "fields": "observation_id, ship_id, resource_id, metric, typed_value, observed_at, generation_ref, sequence",
+      "invariant": "Signed freshness; unsupported scope gated",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-026",
+      "table": "jobs",
+      "scope": "SCP-03",
+      "fields": "job_id, ship_id, resource_id, actor_id, kind, state, attempt, lease_ref, intent_ref, opened_at, seen_at, revision",
+      "invariant": "Bounded execution; no unleased transition",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-027",
+      "table": "scripts",
+      "scope": "SCP-03",
+      "fields": "script_id, ship_id, name, revision, digest, body_ref",
+      "invariant": "Immutable revision; no secret literal",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-028",
+      "table": "deployments",
+      "scope": "SCP-03",
+      "fields": "deployment_id, ship_id, resource_id, script_ref, script_revision, state, detail_ref, revision",
+      "invariant": "Exact target; no blind retry",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-029",
+      "table": "modules",
+      "scope": "SCP-03",
+      "fields": "module_id, ship_id, class, name, version, enabled, revision",
+      "invariant": "Platform modules separate; no model publishing",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-030",
+      "table": "artifacts",
+      "scope": "SCP-03",
+      "fields": "artifact_id, ship_id, name, digest, size_bytes, content_ref, revision",
+      "invariant": "Qualified typed content reference",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-031",
+      "table": "providers",
+      "scope": "SCP-10",
+      "fields": "provider_id, provider_ship_id, name, verification_state, adapter_ref, credential_ref, revision",
+      "invariant": "Optional verified Ship provider role; no separate owner account; credential ref separately qualified",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-032",
+      "table": "offers",
+      "scope": "SCP-10",
+      "fields": "offer_id, provider_id, provider_ship_id, offer_intent_ref, underlying_resource_ref, type_id, type_version, spec_ref, term, currency, price_version, state, revision",
+      "invariant": "Platform-qualified authoritative offer; safe projection only; provider cannot self-certify",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-033",
+      "table": "public_offers",
+      "scope": "SCP-05",
+      "fields": "public_offer_id, public_provider_name, type_id, type_version, public_specs_ref, term, currency, price_minor, price_version, published_at",
+      "invariant": "No private IDs, usage, secrets or private wake",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-034",
+      "table": "quotes",
+      "scope": "SCP-06",
+      "fields": "quote_id, ship_id, offer_ref, price_version, term, currency, amount_minor, quantity, expires_at, terms_digest",
+      "invariant": "Immutable quote and explicit term/currency",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-035",
+      "table": "budget_reservations",
+      "scope": "SCP-06",
+      "fields": "reservation_id, ship_id, actor_id, quote_id, amount_minor, currency, expires_at, state, revision",
+      "invariant": "Qualified atomic budget ledger; no implicit spend",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-036",
+      "table": "acquisition_orders",
+      "scope": "SCP-06",
+      "fields": "order_id, ship_id, actor_id, quote_id, reservation_id, idempotency_key, state, provider_request_ref, revision",
+      "invariant": "Durable intent; reconcile unknown outcomes",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-037",
+      "table": "allocations",
+      "scope": "SCP-06",
+      "fields": "allocation_id, ship_id, order_id, provider_id, provider_ship_id, underlying_resource_ref, external_resource_id, resource_id, reservation_ref, starts_at, ends_at, renewal_terms_ref, state, revision",
+      "invariant": "Verified rental entitlement; customer resource is scoped management view, not duplicate hardware ownership",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-038",
+      "table": "usage_events",
+      "scope": "SCP-06",
+      "fields": "usage_id, ship_id, allocation_id, source_event_id, interval_start, interval_end, unit, quantity_scaled, received_at",
+      "invariant": "Ship-scoped usage projection from independently verified metering evidence; not authoritative provider claim",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-039",
+      "table": "subscriptions",
+      "scope": "SCP-06",
+      "fields": "subscription_id, ship_id, plan_ref, seats, renews_at, state, revision",
+      "invariant": "Seat subscription distinct from rental",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-040",
+      "table": "invoices",
+      "scope": "SCP-06",
+      "fields": "invoice_id, ship_id, currency, amount_minor, status, due_at, revision",
+      "invariant": "State not proof of capture; settlement reconciliation",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-041",
+      "table": "invoice_lines",
+      "scope": "SCP-06",
+      "fields": "line_id, ship_id, invoice_id, allocation_or_subscription_ref, usage_ref, price_version, currency, amount_minor",
+      "invariant": "Verified same-Ship currency and source",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-042",
+      "table": "resource_shares",
+      "scope": "SCP-07",
+      "fields": "share_id, owner_ship_id, recipient_ship_id, resource_id, grant_ref, expires_at, state, revision",
+      "invariant": "Explicit share; unsupported native profile gated",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-043",
+      "table": "audit_events",
+      "scope": "SCP-08",
+      "fields": "event_id, ship_id, actor_id, action, target_ref, intent_id, outcome, evidence_ref, at",
+      "invariant": "No secrets or raw requests",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-044",
+      "table": "critical_records",
+      "scope": "SCP-09",
+      "fields": "opaque_secret_id, ship_id, kind, native_qualified_payload",
+      "invariant": "Conceptual VAULT only; no ordinary schema",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-045",
+      "table": "migration_intents",
+      "scope": "SCP-08",
+      "fields": "intent_id, ship_id, source_ref, target_ref, source_digest, target_digest, state, revision",
+      "invariant": "Fenced single writer; backup and reconciliation",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-046",
+      "table": "provider_critical_records",
+      "scope": "SCP-11",
+      "fields": "opaque_secret_id, provider_id, kind, native_qualified_payload",
+      "invariant": "Platform-operated provider API integration secrets only; provider-owned secrets remain in own Ship VAULT; no ordinary schema",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-047",
+      "table": "mcp_clients",
+      "scope": "SCP-01",
+      "fields": "client_id, owner_user_id, issuer_ref, client_public_key_ref, state, revision",
+      "invariant": "Independent registered client identity; no inherited Master password or raw bearer",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-048",
+      "table": "mcp_delegations",
+      "scope": "SCP-02",
+      "fields": "delegation_id, ship_id, client_id, delegator_membership_id, expires_at, state, revision, policy_revision",
+      "invariant": "Independent explicit delegation per Ship; current delegator authority and revocation checked",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-049",
+      "table": "mcp_sessions",
+      "scope": "SCP-02",
+      "fields": "session_id, ship_id, client_id, delegation_id, issuer_ref, audience, token_verifier_ref, expires_at, state, revision",
+      "invariant": "Ship-bound session; no raw token; revalidate every tool call",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-050",
+      "table": "mcp_tool_registry",
+      "scope": "SCP-01",
+      "fields": "tool_id, tool_version, schema_ref, capability_id, risk_class, adapter_ref, state, revision",
+      "invariant": "Typed tool maps to common capability; not an independent permission grant",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-051",
+      "table": "connection_bindings",
+      "scope": "SCP-02",
+      "fields": "binding_id, ship_id, resource_id, method, endpoint_ref, host_identity_ref, generation_ref, credential_ref, state, revision",
+      "invariant": "Connector preferred; SSH/API alternative gated; pinned verified host and allocation identity",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-052",
+      "table": "credential_refs",
+      "scope": "SCP-02",
+      "fields": "reference_id, ship_id, resource_id, binding_id, custody_kind, opaque_locator, purpose, state, revision",
+      "invariant": "Nonsecret locator only; native VAULT or separately qualified device-local operation identity; no key export",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-053",
+      "table": "ship_operating_policy",
+      "scope": "SCP-02",
+      "fields": "ship_id, mode, policy_revision, changed_by, changed_at, reason_ref",
+      "invariant": "READY default after qualification; LOCKED and MAINTENANCE fence new work; ACTIVE is operation status not selectable authority",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-054",
+      "table": "execution_policy",
+      "scope": "SCP-02",
+      "fields": "policy_id, ship_id, target_kind, target_id, capability_id, max_lease_seconds, approval_rule_ref, concurrency_limit, revision",
+      "invariant": "Policy narrows common grant and enrollment ceiling; no persistent privileged lease",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-055",
+      "table": "operation_issuer_registry",
+      "scope": "SCP-02",
+      "fields": "issuer_id, ship_id, public_key_ref, generation, purpose, expires_at, state, revision",
+      "invariant": "Public trust metadata only; isolated bounded signing identity outside ordinary records; no universal signer",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-056",
+      "table": "resource_verifications",
+      "scope": "SCP-13",
+      "fields": "verification_id, provider_ship_id, resource_ref, type_version, method, evidence_ref, result, measured_at, expires_at, revision",
+      "invariant": "Independent verified identity and capacity; signed host report alone not sufficient",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-057",
+      "table": "verification_challenges",
+      "scope": "SCP-13",
+      "fields": "challenge_id, resource_ref, allocation_ref, verifier_id, nonce, test_policy_ref, issued_at, expires_at, outcome_ref, state",
+      "invariant": "Unpredictable bounded authorized probes; replay protection; no destructive workload tests",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-058",
+      "table": "performance_baselines",
+      "scope": "SCP-13",
+      "fields": "baseline_id, type_id, type_version, spec_ref, measurement_policy_ref, sla_version, metric, threshold_scaled, unit, revision",
+      "invariant": "Immutable contracted thresholds and measurement method; no retroactive price changes",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-059",
+      "table": "capacity_reservations",
+      "scope": "SCP-12",
+      "fields": "reservation_id, provider_ship_id, underlying_resource_ref, allocation_intent_id, capacity_dimension, quantity_scaled, interval_start, interval_end, generation, state, revision",
+      "invariant": "Single authoritative admission writer; exclusive capacity cannot overlap; provider cannot edit accepted reservation",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-060",
+      "table": "metering_policies",
+      "scope": "SCP-13",
+      "fields": "policy_id, type_id, type_version, pricing_basis, unit, scale, interval_rule_ref, rounding_rule_ref, sla_rule_ref, version",
+      "invariant": "Versioned immutable contract; reservation, delivered service and consumption separate",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-061",
+      "table": "metering_evidence",
+      "scope": "SCP-13",
+      "fields": "evidence_id, allocation_id, source_id, source_generation, sequence, observed_start, observed_end, received_at, metric, value_scaled, unit, evidence_digest, signature_ref",
+      "invariant": "Authenticate, deduplicate, corroborate; host clocks and signed self-reports not sole truth",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-062",
+      "table": "service_intervals",
+      "scope": "SCP-14",
+      "fields": "interval_id, ship_id, allocation_id, interval_start, interval_end, service_state, attribution, evidence_ref, meter_policy_version, revision",
+      "invariant": "Nonoverlap; verified delivery projection; UNKNOWN is neither healthy nor provider fault",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-063",
+      "table": "service_violations",
+      "scope": "SCP-14",
+      "fields": "violation_id, ship_id, allocation_id, interval_ref, sla_version, reason, attribution, evidence_ref, review_state",
+      "invariant": "Contract-based downtime/degradation; no automatic blame on missing heartbeat",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-064",
+      "table": "fraud_signals",
+      "scope": "SCP-15",
+      "fields": "signal_id, subject_scope_ref, allocation_ref, rule_version, evidence_ref, severity, observed_at, review_state, revision",
+      "invariant": "Signal is not proof; human review and appeal; no AI-only financial sanction",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-065",
+      "table": "provider_reputation",
+      "scope": "SCP-13",
+      "fields": "reputation_id, provider_ship_id, method_version, sample_count, period_start, period_end, score_scaled, evidence_ref, revision",
+      "invariant": "Independent measured history; publish only safe summary and uncertainty",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-066",
+      "table": "billing_adjustments",
+      "scope": "SCP-06",
+      "fields": "adjustment_id, ship_id, invoice_ref, ledger_transaction_ref, amount_minor, currency, reason_ref, policy_version, state",
+      "invariant": "Ledger-backed credit/correction projection; no mutable invoice rewrite",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-067",
+      "table": "settlements",
+      "scope": "SCP-16",
+      "fields": "settlement_id, provider_ship_id, period_start, period_end, currency, ledger_transaction_ref, processor_ref, idempotency_key, state, revision",
+      "invariant": "Reconcile processor-confirmed state; review holds and release; no duplicate payout",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-068",
+      "table": "billing_disputes",
+      "scope": "SCP-15",
+      "fields": "dispute_id, claimant_scope_ref, allocation_ref, invoice_ref, evidence_ref, disputed_amount_minor, currency, state, decision_ref, revision",
+      "invariant": "Restricted case access; documented decision, appeal and correction; hold only eligible contested funds",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-069",
+      "table": "ledger_entries",
+      "scope": "SCP-16",
+      "fields": "entry_id, transaction_id, account_ref, currency, debit_minor, credit_minor, event_ref, idempotency_ref, posted_at",
+      "invariant": "Append-only balanced qualified single-table posting; compensating entries, never edit posted entries",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-070",
+      "table": "provider_earnings",
+      "scope": "SCP-17",
+      "fields": "projection_id, provider_ship_id, ledger_transaction_ref, currency, amount_minor, settlement_ref, state, revision",
+      "invariant": "Read-only scoped projection; authoritative balance in ledger",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-071",
+      "table": "public_reputation",
+      "scope": "SCP-05",
+      "fields": "public_provider_id, score_scaled, sample_count, period_start, period_end, method_version, published_at",
+      "invariant": "Whitelisted aggregate only; no private evidence or private origin wake",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-072",
+      "table": "platform_operator_grants",
+      "scope": "SCP-01",
+      "fields": "grant_id, operator_id, admin_role, action, target_scope_ref, expires_at, revision, state",
+      "invariant": "Separate verification, fraud review, billing, settlement and audit grants; no blanket Ship access",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-073",
+      "table": "accounting_transactions",
+      "scope": "SCP-16",
+      "fields": "transaction_id, event_ref, idempotency_key, currency, entry_set_digest, posting_state, revision",
+      "invariant": "Logical posting manifest; atomic visibility requires qualified single-table protocol; not cross-table commit",
+      "status": "target"
+    },
+    {
+      "id": "MAPT-074",
+      "table": "provider_offer_intents",
+      "scope": "SCP-12",
+      "fields": "intent_id, provider_ship_id, underlying_resource_ref, type_id, type_version, capacity_ref, terms_ref, state, revision",
+      "invariant": "Owner-authorized publication intent; platform separately qualifies and publishes",
+      "status": "target"
+    }
+  ],
+  "relationships": [
+    {
+      "id": "REL-01",
+      "relationship": "User -> membership -> Ship",
+      "cardinality": "Many-to-many; one active Master per Ship",
+      "tables": "MAPT-001 / MAPT-003 / MAPT-002",
+      "rule": "Current membership; discovery not authority"
+    },
+    {
+      "id": "REL-02",
+      "relationship": "Ship -> Inventory",
+      "cardinality": "One-to-many",
+      "tables": "MAPT-006",
+      "rule": "One authoritative managing Ship"
+    },
+    {
+      "id": "REL-03",
+      "relationship": "Type/version -> Inventory -> detail",
+      "cardinality": "One type/version to many resources; one matching detail per resource",
+      "tables": "MAPT-005 / MAPT-006 / MAPT-007–014",
+      "rule": "Same stable resource ID"
+    },
+    {
+      "id": "REL-04",
+      "relationship": "Resource -> hosts/runs -> resource",
+      "cardinality": "Typed directed edge",
+      "tables": "MAPT-015",
+      "rule": "Same Ship; no self-edge, duplicate or containment cycle"
+    },
+    {
+      "id": "REL-05",
+      "relationship": "Resource -> attached_to/depends_on -> resource",
+      "cardinality": "Typed directional edge",
+      "tables": "MAPT-015",
+      "rule": "No inherited rights"
+    },
+    {
+      "id": "REL-06",
+      "relationship": "Resource -> group/label assignment",
+      "cardinality": "Many-to-many",
+      "tables": "MAPT-016–019",
+      "rule": "Same Ship; group changes fence affected grants; labels never grant"
+    },
+    {
+      "id": "REL-07",
+      "relationship": "User/Ship -> layout -> resource/group",
+      "cardinality": "Personal or explicit shared",
+      "tables": "MAPT-020",
+      "rule": "Revision; no physical side effect"
+    },
+    {
+      "id": "REL-08",
+      "relationship": "Membership -> grant -> resource/group/Ship",
+      "cardinality": "Explicit scope",
+      "tables": "MAPT-021",
+      "rule": "Current grant/revision/expiry"
+    },
+    {
+      "id": "REL-09",
+      "relationship": "Resource -> enrollment -> lease",
+      "cardinality": "One current generation, many bounded leases",
+      "tables": "MAPT-022–024",
+      "rule": "Exact operation, nonce, revocation"
+    },
+    {
+      "id": "REL-10",
+      "relationship": "Provider -> offer -> quote -> order -> allocation -> resource",
+      "cardinality": "Qualified durable chain",
+      "tables": "MAPT-031–037",
+      "rule": "Verified allocation before management"
+    },
+    {
+      "id": "REL-11",
+      "relationship": "Allocation -> usage -> invoice line -> invoice",
+      "cardinality": "Deduplicated metering",
+      "tables": "MAPT-038 / MAPT-040–041",
+      "rule": "Price, units and currency reconcile"
+    },
+    {
+      "id": "REL-12",
+      "relationship": "Owner Ship -> share -> recipient Ship",
+      "cardinality": "Explicit sharing, not transfer",
+      "tables": "MAPT-042",
+      "rule": "Both ends authorized, expiry/revoke"
+    },
+    {
+      "id": "REL-13",
+      "relationship": "MCP client -> Ship delegation -> common grant",
+      "cardinality": "Independent per Ship; many-to-many via delegation",
+      "tables": "MAPT-047 / MAPT-048 / MAPT-021",
+      "rule": "Current delegation and delegator rights; no global role"
+    },
+    {
+      "id": "REL-14",
+      "relationship": "MCP session -> delegation -> typed tool",
+      "cardinality": "One Ship per session; tool schema/version mapped to common capability",
+      "tables": "MAPT-049 / MAPT-048 / MAPT-050",
+      "rule": "Every call validates identity, audience, expiry, scope and revision"
+    },
+    {
+      "id": "REL-15",
+      "relationship": "Allocation -> resource -> connection binding -> credential reference",
+      "cardinality": "One authoritative allocation resource; multiple qualified bindings permitted",
+      "tables": "MAPT-037 / MAPT-006 / MAPT-051 / MAPT-052",
+      "rule": "Verify allocation, host identity and current generation; no raw secrets"
+    },
+    {
+      "id": "REL-16",
+      "relationship": "Ship policy -> execution policy -> signed lease -> issuer",
+      "cardinality": "Current mode and bounded operation authority",
+      "tables": "MAPT-053 / MAPT-054 / MAPT-024 / MAPT-055",
+      "rule": "Mode or issuer alone never grants operation; fence stale revisions"
+    },
+    {
+      "id": "REL-17",
+      "relationship": "Provider Ship -> owned resource -> offer intent -> verified offer",
+      "cardinality": "One underlying resource identity; provider authorized capacity offers",
+      "tables": "MAPT-006 / MAPT-074 / MAPT-032",
+      "rule": "Provider is optional Ship role; no duplicate underlying ownership"
+    },
+    {
+      "id": "REL-18",
+      "relationship": "Provider capacity -> reservation -> customer allocation",
+      "cardinality": "Exclusive or qualified divisible capacity by contract",
+      "tables": "MAPT-059 / MAPT-037",
+      "rule": "Independent reservation writer; no oversell; uncertain intent reconciled"
+    },
+    {
+      "id": "REL-19",
+      "relationship": "Verification challenge -> evidence -> service interval -> violation",
+      "cardinality": "Typed evidence chain with nonoverlapping intervals",
+      "tables": "MAPT-057 / MAPT-061 / MAPT-062 / MAPT-063",
+      "rule": "Independent observation and explicit attribution; no silent healthy unknown"
+    },
+    {
+      "id": "REL-20",
+      "relationship": "Verified contract and usage -> accounting transaction -> balanced entries",
+      "cardinality": "Immutable price and policy versions; qualified posting",
+      "tables": "MAPT-060 / MAPT-073 / MAPT-069",
+      "rule": "Deterministic integer accounting; no cross-table atomicity assumption"
+    },
+    {
+      "id": "REL-21",
+      "relationship": "Ledger -> invoice adjustment / settlement / provider earnings",
+      "cardinality": "Scoped derived projections and reconciled payout",
+      "tables": "MAPT-066 / MAPT-067 / MAPT-070",
+      "rule": "Customer and provider cannot edit authoritative balance"
+    },
+    {
+      "id": "REL-22",
+      "relationship": "Fraud signal -> dispute -> review decision -> correction",
+      "cardinality": "Restricted case workflow",
+      "tables": "MAPT-064 / MAPT-068 / MAPT-066",
+      "rule": "Evidence, human review, appeal and audit"
+    },
+    {
+      "id": "REL-23",
+      "relationship": "Platform reputation -> public summary",
+      "cardinality": "Qualified safe projection",
+      "tables": "MAPT-065 / MAPT-071",
+      "rule": "No private raw evidence or identifier leak"
+    }
+  ],
+  "actions": [
+    {
+      "id": "ACT-01",
+      "action": "Read Inventory / observations",
+      "authority": "Current membership + explicit observation grant",
+      "scope": "SCP-02 / SCP-04",
+      "rule": "Bounded projection and freshness"
+    },
+    {
+      "id": "ACT-02",
+      "action": "Reorder layout",
+      "authority": "Explicit layout grant + revision",
+      "scope": "SCP-03",
+      "rule": "No ownership, execution, relocation or billing change"
+    },
+    {
+      "id": "ACT-03",
+      "action": "Assign group/label",
+      "authority": "Separate resource and target group/label authority",
+      "scope": "SCP-02",
+      "rule": "Same Ship; revision fence"
+    },
+    {
+      "id": "ACT-04",
+      "action": "Remote terminal/files/service/package/container",
+      "authority": "Exact grant + adapter capability + enrollment ceiling + signed lease",
+      "scope": "SCP-02 / SCP-03",
+      "rule": "Read-only cannot manage; audit, replay, expiry"
+    },
+    {
+      "id": "ACT-05",
+      "action": "Enroll/replace connector",
+      "authority": "Authorized ticket + device proof",
+      "scope": "SCP-02",
+      "rule": "Validate before fence; one active generation"
+    },
+    {
+      "id": "ACT-06",
+      "action": "Rent/renew/release",
+      "authority": "Separate spend or release grant + terms + budget",
+      "scope": "SCP-06",
+      "rule": "No live paid path; no delete of bring-your-own resources"
+    },
+    {
+      "id": "ACT-07",
+      "action": "Transfer ownership",
+      "authority": "Explicit qualified Master/recipient workflow",
+      "scope": "SCP-02",
+      "rule": "Fenced; gated"
+    },
+    {
+      "id": "ACT-08",
+      "action": "Publish offer",
+      "authority": "Verified provider + publication authority",
+      "scope": "SCP-05 / SCP-10",
+      "rule": "Public-safe projection, no private wake"
+    },
+    {
+      "id": "ACT-09",
+      "action": "Use crucial data",
+      "authority": "Qualified native GUARDIAN custody/quorum/permit",
+      "scope": "SCP-09 / SCP-11",
+      "rule": "Ordinary route refuses; immediate verified reseal"
+    },
+    {
+      "id": "ACT-10",
+      "action": "Optional R2D2 advice",
+      "authority": "Opt-in scoped typed adapter",
+      "scope": "No independent storage authority",
+      "rule": "CODE_ONLY default; no override or raw secrets"
+    },
+    {
+      "id": "ACT-11",
+      "action": "Register or delegate MCP client",
+      "authority": "Current authorized membership and explicit delegation ceiling",
+      "scope": "SCP-01 / SCP-02",
+      "rule": "No delegation of rights caller lacks; separate consent; revocable per Ship"
+    },
+    {
+      "id": "ACT-12",
+      "action": "MCP tool execution",
+      "authority": "Authenticated client, current delegation, common capability grant and exact operation checks",
+      "scope": "SCP-02 / SCP-03",
+      "rule": "Same path as Bridge; no direct DB, secret output or implicit shell grant"
+    },
+    {
+      "id": "ACT-13",
+      "action": "Change Ship operating mode",
+      "authority": "Explicit operating-policy grant and current revision",
+      "scope": "SCP-02",
+      "rule": "LOCKED/MAINTENANCE fence new work and bound closure; READY grants nothing"
+    },
+    {
+      "id": "ACT-14",
+      "action": "Bind rented server or SSH/API connection",
+      "authority": "Verified allocation or owner authority plus binding/enrollment grant",
+      "scope": "SCP-02 / SCP-06",
+      "rule": "Connector first; SSH host trust and qualified credential path; no provider-wide credential"
+    },
+    {
+      "id": "ACT-15",
+      "action": "Use credential by operation",
+      "authority": "Exact purpose, target, current generation and qualified custody",
+      "scope": "SCP-09 / SCP-11 or qualified local identity",
+      "rule": "No export; deny unavailable critical route; immediate native reseal"
+    },
+    {
+      "id": "ACT-16",
+      "action": "Onboard provider Ship and publish owned capacity",
+      "authority": "Ship owner publication grant plus independent platform qualification",
+      "scope": "SCP-12 / SCP-13 / SCP-10",
+      "rule": "Provider may also rent; no self-approval or hardware ownership transfer"
+    },
+    {
+      "id": "ACT-17",
+      "action": "Verify resource or measure delivered service",
+      "authority": "Scoped independent verifier or metering identity",
+      "scope": "SCP-13 / SCP-14",
+      "rule": "Bounded probes, corroboration, privacy and provenance"
+    },
+    {
+      "id": "ACT-18",
+      "action": "Admit capacity reservation",
+      "authority": "Qualified independent reservation authority and valid offer/order",
+      "scope": "SCP-12 / SCP-06",
+      "rule": "Single writer, concurrency fencing, interval capacity conservation"
+    },
+    {
+      "id": "ACT-19",
+      "action": "Review suspected fraud or dispute",
+      "authority": "Restricted case reviewer grant",
+      "scope": "SCP-15",
+      "rule": "No automated punitive finding based solely on score; appeal and evidence"
+    },
+    {
+      "id": "ACT-20",
+      "action": "Post charge or credit",
+      "authority": "Qualified accounting role and verified contract/evidence",
+      "scope": "SCP-16 / SCP-06",
+      "rule": "Balanced idempotent posting; immutable terms and compensating correction"
+    },
+    {
+      "id": "ACT-21",
+      "action": "Approve and reconcile payout",
+      "authority": "Separate settlement approver and processor-confirmed outcome",
+      "scope": "SCP-16 / SCP-17",
+      "rule": "Separation of duties, held funds rules, no duplicate payout"
+    },
+    {
+      "id": "ACT-22",
+      "action": "Administer Ship or platform policy",
+      "authority": "Explicit platform operator grant and scope",
+      "scope": "SCP-01 / SCP-08",
+      "rule": "No automatic Ship membership, secret access or arbitrary resource execution"
+    }
+  ],
+  "legacy_tables": [
+    {
+      "table": "tenants",
+      "fields_after_id_and_tenant_id": "name:text, created:integer",
+      "target": "MAPT-002",
+      "migration": "Stable tenant ID to Ship ID; proven ownership"
+    },
+    {
+      "table": "users",
+      "fields_after_id_and_tenant_id": "role:text, name:text, hash:text",
+      "target": "MAPT-001 / MAPT-003",
+      "migration": "Proven account linking; role becomes membership; verifier custody qualified"
+    },
+    {
+      "table": "sessions",
+      "fields_after_id_and_tenant_id": "principal:text, role:text, hash:text, expires:integer",
+      "target": "MAPT-004",
+      "migration": "Revoke/reissue with validated Ship context"
+    },
+    {
+      "table": "enrollments",
+      "fields_after_id_and_tenant_id": "hash:text, expires:integer, spent:integer(bool), capabilities:text(list)",
+      "target": "MAPT-022 / MAPT-023",
+      "migration": "Preserve evidence; fence old generation"
+    },
+    {
+      "table": "servers",
+      "fields_after_id_and_tenant_id": "name:text, revoked:integer(bool), capabilities:text(list), public_key:text",
+      "target": "MAPT-006 / MAPT-007 / MAPT-023",
+      "migration": "Preserve server ID as resource_id; type_id=server"
+    },
+    {
+      "table": "monitoring",
+      "fields_after_id_and_tenant_id": "server:text, metric:text, value:integer, at:integer",
+      "target": "MAPT-025",
+      "migration": "Preserve timestamp and source evidence"
+    },
+    {
+      "table": "jobs",
+      "fields_after_id_and_tenant_id": "server:text, kind:text, state:text, actor:text, attempt:integer, opened:integer, seen:integer",
+      "target": "MAPT-026",
+      "migration": "Fence in-flight work; no invented lease"
+    },
+    {
+      "table": "scripts",
+      "fields_after_id_and_tenant_id": "name:text, revision:integer, digest:text, body:text",
+      "target": "MAPT-027",
+      "migration": "Preserve revision and digest"
+    },
+    {
+      "table": "deployments",
+      "fields_after_id_and_tenant_id": "script:text, revision:integer, state:text, detail:text",
+      "target": "MAPT-028",
+      "migration": "Preserve state; quarantine missing linkage"
+    },
+    {
+      "table": "modules",
+      "fields_after_id_and_tenant_id": "class:text, name:text, version:text, enabled:integer(bool)",
+      "target": "MAPT-029",
+      "migration": "Separate platform and Ship scope"
+    },
+    {
+      "table": "artifacts",
+      "fields_after_id_and_tenant_id": "name:text, digest:text, size:integer",
+      "target": "MAPT-030",
+      "migration": "Preserve digest/size; no fabricated content"
+    },
+    {
+      "table": "subscriptions",
+      "fields_after_id_and_tenant_id": "plan:text, seats:integer, renews:integer",
+      "target": "MAPT-039",
+      "migration": "Preserve seats/term; no inferred rental"
+    },
+    {
+      "table": "invoices",
+      "fields_after_id_and_tenant_id": "subscription:text, amount:integer, status:text, due:integer",
+      "target": "MAPT-040 / MAPT-041",
+      "migration": "Prove currency/unit and same-Ship links"
+    },
+    {
+      "table": "audit",
+      "fields_after_id_and_tenant_id": "actor:text, action:text, target:text, at:integer",
+      "target": "MAPT-043",
+      "migration": "Preserve original actor, target and timestamp"
+    }
+  ],
+  "server_is_type": true,
+  "ordinary_vault_access": false,
+  "code_only_default": true,
+  "management_model": {
+    "default_mode": "READY",
+    "policy_modes": [
+      "READY",
+      "LOCKED",
+      "MAINTENANCE"
+    ],
+    "active_is_operation_state": true,
+    "ready_grants_authority": false,
+    "mcp_independent_identity": true,
+    "mcp_per_ship_delegation": true,
+    "mcp_revalidate_each_call": true,
+    "mcp_common_grants": true,
+    "mcp_direct_database": false,
+    "mcp_raw_credentials": false,
+    "connector_preferred": true,
+    "ssh_fallback_qualified_only": true,
+    "critical_default": "SEALED",
+    "critical_activation_enabled": false,
+    "live_paid_operations_enabled": false,
+    "persistent_privileged_lease": false,
+    "runtime_wired": false
+  },
+  "marketplace_integrity_model": {
+    "provider_is_optional_ship_role": true,
+    "underlying_resource_single_owner": true,
+    "rental_transfers_ownership": false,
+    "admin_owns_all_ship_data": false,
+    "admin_blanket_ship_access": false,
+    "verification_independent": true,
+    "provider_self_report_authoritative": false,
+    "customer_can_edit_meter": false,
+    "unknown_is_verified_delivery": false,
+    "idle_reserved_capacity_billable_by_contract": true,
+    "immutable_contract_and_price": true,
+    "balanced_ledger_required": true,
+    "posted_entries_mutable": false,
+    "cross_rack_atomicity_assumed": false,
+    "independent_settlement_review": true,
+    "ai_only_financial_sanction": false,
+    "live_charges_or_payouts_enabled": false,
+    "runtime_wired": false,
+    "admin_modules": [
+      "Ship Manager",
+      "Provider Manager",
+      "Verification",
+      "Anti-Cheat",
+      "Metering",
+      "Billing",
+      "Settlement",
+      "Disputes",
+      "Audit"
+    ]
+  }
+}

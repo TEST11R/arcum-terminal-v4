@@ -1,0 +1,9 @@
+Native verification summary; no credential or engine data.
+cargo test --workspace --locked --offline; build-only exact libssdb path projection
+passed=35 failed=0 ignored=0
+cargo fmt --all -- --check: exit 0
+Feature-gated live suites: compiled, not a runtime pass
+Native SSDB listener: Operation not permitted before socket; cloud limitation
+OFFLINE_INITIALIZATION_AND_BYTE_STABLE_NOOP_PASS
+PUBLIC_AND_INCOMPLETE_PRIVATE_DENIALS_LEFT_CATALOGS_UNCHANGED
+docs ok c2715349e4b3

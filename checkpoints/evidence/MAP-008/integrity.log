@@ -1,0 +1,7 @@
+PASS unchanged runtime and pin: 56 tracked files
+PASS historical evidence unchanged
+PASS local links
+docs/ARCHITECTURE.md 6 Mermaid blocks
+docs/SEMI-SWITCH-MAPPER.md 8 Mermaid blocks
+docs/OPERATIONS-WORKSPACE.md 3 Mermaid blocks
+Static diagram checks only; graphical rendering not tested

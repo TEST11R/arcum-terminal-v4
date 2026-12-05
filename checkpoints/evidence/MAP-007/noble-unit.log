@@ -1,0 +1,48 @@
+   Compiling curve25519-dalek v4.1.3
+   Compiling ed25519-dalek v2.2.0
+   Compiling arcum-domain v0.1.0 (/mnt/arcum-lab/arcum-terminal-v3/map-007/source/crates/arcum-domain)
+   Compiling arcum-store v0.1.0 (/mnt/arcum-lab/arcum-terminal-v3/map-007/source/crates/arcum-store)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 20s
+     Running unittests src/lib.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/arcum_domain-b0d1f85a75f14083)
+
+running 23 tests
+test inventory::tests::cycles_and_duplicate_edges_denied ... ok
+test inventory::tests::extensible_types_and_nested_resources ... ok
+test inventory::tests::unknown_type_wrong_scope_and_unqualified_relation_denied ... ok
+test inventory_telemetry::tests::canonical_bytes_are_exact_and_allowlisted_metrics_round_trip ... ok
+test inventory_telemetry::tests::contiguous_replay_policy_returns_exact_persistence_watermark ... ok
+test inventory_telemetry::tests::current_metric_permissions_narrow_authenticated_input ... ok
+test inventory_telemetry::tests::pinned_tenant_server_epoch_and_key_cannot_be_substituted ... ok
+test inventory_telemetry::tests::rejects_future_expired_and_long_lived_samples ... ok
+test inventory_telemetry::tests::signature_binds_value_and_domain_and_rejects_malformed_frames ... ok
+test lifecycle::tests::heartbeat_and_release_order ... ok
+test lifecycle::tests::jobs_cannot_skip_the_lease ... ok
+test lifecycle::tests::model_cannot_publish_native_modules ... ok
+test lifecycle::tests::module_class_gates_the_actor ... ok
+test safety::tests::layout_is_not_group_or_host_or_spend_authority ... ok
+test safety::tests::master_not_automatic_execution_and_pilot_narrow_grant ... ok
+test safety::tests::read_only_rental_expiry_and_inactive_resource_deny ... ok
+test safety::tests::stale_expired_revoked_and_foreign_grants_denied ... ok
+test ship::tests::duplicate_master_membership_and_foreign_rows_denied ... ok
+test ship::tests::one_user_master_twice_pilot_elsewhere ... ok
+test ship::tests::stale_role_policy_revision_and_revocation_denied ... ok
+test tests::connector_signature_and_capability ... ok
+test tests::enrollment_is_single_use_and_tenant_bound ... ok
+test tests::panels_do_not_share_sessions ... ok
+
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+
+     Running unittests src/lib.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/arcum_store-c9068b56b67429a9)
+
+running 8 tests
+test mapper::tests::registration_projection_rejects_foreign_and_malformed_records ... ok
+test record::tests::documents_round_trip_without_secrets ... ok
+test record::tests::other_tenant_is_not_visible ... ok
+test route_registry::tests::distinct_racks_resolve_exact_scope ... ok
+test route_registry::tests::rack_principal_and_logical_aliases_rejected ... ok
+test route_registry::tests::unsupported_route_denied ... ok
+test schema::tests::specs_match_fields_and_names ... ok
+test tests::libssdb_v1_plan_is_accepted_without_the_engine_crate ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

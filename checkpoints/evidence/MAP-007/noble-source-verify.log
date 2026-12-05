@@ -1,0 +1,7 @@
+Unchanged tracked crate files verified against parent: 47
+0d92cae58041f98cc15fcbcce56165be38e988acf159c4d32cc59e64e22a1a73 crates/arcum-domain/src/lib.rs
+6361a51bf5a7f885c5c4dcb5bcb633701e6bd4dd0e4919b582fec349d4c83422 crates/arcum-domain/src/ship.rs
+70b8cdf403fcf490bfe5dd284784058ebb5e4dbe09fd6fce517f0031b7084d24 crates/arcum-domain/src/safety.rs
+cc0102ba41019914fa1a816807a33ad37c7eb7e0c919025e575b00b889805004 crates/arcum-store/src/lib.rs
+379c67b1ab06887815e6443d0758a5daf28a8869cd1d36e8ad2ebc5592d43083 crates/arcum-store/src/route_registry.rs
+152a86223a95c7cbadf81081e687ed9bbeb886b9fea671c4bcd30102966b2db2 crates/arcum-store/tests/mapper_live.rs

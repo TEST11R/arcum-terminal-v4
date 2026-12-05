@@ -1,0 +1,16 @@
+Retired:
+checkpoints/001-sandbox-foundation.md
+checkpoints/002-lifecycle-updater-mcp.md
+checkpoints/003-fleet-decisions.md
+checkpoints/004-parallel-demo-schema-mcp.md
+checkpoints/005-regular-operations.md
+checkpoints/006-activity-and-enrollment.md
+checkpoints/007-tenant-controls.md
+checkpoints/008-reversible-files-and-signed-handover.md
+checkpoints/009-operations-workspace.md
+checkpoints/010-native-schema-startup.md
+checkpoints/011-lab-units.md
+checkpoints/012-lab-containers.md
+checkpoints/MAP-001-mapper-introduction.md
+checkpoints/MAP-002-native-mapper.md
+checkpoints/MAP-003-ship-bridge.md

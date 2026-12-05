@@ -1,0 +1,218 @@
+<div id="ops-workspace" class="operations-workspace" hidden>
+  <aside class="workspace-sidebar">
+    <p class="workspace-kicker">TENANT WORKSPACE</p>
+    <nav id="workspace-navigation" class="workspace-nav" aria-label="Operations workspace">
+      <button id="nav-overview" type="button" aria-controls="view-overview" hidden>Overview</button>
+      <button id="nav-servers" type="button" aria-controls="view-servers" hidden>Servers</button>
+      <button id="nav-monitoring" type="button" aria-controls="view-monitoring" hidden>Monitoring</button>
+      <button id="nav-files" type="button" aria-controls="view-files" hidden>Files</button>
+      <button id="nav-activity" type="button" aria-controls="view-activity" hidden>Activity</button>
+      <button id="nav-billing" type="button" aria-controls="view-billing" hidden>Billing</button>
+      <button id="nav-settings" type="button" aria-controls="view-settings" hidden>Settings</button>
+    </nav>
+  </aside>
+  <div class="workspace-content">
+    <section id="view-overview" class="workspace-view" aria-labelledby="heading-overview" hidden>
+      <div class="view-heading">
+        <h2 id="heading-overview" tabindex="-1">Overview</h2>
+        <p>Your access and the records available to this session.</p>
+      </div>
+      <div class="workspace-overview">
+        <article class="workspace-card" aria-labelledby="overview-access-heading">
+          <h3 id="overview-access-heading">Account scope</h3>
+          <p id="overview-access"></p>
+        </article>
+        <article class="workspace-card" aria-labelledby="overview-inventory-heading">
+          <h3 id="overview-inventory-heading">Inventory returned</h3>
+          <p id="overview-inventory" class="workspace-record-count"></p>
+          <p>Inventory records do not tell you which connectors are online.</p>
+          <button id="from-overview-servers" type="button">View server inventory</button>
+        </article>
+      </div>
+    </section>
+    <section id="view-servers" class="workspace-view" aria-labelledby="heading-servers" hidden>
+      <div class="view-heading">
+        <h2 id="heading-servers" tabindex="-1">Servers</h2>
+        <p>Browse and filter your tenant inventory. Registration is not a connection status.</p>
+      </div>
+      <div class="workspace-filter">
+        <label for="inventory-filter">Filter inventory</label>
+        <input id="inventory-filter" type="search" maxlength="120" autocomplete="off" placeholder="Name, server ID or registration" aria-controls="results">
+        <p id="inventory-filter-count" role="status" aria-live="polite"></p>
+      </div>
+      <div id="inventory-mount"></div>
+      <div id="operations-tools" class="workspace-card" aria-labelledby="operations-tools-heading" hidden>
+        <h3 id="operations-tools-heading">Register a server</h3>
+  <form id="register-server" method="post">
+    <label for="server-name">Server name</label>
+    <input id="server-name" required maxlength="80" autocomplete="off">
+    <p>Registration adds an inventory record with read-only inventory capability. It does not connect or install an agent.</p>
+    <button id="register-button" type="submit">Register server</button>
+  </form>
+  <p id="register-status" role="status" aria-live="polite"></p>
+
+  <section aria-labelledby="enrollment-heading">
+    <h3 id="enrollment-heading">Enroll a new connector</h3>
+    <p>A ticket allows a new connector to register with inventory-read capability. It does not attach to an existing server record.</p>
+    <p>Share the ticket only with the person setting up that connector. Do not put it in a URL or log.</p>
+    <button id="issue-enrollment" type="button">Create enrollment ticket</button>
+    <p id="enrollment-status" role="status" aria-live="polite"></p>
+    <div id="enrollment-details" hidden>
+      <label for="enrollment-token">Enrollment ticket</label>
+      <input id="enrollment-token" type="password" readonly autocomplete="off">
+      <button id="toggle-enrollment" type="button" aria-pressed="false">Reveal ticket</button>
+      <button id="copy-enrollment" type="button">Copy ticket</button>
+      <button id="clear-enrollment" type="button">Clear from panel</button>
+      <p id="enrollment-expiry"></p>
+    </div>
+  </section>
+
+      </div>
+    </section>
+    <section id="view-monitoring" class="workspace-view" aria-labelledby="heading-monitoring" hidden>
+      <div class="view-heading">
+        <h2 id="heading-monitoring" tabindex="-1">Monitoring</h2>
+        <p>Inspect a selected connector's recorded heartbeat and readings. No current-online claim is made.</p>
+      </div>
+      <div id="selected-server" class="workspace-card selected-server" hidden>
+        <p class="workspace-kicker">SELECTED INVENTORY RECORD</p>
+        <h3 id="selected-server-name"></h3>
+        <dl>
+          <dt>Server ID</dt><dd id="selected-server-id"></dd>
+          <dt>Registration</dt><dd id="selected-server-registration"></dd>
+        </dl>
+      </div>
+  <section aria-labelledby="health-heading">
+    <h3 id="health-heading">Connector activity</h3>
+    <p>Registration alone does not show that a connector is online. Check the server's heartbeat.</p>
+    <form id="health-check" method="post">
+      <label for="health-server">Registered server</label>
+      <select id="health-server" required></select>
+      <button id="health-button" type="submit">Check activity</button>
+    </form>
+    <button id="revoke-server" type="button" disabled>Revoke selected server</button>
+    <p id="server-revoke-status" role="status" aria-live="polite"></p>
+    <p id="health-status" role="status" aria-live="polite"></p>
+    <dl id="health-details" hidden>
+      <dt>Connection</dt><dd id="health-state"></dd>
+      <dt>Last heartbeat</dt><dd id="health-heartbeat"></dd>
+      <dt>Reported metrics</dt><dd id="health-metrics"></dd>
+    </dl>
+  </section>
+
+    </section>
+    <section id="view-files" class="workspace-view" aria-labelledby="heading-files" hidden>
+      <div class="view-heading">
+        <h2 id="heading-files" tabindex="-1">Files</h2>
+        <p>Open the tenant lab file root to manage scoped files. This is not a remote host filesystem.</p>
+      </div>
+  <section aria-labelledby="files-heading">
+    <h3 id="files-heading">Browse tenant files</h3>
+    <p>Browse the configured tenant lab root. Open a folder or request a text preview explicitly; nothing is downloaded automatically.</p>
+    <button id="open-files" type="button">Open tenant file root</button>
+    <button id="file-parent" type="button" hidden>Parent folder</button>
+    <p id="file-location"></p>
+    <p id="file-status" role="status" aria-live="polite"></p>
+    <ul id="file-entries"></ul>
+    <div id="file-write" hidden>
+      <h4>Create in this folder</h4>
+      <p>Tenant lab storage only. Existing files and folders are never overwritten.</p>
+      <form id="create-file" method="post">
+        <label for="upload-file">File to upload (up to 64 KiB)</label>
+        <input id="upload-file" type="file" required>
+        <button id="upload-button" type="submit">Upload as a new file</button>
+      </form>
+      <form id="create-folder" method="post">
+        <label for="folder-name">New folder name</label>
+        <input id="folder-name" required maxlength="255" autocomplete="off">
+        <button id="folder-button" type="submit">Create folder</button>
+      </form>
+      <button id="refresh-files" type="button">Refresh current folder</button>
+      <p id="file-write-status" role="status" aria-live="polite"></p>
+    </div>
+    <section aria-labelledby="trash-heading">
+      <h4 id="trash-heading">Trash and restore</h4>
+      <p>Move regular files only. Save the recovery receipt to restore the file to its exact original path. An occupied destination is never overwritten.</p>
+      <p id="trash-status" role="status" aria-live="polite"></p>
+      <div id="trash-receipt-view" hidden>
+        <label for="trash-receipt">Recovery receipt</label>
+        <textarea id="trash-receipt" rows="4" readonly spellcheck="false"></textarea>
+        <button id="copy-trash-receipt" type="button">Copy receipt</button>
+        <button id="download-trash-receipt" type="button">Download receipt</button>
+        <button id="clear-trash-receipt" type="button">Clear from panel</button>
+        <p>Receipts are not saved in the browser. Keep a separate copy before leaving or refreshing.</p>
+      </div>
+      <form id="restore-file" method="post">
+        <label for="restore-receipt">Paste a recovery receipt</label>
+        <textarea id="restore-receipt" rows="4" maxlength="4096" required spellcheck="false" autocomplete="off"></textarea>
+        <button id="restore-button" type="submit">Restore to original path</button>
+      </form>
+      <p id="restore-status" role="status" aria-live="polite"></p>
+    </section>
+    <pre id="file-preview" tabindex="0" aria-label="Read-only text preview" hidden></pre>
+  </section>
+
+    </section>
+    <section id="view-activity" class="workspace-view" aria-labelledby="heading-activity" hidden>
+      <div class="view-heading">
+        <h2 id="heading-activity" tabindex="-1">Activity</h2>
+        <p>Load audit events and stored jobs for this tenant when you need them.</p>
+      </div>
+  <div id="tenant-audit" aria-labelledby="audit-heading">
+    <h2 id="audit-heading">Tenant audit activity</h2>
+    <button id="load-audit" type="button">Load tenant audit</button>
+    <p id="audit-status" role="status" aria-live="polite"></p>
+    <div class="table-wrap">
+      <table id="audit-table" hidden>
+        <thead><tr><th scope="col">Time</th><th scope="col">Action</th><th scope="col">Target</th></tr></thead>
+        <tbody id="audit-rows"></tbody>
+      </table>
+    </div>
+  </div>
+
+      <section aria-labelledby="jobs-heading">
+        <h3 id="jobs-heading">Recorded jobs</h3>
+        <p>These entries are stored records. They do not confirm execution or a current terminal lease. No job can be started or approved here.</p>
+        <button id="load-jobs" type="button">Load recorded jobs</button>
+        <p id="job-status" role="status" aria-live="polite"></p>
+        <div class="table-wrap">
+          <table id="jobs-table" hidden>
+            <thead><tr><th scope="col">ID</th><th scope="col">Kind</th><th scope="col">Recorded state</th><th scope="col">Server ID</th><th scope="col">Opened</th><th scope="col">Updated</th></tr></thead>
+            <tbody id="job-rows"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+    <section id="view-billing" class="workspace-view" aria-labelledby="heading-billing" hidden>
+      <div class="view-heading">
+        <h2 id="heading-billing" tabindex="-1">Billing</h2>
+        <p>Review recorded invoices. This workspace does not collect payment.</p>
+      </div>
+  <section aria-labelledby="invoices-heading">
+    <h3 id="invoices-heading">Billing history</h3>
+    <p>View recorded invoices for this tenant. This panel does not collect payment.</p>
+    <button id="load-invoices" type="button">Load invoices</button>
+    <p id="invoice-status" role="status" aria-live="polite"></p>
+    <div class="table-wrap">
+      <table id="invoices-table" hidden>
+        <thead><tr><th scope="col">Invoice ID</th><th scope="col">Amount (minor units)</th><th scope="col">Currency</th><th scope="col">Status</th></tr></thead>
+        <tbody id="invoice-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+    </section>
+    <section id="view-settings" class="workspace-view" aria-labelledby="heading-settings" hidden>
+      <div class="view-heading">
+        <h2 id="heading-settings" tabindex="-1">Settings</h2>
+        <p>Your browser session and its available controls.</p>
+      </div>
+      <div class="workspace-card">
+        <h3>Session</h3>
+        <p id="settings-access"></p>
+        <p>Disconnect clears this browser. Revoking, when available, invalidates the current token for everyone using it.</p>
+        <div id="settings-action-mount"></div>
+      </div>
+    </section>
+  </div>
+</div>

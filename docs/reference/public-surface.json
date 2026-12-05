@@ -1,0 +1,343 @@
+{
+  "name": "arcum-terminal",
+  "version": "0.1.0",
+  "production": false,
+  "ssdb_grid_rev": "c2715349e4b3fdcfb517e6e86fd7510bdac91742",
+  "contract": {
+    "minimum": 1,
+    "maximum": 2
+  },
+  "required": [
+    "READ",
+    "MUTATE",
+    "FILTER",
+    "ATOMIC_BATCH"
+  ],
+  "optional": [
+    "INTEGER_RANGE",
+    "PROJECTION_PAGE"
+  ],
+  "commands": [
+    "arcum-operations",
+    "arcum-admin",
+    "arcum-connector",
+    "arcum-connector enroll",
+    "arcum-connector exec",
+    "arcum-connector heartbeat",
+    "arcum-connector facts",
+    "arcum-connector packages",
+    "arcum-connector services",
+    "arcum-connector unit",
+    "arcum-connector pkg",
+    "arcum-connector container",
+    "arcum-connector pty",
+    "arcum-schema describe",
+    "arcum-schema invoices",
+    "arcum-mcp",
+    "arcum-connector enroll-stdin"
+  ],
+  "env": [
+    "ARCUM_SSDB_CONNECTION",
+    "ARCUM_PLATFORM_TOKEN",
+    "ARCUM_OPERATIONS_BIND",
+    "ARCUM_ADMIN_BIND",
+    "ARCUM_FILES_ROOT",
+    "ARCUM_RELEASE_PUBLIC",
+    "ARCUM_INSTALLED",
+    "ARCUM_DEMO_CREDENTIAL_FILE",
+    "ARCUM_MCP_SESSION_TOKEN",
+    "ARCUM_FILE_BROWSER_ROOT",
+    "ARCUM_FILE_BROWSER_WRITE",
+    "ARCUM_FILE_BROWSER_TRASH",
+    "ARCUM_SSDB_NATIVE_SCHEMA_READY"
+  ],
+  "routes": [
+    "/health",
+    "/v1/login",
+    "/v1/tenants",
+    "/v1/servers",
+    "/v1/servers/revoke",
+    "/v1/servers/key",
+    "/v1/users",
+    "/v1/enrollments",
+    "/v1/terminals",
+    "/v1/terminals/touch",
+    "/v1/files/read",
+    "/v1/files/write",
+    "/v1/scripts",
+    "/v1/deployments",
+    "/v1/modules",
+    "/v1/modules/uninstall",
+    "/v1/monitoring",
+    "/v1/monitoring/range",
+    "/v1/pages",
+    "/v1/fleet",
+    "/v1/fleet/approve",
+    "/v1/mcp",
+    "/v1/audit",
+    "/v1/artifacts",
+    "/v1/subscriptions",
+    "/v1/invoices",
+    "/v1/invoices/capture",
+    "/v1/invoices/void",
+    "/v1/stages",
+    "/v1/stages/restore",
+    "/v1/upgrades",
+    "/v1/upgrades/rollback",
+    "/",
+    "/demo.css",
+    "/demo.js",
+    "/v1/demo/login",
+    "/v1/session",
+    "/v1/user/audit",
+    "/v1/user/servers",
+    "/v1/user/servers/{id}/health",
+    "/v1/user/enrollment",
+    "/v1/user/file-browser/list",
+    "/v1/user/file-browser/read",
+    "/v1/user/invoices",
+    "/v1/user/session/revoke",
+    "/v1/user/servers/revoke",
+    "/v1/user/file-browser/create",
+    "/v1/user/file-browser/mkdir",
+    "/v1/user/file-browser/trash",
+    "/v1/user/file-browser/restore",
+    "/v1/user/jobs"
+  ],
+  "not_implemented": [
+    "remote PTY",
+    "package install or removal",
+    "service start or stop",
+    "container worker",
+    "oauth",
+    "payment capture",
+    "ubuntu qualification"
+  ],
+  "mcp": {
+    "transport": "stdio",
+    "protocol": "2025-11-25",
+    "tools": [
+      "list_servers",
+      "get_server_status"
+    ],
+    "read_only": true
+  },
+  "demo": {
+    "panel": "Operations",
+    "role": "TenantViewer",
+    "enabled_by_default": false
+  },
+  "user_panel": {
+    "panel": "Operations",
+    "authentication": "existing expiring tenant bearer",
+    "owner_routes": [
+      "GET /v1/user/audit",
+      "POST /v1/user/servers",
+      "GET /v1/user/servers/{id}/health",
+      "POST /v1/user/enrollment",
+      "POST /v1/user/file-browser/list",
+      "POST /v1/user/file-browser/read",
+      "GET /v1/user/invoices",
+      "POST /v1/user/servers/revoke",
+      "POST /v1/user/file-browser/create",
+      "POST /v1/user/file-browser/mkdir",
+      "POST /v1/user/file-browser/trash",
+      "POST /v1/user/file-browser/restore",
+      "GET /v1/user/jobs"
+    ],
+    "registration_capability": "inventory.read",
+    "enrollment": {
+      "scope": "new connector in the caller tenant",
+      "capability": "inventory.read",
+      "existing_server_binding": false
+    },
+    "current_session_revoke": "POST /v1/user/session/revoke; no shared demo session"
+  },
+  "inventory_telemetry": {
+    "version": 1,
+    "verifier_only": true,
+    "live_intake": false
+  },
+  "semi_switch_mapper": {
+    "checkpoint": "MAP-002",
+    "state": "additive lab library; no application cutover",
+    "enabled_target": "PRIVATE/PROTECTED tenant registration only",
+    "native_profile": "private",
+    "projections": [
+      "id",
+      "name",
+      "revoked"
+    ],
+    "unsupported_profiles_gated": true,
+    "native_read_only_credential": false,
+    "native_reference": false,
+    "application_routes_migrated": false,
+    "live_test_ubuntu": [
+      "24.04",
+      "26.04"
+    ],
+    "engine_pin_unchanged": true
+  },
+  "target_product_model": {
+    "checkpoint": "MAP-011",
+    "implemented": false,
+    "vocabulary": {
+      "tenant": "Ship",
+      "dashboard": "Bridge",
+      "primary_owner": "Master",
+      "delegated_member": "Pilot"
+    },
+    "account_to_ships": "many-to-many through versioned memberships",
+    "primary_master": "one active per Ship (target invariant)",
+    "server_groups": "Ship-owned custom groups and assignments",
+    "server_labels": "Ship-owned custom labels and assignments; no implicit authority",
+    "libssdb": "one common SDK with scoped sessions",
+    "legacy_api_unchanged": true,
+    "architecture": "docs/ARCHITECTURE.md",
+    "mapper": "docs/SEMI-SWITCH-MAPPER.md",
+    "builder_baseline": "docs/reference/architecture-baseline.json",
+    "active_continuation": "checkpoints/LATEST.md",
+    "historical_design_authoritative": false,
+    "inventory": {
+      "implemented": false,
+      "server_is_resource_type": true,
+      "extensible_adapters": true,
+      "typed_relations": true,
+      "draggable_layout": true
+    },
+    "marketplace": {
+      "implemented": false,
+      "rental_terms": [
+        "hourly",
+        "monthly"
+      ],
+      "live_paid_actions_enabled": false,
+      "provider_allocation": true,
+      "explicit_spending_authority": true
+    },
+    "domain_validators": {
+      "ship_memberships": true,
+      "typed_inventory": true,
+      "trusted_complete_snapshots_required": true,
+      "persistent": false,
+      "runtime_wired": false,
+      "tests": {
+        "ubuntu_24_04": {
+          "passed": 19,
+          "failed": 0,
+          "exit_code": 0
+        },
+        "ubuntu_26_04": {
+          "passed": 19,
+          "failed": 0,
+          "doc_test_summary": true,
+          "exit_code": 0
+        }
+      }
+    },
+    "security_preflight": {
+      "implemented": true,
+      "trusted_snapshots_required": true,
+      "explicit_action_grants": true,
+      "physical_alias_guard": true,
+      "persistent": false,
+      "runtime_wired": false,
+      "exact_execution_lease": false,
+      "paid_operations_enabled": false,
+      "transfer_enabled": false,
+      "tests": {
+        "ubuntu_24_04": {
+          "domain": 23,
+          "store": 8,
+          "native_registration": 1,
+          "exit_code": 0
+        },
+        "ubuntu_26_04": "pending at checkpoint; trailing newline difference in transferred source"
+      }
+    },
+    "native_lifecycle": {
+      "engine_revision": "c2715349e4b3fdcfb517e6e86fd7510bdac91742",
+      "engine_owned": true,
+      "critical_default": "SEALED",
+      "critical_immediate_verified_reseal": true,
+      "critical_auto_unseal": false,
+      "critical_hibernate": false,
+      "hibernate_retains_usable_secrets": false,
+      "public_wakes_private_origin": false,
+      "uncertain_closure": "QUARANTINED",
+      "recovery_requires_explicit_authority": true,
+      "ordinary_vault_access": false,
+      "terminal_critical_activation_enabled": false,
+      "terminal_rack_key_access": false,
+      "conceptual_contract": true,
+      "terminal_runtime_changed": false,
+      "intelligence_default": "CODE_ONLY",
+      "droid_core_default": "DISABLED",
+      "ai_required": false,
+      "r2d2_required": false,
+      "r2d2_integration_enabled": false,
+      "advice_can_override_denial": false
+    },
+    "mapping_reference": {
+      "document": "docs/reference/INVENTORY-MAPPING.md",
+      "registry": "docs/reference/inventory-mapping.json",
+      "version": 3,
+      "target_not_deployed": true,
+      "stable_ids": true
+    },
+    "management_model": {
+      "default_mode": "READY",
+      "policy_modes": [
+        "READY",
+        "LOCKED",
+        "MAINTENANCE"
+      ],
+      "active_is_operation_state": true,
+      "ready_grants_authority": false,
+      "mcp_independent_identity": true,
+      "mcp_per_ship_delegation": true,
+      "mcp_revalidate_each_call": true,
+      "mcp_common_grants": true,
+      "mcp_direct_database": false,
+      "mcp_raw_credentials": false,
+      "connector_preferred": true,
+      "ssh_fallback_qualified_only": true,
+      "critical_default": "SEALED",
+      "critical_activation_enabled": false,
+      "live_paid_operations_enabled": false,
+      "persistent_privileged_lease": false,
+      "runtime_wired": false
+    },
+    "marketplace_integrity_model": {
+      "provider_is_optional_ship_role": true,
+      "underlying_resource_single_owner": true,
+      "rental_transfers_ownership": false,
+      "admin_owns_all_ship_data": false,
+      "admin_blanket_ship_access": false,
+      "verification_independent": true,
+      "provider_self_report_authoritative": false,
+      "customer_can_edit_meter": false,
+      "unknown_is_verified_delivery": false,
+      "idle_reserved_capacity_billable_by_contract": true,
+      "immutable_contract_and_price": true,
+      "balanced_ledger_required": true,
+      "posted_entries_mutable": false,
+      "cross_rack_atomicity_assumed": false,
+      "independent_settlement_review": true,
+      "ai_only_financial_sanction": false,
+      "live_charges_or_payouts_enabled": false,
+      "runtime_wired": false,
+      "admin_modules": [
+        "Ship Manager",
+        "Provider Manager",
+        "Verification",
+        "Anti-Cheat",
+        "Metering",
+        "Billing",
+        "Settlement",
+        "Disputes",
+        "Audit"
+      ]
+    }
+  }
+}

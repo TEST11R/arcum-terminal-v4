@@ -1,0 +1,33 @@
+# Current builder handoff
+
+Start on the latest main revision, not a cached branch or a historical checkpoint. Follow [AGENTS.md](../AGENTS.md) and the single [current checkpoint](../checkpoints/LATEST.md). The sole architecture is [Ship and Bridge](ARCHITECTURE.md), [Semi-Switch Mapper](SEMI-SWITCH-MAPPER.md) and [Bridge workspace](OPERATIONS-WORKSPACE.md). The [machine-readable baseline](reference/architecture-baseline.json) is normative for document routing.
+
+## Execution priority
+
+1. Native account identity and independent Ship memberships (one primary Master per Ship; scoped Pilots). Preserve stable IDs, do not guess account links.
+2. Ship-owned groups, labels and validated assignment edges; explicit grants, not implicit authority.
+3. Trusted per-scope RACK provisioning/custody, fenced migration with deterministic digest reconciliation, then common authority across Bridge, MCP, modules and connector gateway.
+4. Enrollment replacement, short-lived signed activation leases, actual remote PTY and file/package/service/container workers, and remaining MAP-01–12 acceptance gates.
+
+Engine pin: c2715349e4b3fdcfb517e6e86fd7510bdac91742. Use native Rust through common libssdb, no engine crate links or other databases. Keep lab work under /mnt/arcum-lab, verify the mount, qualify Ubuntu 24.04 and 26.04. No GitHub Actions. Run cargo test --workspace, sh scripts/verify-docs.sh, and appropriate live engine and host tests. Preserve logs and exact action paths.
+
+The 14-table runtime is legacy compatibility only, not a template for new product architecture. Existing fixture provisioning and public routes are documented in [developer reference](DEVELOPER-REFERENCE.md). Unsupported SSDB profiles remain gated. No runtime migration has occurred, no release or remote parity claim.
+
+MAP-005: implement universal resource identity and adapters with account/Ship migration; migrate servers as one resource type. Then relations, groups, labels, layout and Marketplace quote/order/allocation/metering behind INV/MKT gates. No live spend without explicit authority and qualification.
+
+MAP-006: use the new arcum-domain ship and inventory validators as the additive starting point for qualified persistent membership/resource adapters. Do not accept request-supplied authority snapshots. Reconcile other branch changes against current main instead of merging outdated documents or shared-RACK authority. Keep Marketplace disabled pending MKT gates.
+
+MAP-007: persist current Ship authority and resource records through independent native RACK routes; integrate the offline route registry and preliminary safety checks only after trusted current snapshot acquisition. Build exact operation leases and qualified group mutation before enabling remote or paid operations. Do not mistake preliminary Manage admission for permission to execute.
+
+MAP-008: preserve the native DROID/SWITCH lifecycle, sealed CRITICAL by default, qualified separate custody, immediate verified reseal and quarantine/recovery. Do not implement a substitute Terminal state machine or enable VAULT by changing ordinary routes. Continue MAP-007 persistent authority work against canonical Mapper, with MAP-10 qualification still open.
+
+Preserve CODE_ONLY native default; DROID CORE and future R2D2 Nano Droid integration are optional and off. Do not require an inference backend or allow an agent to replace GUARDIAN/SWITCH enforcement.
+
+
+MAP-009: start persistence from [mapping IDs](reference/INVENTORY-MAPPING.md#target-table-map), not guessed tables. Preserve [legacy mappings](reference/INVENTORY-MAPPING.md#legacy-table-map); qualify concrete native schema before migration.
+
+
+MAP-010: implement scoped persistent authority first; then MCP identity/delegation, typed common tools, operating-mode fencing, exact leases and connector binding. Test MCP-01–06 alongside prior gates; no live paid or secret operations.
+
+
+MAP-011: keep platform modules distinct from Bridge. Build qualified persistent scope, common authority and leases first; then provider capacity, independent meter, immutable accounting, settlement sandbox and FIN-01–08. No paid operations until qualified.

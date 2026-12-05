@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/arcum-domain",
+    "crates/arcum-store",
+    "crates/arcum-control",
+    "crates/arcum-connector",
+    "crates/arcum-updater",
+    "crates/arcum-fleet",
+]
+
+[workspace.package]
+edition = "2021"
+license = "UNLICENSED"
+publish = false
+rust-version = "1.89"
+
+[workspace.dependencies]
+# Official client only. Pinned to c271534 (contract v2 pages and named
+# nullable migrations). The engine is a separate process; this workspace
+# does not link ssdb-reception, ssdb-storage, or ssdb-authority.
+libssdb = { git = "https://github.com/TEST11R/ssdb-grid", rev = "c2715349e4b3fdcfb517e6e86fd7510bdac91742", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+sha2 = "0.10"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand = "0.8"
+hex = "0.4"
+uuid = { version = "1", features = ["v4", "serde"] }
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }

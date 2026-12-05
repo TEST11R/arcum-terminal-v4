@@ -1,0 +1,296 @@
+# Developer reference
+
+**Compatibility boundary:** Current commands, routes and schema names below describe the existing runtime. The canonical target product model is [Ship and Bridge](ARCHITECTURE.md): one account, multiple Ship memberships, Master/Pilot roles, custom groups and labels. Do not mistake legacy tenant roles for the new membership model. No runtime rename or migration is included in MAP-003/004. Use the [current handoff](CONTINUATION-HANDOFF.md) for new development; this reference records compatibility, not a competing design.
+
+Laboratory line 0.1.0. Not a production release. Pinned engine
+`c2715349e4b3fdcfb517e6e86fd7510bdac91742`. Terms are in
+[GLOSSARY.md](GLOSSARY.md). Compatibility is
+[versions/0.1.0.md](versions/0.1.0.md).
+
+Machine-readable copy: [reference/public-surface.json](reference/public-surface.json).
+`sh scripts/verify-docs.sh` checks this file against that pin.
+
+## Processes
+
+| Binary | Role |
+|---|---|
+| `arcum-operations` | Tenant panel. `ARCUM_OPERATIONS_BIND` or `127.0.0.1:8080`. |
+| `arcum-admin` | Platform panel. `ARCUM_ADMIN_BIND` or `127.0.0.1:8081`. |
+| `arcum-connector` | Enrollment, one leased program, a local PTY exchange, heartbeat, and host counts. |
+
+`ARCUM_SSDB_CONNECTION` is the connection file. Unset means `/v1` mutations return 503. The file may come from a dedicated deployment or one application on a shared engine. `ARCUM_PLATFORM_TOKEN` is the platform login secret and is not written. `ARCUM_FILES_ROOT` is the local file root. `ARCUM_RELEASE_PUBLIC` is a 32-byte hex key. `ARCUM_INSTALLED` defaults to `0.1.0`.
+
+Legacy disposable fixture provisioning only (not the Ship-scoped target layout):
+
+```text
+ssdb init DIR
+ssdb enroll DIR arcum-terminal private wake_window_ms=60000 wake_maximum=1000 records=4096 request_bytes=16384 output_bytes=65536
+ssdb table DIR arcum-terminal create NAME SPEC...
+ssdb serve DIR
+```
+
+Create every table in `arcum_store::TABLES` before `Directory::open`. Restating the same wake values is a no-op. A different wake value is refused. `ssdb migrate DIR APP TABLE ?SPEC` adds nullable columns. `ssdb migrate DIR APP abort` rolls back only an open migration. A finished migration stays; recovery is backup and restore. Stop `serve` before backup, restore, migrate, or table create.
+
+## Already migrated native installations
+
+`ARCUM_SSDB_NATIVE_SCHEMA_READY=1` opens the pinned native catalog without
+rerunning the legacy-book migration at every process start. Enable it only
+on a fresh native installation or after a known successful legacy migration.
+Omit it (or set `0`) to preserve automatic migration. Other values fail
+closed. This mode validates native schema bindings before binding the
+listener; it does not grant permissions, change the store's read/write API,
+or prove after-start SSDB availability. Qualify an authenticated read and
+mutation through the candidate before any live promotion.
+
+## Store
+
+`Directory` uses frozen v1 for read, locate, update, remove, match, and commit. Commit is at most 16 changes on one table. Cross-table `put_many` is several commits.
+
+Match is not a page. `list` and `list_capped` return every match or `StoreError::Limit`. The earlier in-process JSON page chain is not a storage format and is not a fallback.
+
+`project_page` is the contract v2 projection page in row order. It is not a tenant filter. A full page can set `next_after` when that row was the last one; the next page may be empty.
+
+`integer_page` is the contract v2 integer page on a durable integer index. Text fields are refused before the call. A missing index is `Limit` and is not replaced by a scan. Rows from other tenants are dropped after the index read, so a page can be shorter than `limit`. `more` and `after` follow the index, not the visible subset.
+
+Opening a vault connection returns `StoreError::Vault` before a socket is opened.
+
+## Connector
+
+```text
+arcum-connector
+arcum-connector enroll TOKEN PUBLIC_KEY_HEX [CAP...]
+arcum-connector enroll-stdin PUBLIC_KEY_HEX [CAP...] < PROTECTED_TICKET_FILE
+arcum-connector exec SERVER_ID PROGRAM [ARG...]
+arcum-connector heartbeat SERVER_ID
+arcum-connector facts SERVER_ID
+arcum-connector packages SERVER_ID
+arcum-connector services SERVER_ID
+arcum-connector pty SERVER_ID PROGRAM [ARG...] -- TEXT
+```
+
+`exec` runs one program on the agent host while a live terminal job exists. `pty` writes TEXT to one local program and reads it back. Shell interpreters are refused. The response field `remote` is false. `facts` stores `uptime` and `mem_available` from `/proc`. `packages` counts `dpkg-query -W` lines and does not install or remove. `services` counts `*.service` files and does not start or stop a unit. `heartbeat` inserts one monitoring row. A revoked server is rejected.
+
+## Invoices and staged files
+
+`POST /v1/invoices` creates status `open`. `POST /v1/invoices/capture` returns 503 `provider` and does not change the row. `POST /v1/invoices/void` sets `void`. There is no paid status.
+
+`POST /v1/stages` checks the release signature, copies the current file to `name.arcum-prev`, and writes the payload. `process_replaced` is false. `POST /v1/stages/restore` copies the previous bytes back. The file and the audit row are not one commit. `/v1/upgrades` is still a journal: `applied` is false, and its rollback does not restore bytes.
+
+## HTTP
+
+Panels do not share sessions. Routes are listed in `public-surface.json`.
+
+| Route | Effect | Limit |
+|---|---|---|
+| `POST /v1/login` | Platform session from `ARCUM_PLATFORM_TOKEN`. | Token is not stored. |
+| `POST /v1/tenants` | Tenant, owner, session, audit. | Platform only. |
+| `POST /v1/servers` | One server in the caller tenant. | Known capabilities only. |
+| `POST /v1/servers/revoke` | Sets `revoked`. | Does not delete the row. |
+| `POST /v1/servers/key` | Replaces the public key. | Refuses a revoked server. |
+| `POST /v1/monitoring/range` | Integer page on `at`, then tenant filter. | `filtered_after_index` is true. |
+| `POST /v1/pages` | Projection page. | Platform only. `tenant_filter` is false. |
+| `POST /v1/terminals` | Job lease. | 8h, 30m idle, 32 open. Not a PTY. |
+| `POST /v1/files/read` and `write` | Files under `ARCUM_FILES_ROOT`. | Relative paths. `..` is rejected. |
+| `POST /v1/deployments` | Checks capability and writes `queued`. | `executed` is false. |
+| `POST /v1/upgrades` | Signature and optional file-root copy. | `applied` is false. |
+| `POST /v1/upgrades/rollback` | Journal state only. | `restored` is false. |
+| `POST /v1/mcp` | Tenant methods `list_servers` and `get_server_status`. | Not a socket. |
+
+## Errors
+
+| Store | HTTP |
+|---|---|
+| Missing connection or engine | 503 `ssdb-unavailable` |
+| Missing row | 404 |
+| Tenant mismatch | 403 `tenant.boundary` |
+| Match or page limit | 413 `limit` |
+| Vault | 503 |
+
+A conflict on a projection page is 503. The wire does not distinguish conflict from a refused index.
+
+## What this line does not do
+
+Interactive remote PTY, package and container workers, OAuth, payment capture, a second database, and in-place downgrade of a finished column migration.
+
+## Browser panels and demo credential
+
+Operations and Administration serve separate pages at `/`, with local assets at `/demo.js` and `/demo.css`. Operations accepts existing, expiring tenant access tokens. Paste the token into the sign-in form; the browser keeps it in memory rather than in browser storage or in a URL. A page sign-out drops the credential locally and does not revoke the underlying session. The Administration page remains read-only and separate.
+
+| Operations route | Behavior |
+|---|---|
+| `GET /v1/session` | Authenticate the stored bearer and return its tenant ID, role, and expiry in Unix seconds. Operations only. |
+| `GET /v1/servers` | List this tenant's registered servers. A record does not prove a connected agent or host reachability. |
+| `POST /v1/user/servers` | Tenant owners register a name only, with a fixed `inventory.read` grant. Unknown fields are refused. |
+| `GET /v1/user/audit` | Tenant owners read this tenant's audit records through the existing store. |
+| `GET /v1/user/servers/{id}/health` | Tenant owners inspect an active inventory-enabled server's recent persisted heartbeat and host samples. This is not a reachability test. |
+| `POST /v1/user/enrollment` | Tenant owners request an expiring, audited, inventory-only ticket for a new connector. Send exactly `{}`. It does not attach to a registered row. |
+| `POST /v1/demo/login` | Optional shared read-only demo. |
+
+If publishing behind HTTPS, allowlist only the Operations page, its assets, health, and the exact method and path pairs above. Keep the broader internal `POST /v1/servers`, the general audit endpoint, all other APIs, and Administration private. Private operators can provision a dedicated tenant owner through the existing Administration API. The viewer demo never inherits the owner token or permissions. This is not OAuth, remote terminal execution, or a package/service/container manager.
+
+To enable demo access, set `ARCUM_DEMO_CREDENTIAL_FILE` for the Operations process to an absolute physical 0400/0600 file in a protected directory. The JSON fields are `username`, `password_sha256` (lowercase hex SHA-256 of a random 32-byte hex password), `tenant_id`, and `viewer_token` (an existing, expiring tenant viewer bearer). The configured viewer is revalidated against the native store before successful login; audit failure prevents disclosure. Keep this file out of the repository. Shared login is rate-limited, is not MFA or OAuth, and never accepts a platform role. Preserve TLS and a network allowlist. Restart Operations with a renewed file before token expiry; do not provision a demo tenant with real host or customer data.
+
+## Recorded health and connector enrollment
+
+A server record alone does not show connection or reachability. Health reports `recent`,
+`stale`, or `unknown` using observed samples; a heartbeat is recent at up to 120 seconds.
+The scan is bounded to the previous 15 minutes. Missing samples or an incomplete page scan
+remain unknown. Legacy monitoring rows do not attest to the producer's identity.
+
+Browser enrollment issues only `inventory.read`. The existing private connector CLI and
+pin-compatible SSDB connection redeem it as a new record; this does not enroll a remote VPS
+from the browser, expose the SSDB socket, or transport SSH keys. The claim compares the exact
+observed enrollment row and native version and is never retried over a changed record.
+SSDB has no cross-table atomic commit. If enrollment is interrupted after claim, the ticket
+stays spent even if there is no server record; inspect before issuing another ticket. Older
+connector builds do not implement this claim check and must not consume newly published
+browser tickets. Use `enroll-stdin` with a protected input file or pipe to keep new tickets out of shell history and process arguments.
+
+## Read-only tenant files
+
+Set `ARCUM_FILE_BROWSER_ROOT` for Operations only to a private, service-owned
+physical directory. Each authorized tenant gets one service-owned subdirectory
+named by its lowercase UUID. The default is disabled. Never use the legacy
+file root, a host root, a credentials directory, or a shared home directory.
+
+`POST /v1/user/file-browser/list` accepts `{"path":""}` for a tenant root or
+a relative directory. It returns at most 128 entries and a truncation marker.
+`POST /v1/user/file-browser/read` accepts `{"path":"relative/name"}`, returning
+at most 64 KiB as `content_hex` plus the byte count. The browser previews UTF-8
+text on explicit request. Kernel-relative directory handles deny links and
+mount crossings. Only successful reads and listings are returned, and only
+after a tenant audit record with an opaque ID commits. These read endpoints cannot write, upload, delete, execute, or fetch from a remote host.
+
+## Operations workspace
+
+See [Operations workspace](OPERATIONS-WORKSPACE.md) for the original
+responsive, task-focused dashboard. Browser navigation does not grant
+capabilities: it groups existing scoped workflows and loads details only
+when requested. Session tokens are never written to browser storage.
+
+`GET /v1/user/jobs` returns at most 32 recorded jobs for a real Operations
+tenant owner, with `id`, an optional validated same-tenant `server_id`,
+known `kind` and `state`, and nullable Unix-second timestamps. Unknown
+legacy rows are omitted and the native limit fails closed. The route does
+not give out commands, arguments, output or approval material, and cannot
+create, dispatch, claim, cancel or execute jobs. A stored record does not
+prove current execution.
+
+## Tenant file creation, lifecycle controls, and invoice history
+
+Operations accepts create-only uploads through
+`POST /v1/user/file-browser/create`, strictly `{path,content_hex}`, at most
+64 KiB decoded, and single empty folders through `POST /v1/user/file-browser/mkdir`
+with `{path}`. Existing entries are not overwritten. This is an opt-in
+local tenant workspace, separated from the legacy file root and disabled
+unless `ARCUM_FILE_BROWSER_WRITE=1` is set. The service checks up to a 256-entry
+tenant limit, a 16 MiB total size limit and a 16-component depth limit while
+holding the tenant directory lock. Unsupported filesystem operations fail
+closed. No remote browse, host file edit, overwrite, deletion, or execution.
+An intent audit precedes publication; completion is recorded after filesystem
+sync. If the response reports an uncertain outcome, check the file listing
+and opaque audit intent before retrying.
+
+`POST /v1/user/session/revoke` has an empty body and affects the verified
+current tenant session only. It rejects the configured shared demo and
+platform sessions. Ordinary Disconnect only drops the in-memory browser token.
+Revocation verifies the exact original native row and requires its version
+on deletion. It does not cancel work already authorized. A confirmed revoke
+may separately report `audit_recorded: false` if the final audit write fails.
+
+`POST /v1/user/servers/revoke` accepts only `{id}`. It revokes tenant connector
+authorization, not the operating system or host. Server revocation and private
+key rotation compare the exact originally authorized native record and version.
+On conflict, reread the server before retrying. `audit_recorded` reflects
+completion evidence, separate from the confirmed native server state.
+
+Health may display stored package counts and stored service-unit file counts,
+only when the server still permits those observations. These are not available
+packages, running processes, or management controls.
+
+`GET /v1/user/invoices` returns up to 64 invoices for the tenant owner only.
+Amount and due are exact stored decimal integers with no implied currency or
+unit; allowed states are open and void. If the bound overflows, the request
+returns `limit`, not a partial or cross-tenant page. No payment provider or
+payment capture is exposed.
+
+## Reversible tenant trash
+
+`POST /v1/user/file-browser/trash` accepts exactly `{path}` for a regular file.
+`POST /v1/user/file-browser/restore` accepts its exact `{receipt:{id,path}}`.
+Both require a regular tenant owner and opt-in `ARCUM_FILE_BROWSER_TRASH=1`.
+Each private tenant root must contain its own pre-provisioned service-owned
+0700 `.arcum-trash` directory. Keep the receipt; there is no browser trash
+listing or purge. Restore only the original path and never replace it.
+Both operations share the create quota lock, use same-filesystem no-replace
+moves and sync both directories before completing the audit. An uncertain
+response is not a success receipt. Inspect the workspace and keep any
+associated recovery receipt; do not blindly repeat the request. This is
+not remote host file access or permanent deletion.
+
+## Inventory timestamp and signing primitives
+
+`arcum_domain::inventory_telemetry` checks a canonical, short-lived Ed25519
+sample against a trusted server, tenant, key epoch, inventory capability
+policy, and exact next sequence. Verification does not consume the sequence.
+A later intake must atomically persist both observation and cursor under
+current authorization. No intake endpoint, key provisioning, independent
+connector stream, or public listener is included.
+
+## Disposable signed handover rehearsal
+
+The `operations_handover_lab` example in `arcum-updater` takes an empty
+private scratch directory and two trusted distinct Operations binary paths
+and SHA-256 pins. It uses a fixture signing key only. It launches real
+temporary loopback processes without an SSDB connection to check signature
+denial, failed candidate start, candidate health, and exact prior bytes
+launched before retiring the candidate. It is not a production upgrade,
+database-ready probe, real ingress cutover, or database migration.
+
+## Read-only MCP
+
+Use `arcum-mcp` with `ARCUM_SSDB_CONNECTION` and an existing tenant bearer in `ARCUM_MCP_SESSION_TOKEN`. This subprocess uses newline-framed JSON-RPC stdio, protocol revision 2025-11-25. It exposes only tenant `list_servers` (64-record bounded match, not a page) and `get_server_status` (registration state, not a reachability probe). Requests revalidate the bearer. There is no listening socket, shell, job, write, or platform tool. The read-only startup path does not migrate legacy records. The previous private HTTP adapter remains for existing callers. See the [MCP transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
+
+## Schema maintenance
+
+`arcum-schema describe` prints the private enrollment policy and all schema table definitions as JSON without opening the engine or writing data. For an existing pre-invoice private deployment, stop that deployment's `ssdb serve` under a maintenance window and take a native backup. Then invoke `arcum-schema invoices ABSOLUTE_SSDB_BINARY ENGINE_DIR` with the trusted binary built at the pinned revision. It refuses inappropriate profiles, missing predecessor tables, and an active socket. Compatible repeat runs are no-ops. A successful offline DDL can advance a shared engine policy epoch; it does not claim uninterrupted unrelated applications. The client catalog confirms name, width and publication metadata, not same-width column type attestation. Resume serving and verify data and application health. A committed DDL is not undone by restarting the old binary.
+
+## Session and staged files
+
+Bearer expiry is exclusive; absent/invalid expiry or unavailable wall clock fails closed. Stage and restore use atomic file replacement in a trusted, exclusively managed directory. A retained rollback blocks a second stage. Restore preserves rollback bytes for retry; retire the retained rollback deliberately before another stage. An uncertain durability error means inspect the filesystem and recover before retrying. This is not process handover, a running upgrade, or backup/restore of the database.
+
+### MAP-002 scoped mapper (additive lab library)
+
+`arcum_store::mapper` exports Visibility, Protection, Purpose, ScopeKey, RecordRef, RackIdentity, RackRoute, TenantMapper and Registration. Only the tenant-authority PRIVATE/PROTECTED registration target is admitted. The native PRIVATE connection must have the expected building/flat/principal/epoch/policy epoch, exact records + servers catalog, and pinned record/request/output limits. Scope keys and connection paths originate in trusted provisioning, not request bodies. The mapper returns ID/name/revoked and has no mutation/activation API. Existing application routes are unchanged; no native read-only credential or complete tenant custody claim. See [MAP-002 laboratory evidence](../checkpoints/evidence/MAP-002/).
+
+## MAP-005 target design compatibility
+
+Universal Inventory replaces the server-only target abstraction, not the existing physical schema. Resource adapters, layout, acquisition orders, allocations and usage models are specified in canonical architecture. Existing server IDs and legacy routes remain; no provider/payment APIs or migration.
+
+## MAP-006 additive domain validators
+
+`arcum_domain::ship` exports ShipRole, ShipMembership, ShipMemberships, ShipContext and ShipError. Validate a complete authoritative per-Ship snapshot with a nonzero policy revision, unique membership IDs, unique active User memberships, exactly one active Master and no foreign rows. Select a context only for an already authenticated User. Revalidate against current authoritative snapshot (Ship, active user, role, membership ID/revision and policy revision); require_master is restricted to a current primary Master. Selection is not authentication and grants no resource operations.
+
+`arcum_domain::inventory` exports ResourceType, InventoryResource, ResourceRelation, RelationKind, RelationRule, InventoryError and validate_inventory. The trusted adapter registry supplies versioned types and allowed edge kinds/source/target pairs. Validate complete per-Ship resources and relations, stable IDs, revisions, registered types, scope, edge endpoints, uniqueness and acyclic Hosts/Runs containment (iterative topological traversal). AttachedTo/DependsOn are not containment. This is input/domain validation only, not an adapter execution service, persistent graph, group/label implementation, layout, authentication or authorization. Never expose these as direct untrusted request-body snapshot APIs. Native SSDB remains the persistence target; no in-memory database was introduced.
+
+
+## MAP-007 security preflight
+
+arcum_domain::safety exports Action, GrantTarget, Grant, ResourceState, SafetyError and check_resource_action. This is a preliminary policy decision using trusted current storage snapshots. It is not authentication, an exact capability/lease, a group mutation, a provider order or execution authorization. It refuses expired/revoked/foreign grants, stale membership/policy, read-only management, inactive or expired allocations and all paid/transfer actions. ShipContext::policy_revision exposes the already selected revision.
+
+arcum_store::route_registry::RouteRegistry validates trusted descriptor sets; resolve returns only exact ScopeKey. Only existing PRIVATE/PROTECTED registration purpose admitted at the pinned engine. Duplicate logical scope, physical RACK or principal rejected. The existing TenantMapper remains compatibility code, and direct open is not globally prevented. No persisted authority or credential registry. The extended mapper_live test uses validated routes against actual SSDB.
+
+## MAP-008 native lifecycle compatibility
+
+The canonical Mapper and Architecture now explicitly include the pinned native DROID/SWITCH lifecycle. This is documentation only: no new libssdb capability, RACK key export, native state API, activation command or VAULT route. DESK remains available; CRITICAL is sealed by default by design and the ordinary client refuses VAULT. Do not use a historical marker as current native state. Refer to the pinned engine's conceptual contract and actual qualification evidence separately.
+
+Native CODE_ONLY remains the default. DROID CORE is optional, disabled by default; the pinned advisory backend accepts bounded typed metadata only. No R2D2, AI model, inference, native key or new provider adapter is integrated in Terminal by MAP-008.
+
+
+MAP-009: [anchored mapping reference](reference/INVENTORY-MAPPING.md) distinguishes actual legacy native fields from target logical tables, adapters and per-scope placement. No runtime API or schema change.
+
+
+MAP-010 adds target mapping IDs MAPT-047–055, REL-13–16 and ACT-11–15. Existing read-only MCP stdio and two tools are unchanged; no new remote endpoint, credentials, signer or operating policy API.
+
+
+MAP-011 mapping v3 adds MAPT-056–074 and SCP-12–17; no new native schema, payment route or admin API.

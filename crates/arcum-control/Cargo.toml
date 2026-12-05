@@ -1,0 +1,42 @@
+[package]
+name = "arcum-control"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "arcum-operations"
+path = "src/bin/operations.rs"
+
+[[bin]]
+name = "arcum-admin"
+path = "src/bin/admin.rs"
+
+[dependencies]
+arcum-domain = { path = "../arcum-domain" }
+arcum-fleet = { path = "../arcum-fleet" }
+arcum-store = { path = "../arcum-store" }
+arcum-updater = { path = "../arcum-updater" }
+axum = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }
+tower = { version = "0.5", features = ["util"] }
+hex = { workspace = true }
+rustix = { version = "1.1.6", features = ["fs", "process"] }
+uuid = { workspace = true }
+
+[dev-dependencies]
+arcum-updater = { path = "../arcum-updater" }
+ed25519-dalek = { workspace = true }
+
+[features]
+live = []
+
+[[test]]
+name = "live"
+path = "tests/live.rs"
+required-features = ["live"]

@@ -1,3 +1,42 @@
-# Arcum Terminal V4
+# Arcum Terminal V3
 
-Implementation laboratory. Importing the approved MAP-011 baseline from TEST11R/arcum-terminal-v3. Not a release.
+Native Rust control plane. The behavioral reference is `TEST11R/arcum-terminal-build` at `45b3ef19a44a50637934ae91c4351a8bd1614df7` and is not modified. Persistence is SSDB-GRID through the official `libssdb` client pinned in `SSDB-GRID-REV` (`c2715349e4b3fdcfb517e6e86fd7510bdac91742`). PostgreSQL, SQLite, and SQL are not used. The engine crates are not dependencies.
+
+**New builders: synchronize main and follow [AGENTS.md](AGENTS.md) → [LATEST](checkpoints/LATEST.md) → the canonical Ship/Bridge design.** Older checkpoints are not active instructions.
+
+This tree is an incomplete development line, not a production release. The development policy is [AGENTS.md](AGENTS.md). Ubuntu qualification is [docs/QUALIFICATION-UBUNTU.md](docs/QUALIFICATION-UBUNTU.md) and is not claimed here.
+
+**Canonical architecture:** [Ship and Bridge](docs/ARCHITECTURE.md) and [Semi-Switch Mapper](docs/SEMI-SWITCH-MAPPER.md). One User, multiple Ships, Master/Pilot memberships, custom server groups and labels. One native Rust application and common libssdb integration. MAP-003 is the target design; the current shared-RACK runtime and legacy APIs remain unchanged until qualified migration.
+
+## Existing runtime compatibility commands (not target architecture)
+
+```sh
+cargo test --workspace
+# live tests need a built `ssdb` binary; see scripts/verify-ssdb.sh
+cargo run -p arcum-control --bin arcum-operations
+cargo run -p arcum-control --bin arcum-admin
+cargo run -p arcum-connector
+```
+
+`arcum-operations` binds `ARCUM_OPERATIONS_BIND` or `127.0.0.1:8080`. `arcum-admin` binds `ARCUM_ADMIN_BIND` or `127.0.0.1:8081`. Set `ARCUM_SSDB_CONNECTION` to the connection file from `ssdb enroll` after the native tables exist. Set `ARCUM_PLATFORM_TOKEN` to the platform login secret. Set `ARCUM_FILES_ROOT` to enable file routes. Set `ARCUM_RELEASE_PUBLIC` to the upgrade verify key (64 hex characters). If the connection is unset, `/health` stays up and `/v1/*` mutations return 503. The platform token is not written to the database; session bearers are stored as SHA-256 hashes.
+
+`arcum-connector enroll TOKEN PUBLIC_KEY_HEX [CAP...]` spends a one-time enrollment. `arcum-connector exec SERVER_ID PROGRAM [ARG...]` runs one program on this host when a live terminal lease exists. It does not start a shell.
+
+The enrollment must use the wake and record policy in `arcum_store::ENROLL_POLICY`. Changing `wake_maximum` later is refused by the engine. Observed limits are in [docs/SSDB-GAPS.md](docs/SSDB-GAPS.md).
+
+Each panel serves a read-only browser view at `/`. Demo login is optional and Operations-only; configure it with a separate short-lived tenant viewer, never a platform bearer. See [developer reference](docs/DEVELOPER-REFERENCE.md#browser-panels-and-demo-credential).
+
+For fresh schema inputs run `cargo run -p arcum-store --bin arcum-schema -- describe`. For the supported offline invoice-table upgrade and read-only MCP command, see the same developer reference.
+
+**MAP-005 target:** Universal Inventory, nested typed relationships, draggable organization and Marketplace hourly/monthly rental into a Ship. See canonical architecture and Mapper INV/MKT gates. No live Marketplace or new runtime routes.
+
+Native Semi-Switch design: SSDB-GRID owns DROID/SWITCH and sealed-by-default CRITICAL VAULT. Terminal uses common libssdb and cannot bypass native admission or closure. See canonical Mapper lifecycle; critical activation remains gated.
+
+
+**Developer anchor:** [Inventory and native table mapping](docs/reference/INVENTORY-MAPPING.md) · [machine registry](docs/reference/inventory-mapping.json).
+
+
+MAP-010 target: independent Ship-level MCP delegation, READY mode, connector-first rental connection and sealed critical custody. See docs/reference/INVENTORY-MAPPING.md#mcp-ready-map.
+
+
+MAP-011 target: Administration Ship Manager, Provider Manager, verification, anti-cheat, metering, billing, settlement, disputes and audit; provider is optional Ship role. See docs/reference/INVENTORY-MAPPING.md#marketplace-integrity-map.

@@ -1,0 +1,60 @@
+# Changelog
+
+## Unreleased
+
+- MAP-004: clean active builder baseline, retire 15 previous checkpoint narratives to immutable Git history, retain raw lab evidence and enforce canonical diagrams and one current continuation. Documentation only.
+
+- MAP-003: replace active architecture diagrams with Ship, Bridge, Master and Pilot, multi-Ship memberships and custom server groups/labels. Preserve historical evidence and current API/storage compatibility. Design only.
+
+- Document MAP-001 Semi-Switch mapper design, current mapping inventory, staged migration, and open acceptance gates; no runtime/API change.
+
+- Add explicit native-only startup for already migrated Arcum deployments; preserve default legacy migration behavior.
+
+- Organize authorized Operations workflows by purpose and add bounded, read-only job history.
+
+- Add default-off reversible tenant trash, a detached inventory sample verifier, and a disposable signed process handover rehearsal.
+
+- Add optional create-only tenant files, current-session and connector revocation, stored package and service-unit counts, and read-only tenant invoice history.
+
+- Add audited, bounded read-only preview of explicitly provisioned per-tenant lab files.
+
+- Add tenant-owner recorded server activity and scoped enrollment for new inventory connectors. Protect ticket claims with the native enrollment row version.
+
+- Add regular tenant access-token sign-in, tenant inventory registration with a fixed read-only capability, and tenant-owner audit in Operations. Keep shared demo access read-only and Administration separate.
+
+- Serve separate read-only Operations and Administration browser panels with optional tenant-viewer demo sign-in on Operations.
+- Add tenant-only read-only MCP stdio for server list and status, without opening a network listener.
+- Automate offline invoice-table convergence and publish a fresh-schema descriptor.
+- Reject expired or malformed bearer sessions and atomically stage/restore signed file candidates without overwriting a retained rollback.
+
+- Pin libssdb to SSDB-GRID `c2715349e4b3fdcfb517e6e86fd7510bdac91742`.
+- Negotiate contract v2 for projection pages and durable integer-index pages. Match stays a full filter, not a page.
+- Accept a restated wake pin. Refuse a different one. Add nullable columns with `ssdb migrate` and write nulls for columns the application does not define. Abort only an open migration.
+- Rotate a server key, revoke a server, and record connector heartbeats.
+- Remove the unused in-process JSON page index. Durable pages are the engine's, not a second chain.
+- Record host uptime, available memory, package count, and service-unit count. Do not install packages or start services.
+- Exchange one program on a local PTY. This is not a remote shell. Shell interpreters are refused.
+- Store invoices as open or void. Payment capture stays refused because no provider is configured.
+- Stage a signed file under the file root and restore the previous bytes. The running process is not replaced.
+- Add the permanent documentation policy in `AGENTS.md`.
+
+This is a development checkpoint, not a release.
+
+- MAP-002: native libssdb scoped tenant registration mapper, typed route and locator checks, pinned engine support matrix, direct cross-RACK credential rejection and restart on Ubuntu 24/26; isolated backup/restore. No application cutover.
+
+- MAP-005: Universal Inventory and Marketplace architecture, typed relations, draggable groups, hourly/monthly quote-to-allocation lifecycle and billing/expiry boundaries. Design only.
+
+- MAP-006: additive Ship membership and typed Inventory domain validation; explicit scope/revision/role checks and containment cycle rejection. No persistent or runtime cutover.
+
+- MAP-007: explicit Ship/resource preflight grants, allocation expiry and read-only ceiling; paid/transfer gates; trusted route registry denies physical RACK and principal aliases. Native registration test extended.
+
+- MAP-008: restore native DESK/COMMAND CENTER/GUARDIAN/DROID/SWITCH/RECORDER and sealed-by-default VAULT lifecycle in canonical Terminal architecture; preserve native qualification gates. Documentation only.
+
+
+- MAP-009: anchored Inventory types, table fields, native scope, relationships, authority, lifecycle and legacy migration mapping with machine-readable registry. Documentation only.
+
+
+- MAP-010: canonical Ship MCP delegation, READY operating policy, connector-first rental binding, gated SSH/API credential custody and six open acceptance gates. Mapping registry v2; documentation only.
+
+
+- MAP-011: provider Ship ownership and independent verification, anti-cheat, metering, billing, settlement and Administration modules; mapping v3, eight open FIN gates.

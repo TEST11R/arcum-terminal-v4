@@ -1,0 +1,4 @@
+Unchanged tracked crate files verified against parent: 48
+bdbad0af805065b0ff353868df02a8b588bd2cb20c7df9adbc86c75c022decaa crates/arcum-domain/src/lib.rs
+c38e307468113b80658b2791a2b5243126dc61121a9f941b24c0f38d51753179 crates/arcum-domain/src/ship.rs
+6b4afab187ac8b4216ad61b82750f763ed8905d9c76a8d97192c9920b26aa729 crates/arcum-domain/src/inventory.rs

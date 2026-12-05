@@ -1,0 +1,29 @@
+# Arcum Terminal V3
+
+> Native Rust. One common libssdb integration. Ship, Bridge, Master, Pilot. Not production.
+
+Canonical repo TEST11R/arcum-terminal-v3, current main HEAD. Start here, in order:
+
+- [AGENTS.md](AGENTS.md) — mandatory builder gate
+- [checkpoints/LATEST.md](checkpoints/LATEST.md) — sole continuation
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — canonical product and relationships
+- [docs/SEMI-SWITCH-MAPPER.md](docs/SEMI-SWITCH-MAPPER.md) — canonical routing, authority, migration and MAP acceptance
+- [docs/OPERATIONS-WORKSPACE.md](docs/OPERATIONS-WORKSPACE.md) — canonical Bridge
+- [docs/reference/architecture-baseline.json](docs/reference/architecture-baseline.json) — machine-readable authority
+
+One account has multiple Ship memberships; Master/Pilot are scoped roles. Ship-owned Universal Inventory, extensible resource types, groups and labels, draggable layout, and Marketplace hourly/monthly rentals. Follow INV/MKT gates; no live paid operations. Never use historical checkpoints, stale branches or Python code as architecture. Legacy API identifiers remain until verified migration.
+
+Compatibility and evidence only: [glossary](docs/GLOSSARY.md), [developer reference](docs/DEVELOPER-REFERENCE.md), [public surface](docs/reference/public-surface.json), [versions](docs/versions/0.1.0.md), [engine limits](docs/SSDB-GAPS.md), [parity](docs/PARITY.md). Engine pin c2715349e4b3fdcfb517e6e86fd7510bdac91742. Run sh scripts/verify-docs.sh. Do not claim unsupported runtime functionality.
+
+Native lifecycle is mandatory: DESK / COMMAND CENTER / GUARDIAN / DROID / SWITCH / RECORDER; CRITICAL VAULT SEALED by default, immediate verified reseal, no auto-unseal, uncertain closure quarantine. Do not emulate it in Terminal. See canonical Mapper MAP-10.
+
+CODE_ONLY is default. DROID CORE and future R2D2 management are optional, default off, advice cannot override native denial.
+
+
+Mandatory subordinate reference: docs/reference/INVENTORY-MAPPING.md and docs/reference/inventory-mapping.json. Stable mapping IDs; target tables not deployed.
+
+
+MAP-010: MCP uses common authority, per-Ship delegation, READY default, connector-first binding, sealed critical data. Read MCP-01–06. Design only.
+
+
+MAP-011: provider Ship, independent verification, immutable contract, reservation/delivery/consumption clocks, balanced ledger and separate admin roles. FIN-01–08 open.

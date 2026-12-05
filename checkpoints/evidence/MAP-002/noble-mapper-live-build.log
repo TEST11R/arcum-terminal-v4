@@ -1,0 +1,3 @@
+Compiling arcum-store v0.1.0 (/mnt/arcum-lab/arcum-terminal-v3/map-002/source/crates/arcum-store)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 43.77s
+  Executable tests/mapper_live.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/mapper_live-01c987b736323f03)

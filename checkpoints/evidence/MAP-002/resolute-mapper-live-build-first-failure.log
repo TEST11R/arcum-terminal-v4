@@ -1,0 +1,29 @@
+Compiling arcum-store v0.1.0 (/mnt/arcum-lab/arcum-terminal-v3/map-002/source/crates/arcum-store)
+error[E0308]: mismatched types
+  --> crates/arcum-store/tests/mapper_live.rs:78:9
+   |
+65 | /         s.insert(
+66 | |             *Uuid::new_v4().as_bytes(),
+67 | |             1,
+68 | |             &[
+...  |
+77 | |         .unwrap(),
+   | |_________________- this expression has type `u64`
+78 |           Outcome::Committed(_)
+   |           ^^^^^^^^^^^^^^^^^^^^^ expected `u64`, found `Outcome`
+
+error[E0308]: mismatched types
+   --> crates/arcum-store/tests/mapper_live.rs:169:9
+    |
+159 | /         pub_s
+160 | |             .insert(
+161 | |                 *Uuid::new_v4().as_bytes(),
+162 | |                 1,
+...   |
+168 | |             .unwrap(),
+    | |_____________________- this expression has type `u64`
+169 |           Outcome::Committed(_)
+    |           ^^^^^^^^^^^^^^^^^^^^^ expected `u64`, found `Outcome`
+
+For more information about this error, try `rustc --explain E0308`.
+error: could not compile `arcum-store` (test "mapper_live") due to 2 previous errors

@@ -1,0 +1,11 @@
+PASS runtime and pin: 56 tracked files unchanged
+PASS prior evidence unchanged
+PASS local links and mapping anchors
+inventory_types 9
+target_tables 55
+scope_map 11
+relationships 16
+actions 15
+Legacy tables: 14
+Canonical Mermaid blocks: 21
+Static checks only; graphical rendering and runtime not tested

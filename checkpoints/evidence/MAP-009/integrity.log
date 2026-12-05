@@ -1,0 +1,10 @@
+PASS runtime/pin files match Git parent: 56
+PASS historical evidence unchanged
+PASS local links and mapping anchors
+inventory_types 9
+target_tables 46
+scope_map 11
+relationships 12
+actions 10
+legacy_tables 14
+GitHub graphical rendering not tested; no runtime tests required for docs-only revision

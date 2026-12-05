@@ -1,0 +1,4 @@
+docs/ARCHITECTURE.md 3 Mermaid blocks
+docs/SEMI-SWITCH-MAPPER.md 3 Mermaid blocks
+docs/OPERATIONS-WORKSPACE.md 1 Mermaid blocks
+PASS: 7 diagram blocks, all 12 gates retained, runtime and engine pin unchanged; static documentation checks only, no rendering test

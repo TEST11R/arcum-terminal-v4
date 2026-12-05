@@ -1,0 +1,18 @@
+2026-12-05T04:12:45Z
+srv-23447
+VERSION_ID="26.04"
+2004b07526f0d834b81ca5b1ddb61544b6930bbd9062e469644d3df27f8ec34a  /mnt/arcum-lab/arcum-terminal-v3/cache/engine-target/release/ssdb
+PASS profile public provision
+PASS profile private provision
+PASS profile vault provision
+PASS unsupported profile shared refused
+PASS unsupported profile protected refused
+PASS unsupported profile standard refused
+PASS unsupported profile critical refused
+ssdb: wake policy is pinned at enrollment and cannot be changed
+PASS changed wake pin refused
+ssdb: column spec is invalid
+PASS native reference column refused
+ssdb: remote sharding, replication and regional distribution stay opt-in and are not activated without a signed placement catalog
+PASS GRID refused
+fixture=/mnt/arcum-lab/.map01.2oyRaT

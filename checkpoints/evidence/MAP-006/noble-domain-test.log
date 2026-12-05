@@ -1,0 +1,52 @@
+   Compiling typenum v1.20.1
+   Compiling generic-array v0.14.7
+   Compiling zerocopy v0.8.66
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling getrandom v0.2.17
+   Compiling rand_core v0.6.4
+   Compiling digest v0.10.7
+   Compiling curve25519-dalek v4.1.3
+   Compiling ppv-lite86 v0.2.21
+   Compiling subtle v2.6.1
+   Compiling signature v2.2.0
+   Compiling zeroize v1.8.2
+   Compiling ed25519 v2.2.3
+   Compiling rand_chacha v0.3.1
+   Compiling sha2 v0.10.9
+   Compiling ed25519-dalek v2.2.0
+   Compiling rand v0.8.8
+   Compiling hex v0.4.3
+   Compiling arcum-domain v0.1.0 (/mnt/arcum-lab/arcum-terminal-v3/map-006/source/crates/arcum-domain)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4m 06s
+     Running unittests src/lib.rs (/mnt/arcum-lab/arcum-terminal-v3/map-002/target/debug/deps/arcum_domain-bb9b819bb583e319)
+
+running 19 tests
+test inventory::tests::cycles_and_duplicate_edges_denied ... ok
+test inventory::tests::extensible_types_and_nested_resources ... ok
+test inventory::tests::unknown_type_wrong_scope_and_unqualified_relation_denied ... ok
+test inventory_telemetry::tests::canonical_bytes_are_exact_and_allowlisted_metrics_round_trip ... ok
+test inventory_telemetry::tests::contiguous_replay_policy_returns_exact_persistence_watermark ... ok
+test inventory_telemetry::tests::current_metric_permissions_narrow_authenticated_input ... ok
+test inventory_telemetry::tests::pinned_tenant_server_epoch_and_key_cannot_be_substituted ... ok
+test inventory_telemetry::tests::rejects_future_expired_and_long_lived_samples ... ok
+test inventory_telemetry::tests::signature_binds_value_and_domain_and_rejects_malformed_frames ... ok
+test lifecycle::tests::heartbeat_and_release_order ... ok
+test lifecycle::tests::jobs_cannot_skip_the_lease ... ok
+test lifecycle::tests::model_cannot_publish_native_modules ... ok
+test lifecycle::tests::module_class_gates_the_actor ... ok
+test ship::tests::duplicate_master_membership_and_foreign_rows_denied ... ok
+test ship::tests::one_user_master_twice_pilot_elsewhere ... ok
+test ship::tests::stale_role_policy_revision_and_revocation_denied ... ok
+test tests::connector_signature_and_capability ... ok
+test tests::enrollment_is_single_use_and_tenant_bound ... ok
+test tests::panels_do_not_share_sessions ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+
+   Doc-tests arcum_domain
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

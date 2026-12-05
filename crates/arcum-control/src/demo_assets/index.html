@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Arcum Terminal V3 | {{TITLE}}</title>
+  <link rel="stylesheet" href="/demo.css">
+  <script src="/demo.js" defer></script>
+</head>
+<body data-panel="{{PANEL}}">
+  <main>
+    <header>
+      <p class="eyebrow">ARCUM TERMINAL V3</p>
+      <h1>{{TITLE}}</h1>
+      <p>{{DETAIL}}</p>
+    </header>
+    <section id="sign-in" aria-label="Connection">
+      {{DEMO_LOGIN}}
+      <form id="session-login" method="post">
+        <label for="bearer">Account session token</label>
+        <input id="bearer" type="password" autocomplete="off" required maxlength="256">
+        <button type="submit">Load {{TITLE}}</button>
+      </form>
+    </section>
+    <p id="notice" role="status" aria-live="polite"></p>
+    <section id="dashboard" hidden aria-labelledby="result-heading">
+      <div class="results-header">
+        <h2 id="result-heading">{{HEADING}}</h2>
+        <div>
+          <button id="refresh" type="button">Refresh</button>
+          <button id="disconnect" type="button">Disconnect</button>
+          <button id="revoke-session" type="button" hidden>Revoke this session</button>
+        </div>
+      </div>
+      <p id="session-summary" hidden></p>
+      <div id="inventory-region">
+        <p id="empty" hidden>No records are visible to this session.</p>
+        <div class="table-wrap">
+          <table id="results" hidden>
+            <thead><tr id="columns"></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+      </div>
+      {{OPERATIONS_TOOLS}}
+    </section>
+  </main>
+</body>
+</html>

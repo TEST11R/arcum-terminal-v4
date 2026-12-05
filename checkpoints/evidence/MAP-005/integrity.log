@@ -1,0 +1,6 @@
+PASS: Rust, Cargo, SSDB pin, prior raw evidence unchanged
+PASS: no unresolved Markdown links
+docs/ARCHITECTURE.md 5 Mermaid blocks
+docs/SEMI-SWITCH-MAPPER.md 4 Mermaid blocks
+docs/OPERATIONS-WORKSPACE.md 3 Mermaid blocks
+PASS: diagram block counts and fences; graphical rendering not tested
