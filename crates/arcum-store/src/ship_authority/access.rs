@@ -103,6 +103,85 @@ pub(super) fn decode<T: DeserializeOwned>(
         state.clone(),
     ))
 }
+fn exact_row<T: DeserializeOwned>(
+    mut matches: Vec<libssdb::client::MatchRow>,
+    next_row: u64,
+    id: &str,
+    owner: &str,
+    kind: &str,
+) -> Result<Option<(Stored<T>, u64, String)>, StoreError> {
+    if matches.len() > 1 {
+        return Err(StoreError::Decode);
+    }
+    let Some(m) = matches.pop() else {
+        return Ok(None);
+    };
+    validate_intent_row(m.row, next_row)?;
+    if m.version == 0 {
+        return Err(StoreError::Decode);
+    }
+    let (_, value, revision, state) = decode(&m.values, Some(id), owner, kind)?;
+    Ok(Some((
+        Stored {
+            row: m.row,
+            version: m.version,
+            value,
+        },
+        revision,
+        state,
+    )))
+}
+
+#[cfg(test)]
+mod exact_read_tests {
+    use super::*;
+    use libssdb::client::MatchRow;
+    fn row() -> MatchRow {
+        MatchRow {
+            row: 3,
+            version: 7,
+            values: vec![
+                Scalar::Text("key".into()),
+                Scalar::Text("ship".into()),
+                Scalar::Text("42".into()),
+                Scalar::Text("TEST".into()),
+                Scalar::Text("ACTIVE".into()),
+                Scalar::Integer(2),
+            ],
+        }
+    }
+    fn read(rows: Vec<MatchRow>) -> Result<Option<(Stored<u64>, u64, String)>, StoreError> {
+        exact_row(rows, 5, "key", "ship", "TEST")
+    }
+    #[test]
+    fn exact_match_preserves_native_and_typed_versions() {
+        let (r, rev, state) = read(vec![row()]).unwrap().unwrap();
+        assert_eq!((r.row, r.version, r.value, rev), (3, 7, 42, 2));
+        assert_eq!(state, "ACTIVE");
+        assert!(read(vec![]).unwrap().is_none());
+    }
+    #[test]
+    fn exact_match_refuses_duplicates_stale_addresses_and_mismatched_metadata() {
+        assert!(read(vec![row(), row()]).is_err());
+        for address in [0, 1, 5, 6] {
+            let mut r = row();
+            r.row = address;
+            assert!(read(vec![r]).is_err());
+        }
+        let mut r = row();
+        r.version = 0;
+        assert!(read(vec![r]).is_err());
+        for field in [0, 1, 3] {
+            let mut r = row();
+            r.values[field] = Scalar::Text("other".into());
+            assert!(read(vec![r]).is_err());
+        }
+        let mut r = row();
+        r.values[5] = Scalar::Integer(0);
+        assert!(read(vec![r]).is_err());
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct NativeRows(pub ShipAuthorityReader);
 impl NativeRows {
@@ -119,34 +198,31 @@ impl NativeRows {
             .bind(MEMBERSHIP_TABLE)
             .map_err(|_| StoreError::Contract)?;
         self.0.admit()?;
-        let Some(row) = table
-            .locate(*Uuid::new_v4().as_bytes(), 0, ScalarRef::Text(id))
-            .map_err(engine)?
-        else {
-            return Ok(None);
-        };
-        validate_intent_row(row, snap.next_row)?;
-        self.0.admit()?;
-        let (version, values) = match table
-            .read(*Uuid::new_v4().as_bytes(), row, &[0, 1, 2, 3, 4, 5])
+        // The unique key and projected values are obtained in one native
+        // Match, reducing proof and audit pressure and eliminating a
+        // Locate/Read race. The caller still must recheck its native fence.
+        let matches = match table
+            .submit(
+                *Uuid::new_v4().as_bytes(),
+                &Operation::Match {
+                    columns: &[0, 1, 2, 3, 4, 5],
+                    filter: Filter {
+                        column: 0,
+                        compare: Compare::Equal,
+                        value: ScalarRef::Text(id),
+                    },
+                    limit: 2,
+                },
+            )
             .map_err(engine)?
         {
-            Outcome::Data { version, bytes } if version != 0 => (
-                version,
-                decode_scalars(&bytes).map_err(|_| StoreError::Decode)?,
-            ),
+            Outcome::Missing => Vec::new(),
+            Outcome::Data { bytes, .. } => {
+                decode_matches(&bytes).map_err(|_| StoreError::Decode)?
+            }
             _ => return Err(StoreError::Decode),
         };
-        let (_, value, revision, state) = decode(&values, Some(id), owner, kind)?;
-        Ok(Some((
-            Stored {
-                row,
-                version,
-                value,
-            },
-            revision,
-            state,
-        )))
+        exact_row(matches, snap.next_row, id, owner, kind)
     }
     pub fn list<T: DeserializeOwned>(
         &self,

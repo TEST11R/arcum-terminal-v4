@@ -597,6 +597,7 @@
     "linked_predecessor_revocation": "new linked tokens transition to REVOKED atomically with generation replacement; legacy replay rejected by generation fence",
     "disposable_native_rotation_test_passed": true
   },
+  "native_exact_key_read": {"operation":"bounded Match on unique key","native_requests_per_lookup":1,"max_matches":2,"accept_at_most":1,"fence_recheck_required":true,"schema_or_authority_change":false},
   "native_login_reliability": {
     "get": "/v4/session",
     "post": "/v4/session",
