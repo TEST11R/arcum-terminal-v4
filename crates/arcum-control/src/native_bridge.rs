@@ -59,12 +59,17 @@ pub struct BridgeCatalog {
     pub tools: Vec<ReadTool>,
     pub issuers: Vec<Issuer>,
 }
+struct FileAccess {
+    runtime: Arc<dyn crate::native_files::FileRuntime>,
+    origin: String,
+}
+
 pub struct NativeBridge {
     registry: ShipRuntimeRegistry,
     catalog: BridgeCatalog,
     commercial: Option<ShipCommercial>,
     observations: Option<Arc<crate::native_observation::Hub>>,
-    file_runtime: Option<Arc<dyn crate::native_files::FileRuntime>>,
+    files: Option<FileAccess>,
     install_tokens: Option<(
         arcum_store::ship_authority::enrollment::ShipEnrollmentStore,
         String,
@@ -77,7 +82,7 @@ impl NativeBridge {
             catalog,
             commercial: None,
             observations: None,
-            file_runtime: None,
+            files: None,
             install_tokens: None,
         }
     }
@@ -100,9 +105,18 @@ impl NativeBridge {
         self.install_tokens = Some((store, origin));
         self
     }
-    pub fn with_file_runtime(mut self, runtime: Arc<dyn crate::native_files::FileRuntime>) -> Self {
-        self.file_runtime = Some(runtime);
-        self
+    /// Mount only a separately provisioned FileRuntime at this listener's
+    /// configured HTTPS origin. Enrollment issuance is separate authority.
+    pub fn with_file_runtime(
+        mut self,
+        runtime: Arc<dyn crate::native_files::FileRuntime>,
+        origin: String,
+    ) -> std::io::Result<Self> {
+        if !crate::native_runtime::valid_origin(&origin) {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        self.files = Some(FileAccess { runtime, origin });
+        Ok(self)
     }
     fn catalog(&self) -> Catalog<'_> {
         Catalog {
@@ -394,9 +408,9 @@ async fn workspace(
             file_manager: bool,
         }
         let file_manager = state
-            .file_runtime
+            .files
             .as_ref()
-            .is_some_and(|rt| rt.available(&v.resource))
+            .is_some_and(|files| files.runtime.available(&v.resource))
             && v.tools.iter().any(|t| {
                 crate::native_files::is_file_operation(t.operation)
                     && matches!(
@@ -509,6 +523,11 @@ struct FileBody {
     #[serde(default)]
     payload: Vec<u8>,
 }
+fn same_file_origin(headers: &HeaderMap, expected: &str) -> bool {
+    let mut origins = headers.get_all(header::ORIGIN).iter();
+    origins.next().and_then(|v| v.to_str().ok()) == Some(expected) && origins.next().is_none()
+}
+
 async fn files(
     State(s): State<Arc<NativeBridge>>,
     auth: Option<Extension<VerifiedAccount>>,
@@ -516,20 +535,11 @@ async fn files(
     Json(q): Json<FileBody>,
 ) -> Result<Response, StatusCode> {
     let a = account(auth)?;
-    let (_, origin) = s
-        .install_tokens
-        .as_ref()
-        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    let mut origins = headers.get_all(header::ORIGIN).iter();
-    if origins.next().and_then(|v| v.to_str().ok()) != Some(origin.as_str())
-        || origins.next().is_some()
-    {
+    let mount = s.files.as_ref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    if !same_file_origin(&headers, &mount.origin) {
         return Err(StatusCode::FORBIDDEN);
     }
-    let rt = s
-        .file_runtime
-        .clone()
-        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let rt = mount.runtime.clone();
     let result = tokio::task::spawn_blocking(move || {
         let ctx = s.registry.select_member(a.user).map_err(status)?;
         let n = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
@@ -599,4 +609,31 @@ async fn files(
     .await
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
     Ok(private(serde_json::json!({"bytes":result})))
+}
+
+#[cfg(test)]
+#[test]
+fn file_runtime_origin_is_exact_and_single() {
+    use axum::http::HeaderValue;
+    let expected = "https://lab.example:8443";
+    assert!(crate::native_runtime::valid_origin(expected));
+    let mut hs = HeaderMap::new();
+    assert!(!same_file_origin(&hs, expected));
+    hs.insert(header::ORIGIN, HeaderValue::from_static("null"));
+    assert!(!same_file_origin(&hs, expected));
+    hs.insert(
+        header::ORIGIN,
+        HeaderValue::from_static("https://other.example:8443"),
+    );
+    assert!(!same_file_origin(&hs, expected));
+    hs.insert(
+        header::ORIGIN,
+        HeaderValue::from_static("https://lab.example:8443"),
+    );
+    assert!(same_file_origin(&hs, expected));
+    hs.append(
+        header::ORIGIN,
+        HeaderValue::from_static("https://lab.example:8443"),
+    );
+    assert!(!same_file_origin(&hs, expected));
 }

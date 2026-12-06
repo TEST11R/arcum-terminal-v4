@@ -6,10 +6,23 @@ use arcum_connector::{
         DeviceSigner, WorkerError,
     },
 };
+use arcum_control::{
+    native_delivery::{DeliveryError, DispatchSigner, TerminalObserver},
+    native_files::{Channel, FileRuntime},
+};
+use arcum_domain::{
+    common_authority::Issuer,
+    inventory::{InventoryResource, ResourceType},
+    typed_read::{ReadRequest, ReadTool},
+};
 use arcum_domain::{read_wire, typed_read::ReadDispatch};
+use arcum_store::ship_authority::runtime_registry::{
+    observation_bytes, Catalog, HostObservation, ShipRuntimeRegistry,
+};
 use arcum_store::{mapper::*, StoreError, ENROLL_POLICY};
 use ed25519_dalek::{Signer, SigningKey};
 use libssdb::client::{Endpoint, ScalarRef, Session};
+use std::collections::HashSet;
 use std::{
     fs,
     os::unix::net::UnixStream,
@@ -356,7 +369,7 @@ fn native_disposable_file_flow() {
         policy_revision: ctx.policy_revision(),
         revision: 1,
         target: Target::Ship,
-        capabilities: vec![Capability::FilesRead],
+        capabilities: vec![Capability::FilesRead, Capability::InventoryRead],
         expires: now() + 600,
         active: true,
     };
@@ -365,7 +378,7 @@ fn native_disposable_file_flow() {
             &ctx,
             access.authority_fence(&ctx).unwrap(),
             &manager,
-            &[resource],
+            &[resource.clone()],
             uid(),
             GrantRequest {
                 id: uid(),
@@ -377,6 +390,63 @@ fn native_disposable_file_flow() {
             now(),
         )
         .unwrap();
+
+    if let Some(config_dir) = std::env::var_os("ARCUM_FILE_HTTP_CONFIG") {
+        let visibility_grant = access
+            .issue_member_grant(
+                &ctx,
+                access.authority_fence(&ctx).unwrap(),
+                &manager,
+                &[resource.clone()],
+                uid(),
+                GrantRequest {
+                    id: uid(),
+                    user,
+                    target: Target::Resource(rid),
+                    capability: Capability::InventoryRead,
+                    expires: now() + 480,
+                },
+                now(),
+            )
+            .unwrap();
+        use std::os::unix::fs::DirBuilderExt;
+        let file_root = parent.join("http-private-files");
+        let journal = parent.join("http-worker-journal");
+        for p in [&file_root, &journal] {
+            fs::DirBuilder::new().mode(0o700).create(p).unwrap();
+        }
+        fs::write(
+            file_root.join("owner-fixture.txt"),
+            b"private native HTTP fixture",
+        )
+        .unwrap();
+        exercise_http(
+            Path::new(&config_dir),
+            r,
+            &connection,
+            HttpFixture {
+                resource,
+                registry: runtime,
+                user,
+                types,
+                tools: tools.to_vec(),
+                issuers: issuers.to_vec(),
+                connector,
+                generation,
+                host: host_identity,
+                device,
+                issuer: issuer_key,
+                dispatcher: arcum_domain::generate_connector_key(),
+                attestor: arcum_domain::generate_connector_key(),
+                file_root,
+                journal,
+            },
+            visibility_grant.id,
+            grant.id,
+        );
+        return;
+    }
+
     let op = ReadRequest::DirectoryList {
         path: None,
         max_entries: 8,
@@ -577,4 +647,302 @@ fn native_disposable_file_flow() {
         Err(WorkerError::Authority)
     ));
     println!("PASS received signatures drove native SSDB attestation; non-root signed directory listing, verified reply and cancel denial");
+}
+
+const ORIGIN: &str = "https://bridge-fixture.invalid";
+
+fn epoch() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+struct HttpSigningKey(SigningKey);
+impl DispatchSigner for HttpSigningKey {
+    fn public_key(&self) -> [u8; 32] {
+        self.0.verifying_key().to_bytes()
+    }
+    fn sign(&mut self, bytes: &[u8]) -> Result<[u8; 64], DeliveryError> {
+        Ok(self.0.sign(bytes).to_bytes())
+    }
+}
+
+// A fixture worker is a thread under the same unprivileged UID. This tests the
+// listener and real file bytes, not production process supervision.
+struct FixtureWorker(std::sync::mpsc::Receiver<bool>);
+impl TerminalObserver for FixtureWorker {
+    fn independently_closed(&mut self, _: &ReadDispatch, _: &read_wire::SignedReply) -> bool {
+        self.0.recv_timeout(Duration::from_secs(3)) == Ok(true)
+    }
+}
+#[derive(Clone)]
+struct HttpFixture {
+    resource: InventoryResource,
+    registry: ShipRuntimeRegistry,
+    user: Uuid,
+    types: HashSet<ResourceType>,
+    tools: Vec<ReadTool>,
+    issuers: Vec<Issuer>,
+    connector: Uuid,
+    generation: u64,
+    host: [u8; 32],
+    device: SigningKey,
+    issuer: SigningKey,
+    dispatcher: SigningKey,
+    attestor: SigningKey,
+    file_root: PathBuf,
+    journal: PathBuf,
+}
+
+impl FileRuntime for HttpFixture {
+    fn available(&self, r: &InventoryResource) -> bool {
+        *r == self.resource
+    }
+
+    fn open(&self, r: &InventoryResource) -> Result<Channel, DeliveryError> {
+        use arcum_store::ship_authority::runtime_registry::ReadQuery;
+        if !self.available(r) {
+            return Err(DeliveryError::Transport);
+        }
+        let (control, mut worker) = UnixStream::pair().map_err(|_| DeliveryError::Transport)?;
+        for socket in [&control, &worker] {
+            socket
+                .set_read_timeout(Some(Duration::from_secs(29)))
+                .map_err(|_| DeliveryError::Transport)?;
+            socket
+                .set_write_timeout(Some(Duration::from_secs(5)))
+                .map_err(|_| DeliveryError::Transport)?;
+        }
+        let (complete, closed) = std::sync::mpsc::sync_channel(1);
+        let fixture = self.clone();
+        let n = epoch();
+        let observed = HostObservation {
+            id: Uuid::new_v4(),
+            ship: r.ship_id,
+            resource: r.id,
+            connector: self.connector,
+            generation: self.generation,
+            host_identity: self.host,
+            observed_at: n,
+            expires: n + 60,
+        };
+        let signature = self.device.sign(&observation_bytes(&observed)).to_bytes();
+        let child_observation = observed.clone();
+        std::thread::spawn(move || {
+            let uid = unsafe { libc::geteuid() };
+            assert_ne!(uid, 0);
+            let descriptor = Device {
+                ship: fixture.resource.ship_id,
+                resource: fixture.resource.id,
+                connector: fixture.connector,
+                generation: fixture.generation,
+                host_identity: fixture.host,
+                public_key: fixture.device.verifying_key().to_bytes(),
+                journal: &fixture.journal,
+                file_root: Some(&fixture.file_root),
+                write_root: None,
+            };
+            let pins = FileAttestorPins {
+                dispatcher_key: fixture.dispatcher.verifying_key().to_bytes(),
+                dispatcher_expires_at: n + 60,
+                worker_key: descriptor.public_key,
+            };
+            let mut attestor = SignerKey(fixture.attestor.clone());
+            let attestor_key = fixture.attestor.verifying_key().to_bytes();
+            let proof = NativeProof(|d: &ReadDispatch, lease: &[u8; 64], dispatch: &[u8; 64]| {
+                let relations = HashSet::new();
+                let cat = Catalog {
+                    types: &fixture.types,
+                    relations: &relations,
+                    tools: &fixture.tools,
+                    issuers: &fixture.issuers,
+                };
+                let ctx = fixture
+                    .registry
+                    .select_member(fixture.user)
+                    .map_err(|_| WorkerError::Authority)?;
+                let resolved = fixture
+                    .registry
+                    .resolve_read(
+                        &ctx,
+                        &cat,
+                        &ReadQuery {
+                            resource: fixture.resource.id,
+                            tool: d.lease.binding.tool,
+                            grant: d.lease.binding.grant,
+                            job: d.lease.binding.job,
+                            operation: &d.operation,
+                            observation: &child_observation,
+                            observation_signature: &signature,
+                            independent_host_identity: fixture.host,
+                            allocation: None,
+                            now: epoch(),
+                        },
+                    )
+                    .map_err(|_| WorkerError::Authority)?;
+                issue_claimed_file_authority(
+                    &resolved,
+                    &ctx,
+                    d,
+                    lease,
+                    dispatch,
+                    &pins,
+                    &mut attestor,
+                )
+            });
+            let mut loader =
+                AttestedAuthorityLoader::new(proof, attestor_key, pins.worker_key).unwrap();
+            let mut worker_key = WorkerKey(fixture.device.clone());
+            let ok =
+                serve_unix(&mut worker, uid, &descriptor, &mut loader, &mut worker_key).is_ok();
+            drop(worker);
+            let _ = complete.send(ok);
+        });
+        Ok(Channel {
+            observation: observed,
+            signature,
+            independent_host: self.host,
+            allocation: None,
+            issuer: Box::new(HttpSigningKey(self.issuer.clone())),
+            dispatch: Box::new(HttpSigningKey(self.dispatcher.clone())),
+            observer: Box::new(FixtureWorker(closed)),
+            stream: Box::new(control),
+        })
+    }
+}
+
+fn post(
+    addr: std::net::SocketAddr,
+    route: &str,
+    content_type: &str,
+    headers: &str,
+    bytes: &str,
+) -> String {
+    use std::io::{Read, Write};
+    let mut sock = std::net::TcpStream::connect(addr).unwrap();
+    sock.set_read_timeout(Some(Duration::from_secs(110)))
+        .unwrap();
+    write!(sock, "POST {route} HTTP/1.1\r\nHost: bridge-fixture.invalid\r\nConnection: close\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{headers}\r\n{bytes}", bytes.len()).unwrap();
+    let mut response = String::new();
+    sock.read_to_string(&mut response).unwrap();
+    response
+}
+
+fn exercise_http(
+    path: &Path,
+    route: RackRoute,
+    endpoint: &Path,
+    fixture: HttpFixture,
+    visibility: Uuid,
+    grant: Uuid,
+) {
+    use arcum_control::native_runtime::serve_native_with_file_runtime;
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let raw = arcum_domain::generate_connector_key().to_bytes();
+    let token = hex::encode(raw);
+    let session = path.join("sessions.json");
+    let config = path.join("bridge.json");
+    let protected = |p: &Path, value: serde_json::Value| {
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(p)
+            .unwrap();
+        writeln!(f, "{value}").unwrap();
+    };
+    let slot = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = slot.local_addr().unwrap();
+    protected(
+        &session,
+        serde_json::json!({"sessions":[{
+            "user":fixture.user, "ship":fixture.resource.ship_id,
+            "hash":arcum_domain::token_hash(&raw), "expires":epoch()+480, "active":true
+        }]}),
+    );
+    protected(
+        &config,
+        serde_json::json!({"bind":addr, "https_origin":ORIGIN,
+            "route":route, "connection":endpoint, "sessions":session, "types":fixture.types,
+            "relations":[], "tools":fixture.tools, "issuers":fixture.issuers
+        }),
+    );
+    let req = serde_json::json!({"resource":fixture.resource.id, "visibility":visibility, "tool":fixture.tools[0].id,
+        "grant":grant, "operation":ReadRequest::DirectoryList {path:None,max_entries:8}}).to_string();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    drop(slot);
+    let server = rt.spawn(async move {
+        serve_native_with_file_runtime(&config, std::sync::Arc::new(fixture)).await
+    });
+    let until = Instant::now() + Duration::from_secs(20);
+    while std::net::TcpStream::connect(addr).is_err() {
+        assert!(
+            !server.is_finished(),
+            "native fixture listener failed to start"
+        );
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let headers = format!("Origin: {ORIGIN}\r\n");
+    let login = post(
+        addr,
+        "/v4/session",
+        "application/x-www-form-urlencoded",
+        &headers,
+        &format!("token={token}"),
+    );
+    assert!(
+        login.starts_with("HTTP/1.1 303 "),
+        "native session login did not redirect"
+    );
+    let cookie = login
+        .lines()
+        .find_map(|s| s.strip_prefix("set-cookie: "))
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    assert!(cookie.starts_with("__Host-arcum-v4="));
+    let file_route = "/v4/ship/files";
+    let missing = post(addr, file_route, "application/json", &headers, &req);
+    assert!(missing.starts_with("HTTP/1.1 401 "));
+    let wrong = post(
+        addr,
+        file_route,
+        "application/json",
+        &format!("Cookie: {cookie}\r\nOrigin: https://other.invalid\r\n"),
+        &req,
+    );
+    assert!(wrong.starts_with("HTTP/1.1 403 "));
+    let valid = post(
+        addr,
+        file_route,
+        "application/json",
+        &format!("Cookie: {cookie}\r\n{headers}"),
+        &req,
+    );
+    assert!(
+        valid.starts_with("HTTP/1.1 200 "),
+        "authenticated typed file request returned {}",
+        valid.lines().next().unwrap_or("empty HTTP response")
+    );
+    assert!(valid
+        .lines()
+        .any(|row| row == "cache-control: private, no-store"));
+    let payload: serde_json::Value =
+        serde_json::from_str(valid.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let bytes: Vec<u8> = serde_json::from_value(payload["bytes"].clone()).unwrap();
+    let listing: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        listing["entries"],
+        serde_json::json!([{"name":"owner-fixture.txt","kind":"file"}])
+    );
+    server.abort();
+    println!("PASS native login, TLS-proxy origin contract, anonymous/wrong-origin denial, and signed typed directory listing over loopback HTTP");
 }

@@ -6,6 +6,7 @@ version = 4
 name = "arcum-connector"
 version = "0.1.0"
 dependencies = [
+ "arcum-control",
  "arcum-domain",
  "arcum-fleet",
  "arcum-store",
@@ -15,6 +16,7 @@ dependencies = [
  "libssdb",
  "serde",
  "serde_json",
+ "tokio",
  "uuid",
 ]
 

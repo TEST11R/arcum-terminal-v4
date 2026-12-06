@@ -167,6 +167,10 @@ Bridge availability correction: Server quick actions and inspector retain File M
   exact child handle. Only the original dispatch and a clean child exit
   count as closure. No process launcher, public route or live activation.
 
+- Native Bridge can mount an externally provisioned FileRuntime through its
+  authenticated listener at an exact HTTPS origin, independently of install
+  token issuance. The default binary mounts nothing. No live activation.
+
 - Forward the received lease and dispatch signatures to the provisioned
   attestor. The pinned native fixture now obtains authority at worker receipt
   time from the exact signed envelope, without a precomputed response.
