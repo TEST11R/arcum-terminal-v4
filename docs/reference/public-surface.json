@@ -553,7 +553,10 @@
       "runtime_mounted": false,
       "scoped_linux_unix_runtime": "opt-in trusted composition; exact resource/generation, independent signer/host pins, deferred peer exchange",
       "browser_read_only_fixture": "passed directory list, preview and byte-exact download; same-host non-root; writes disabled",
-      "preview": "single bounded read; complete download checks fresh metadata and exact length"
+      "preview": "single bounded read; complete download checks fresh metadata and exact length",
+      "read_consistency": "exact bounded read length with pinned inode size, modification and change metadata checked before and after read; no cross-operation snapshot",
+      "peer_exchange_deadline": "single monotonic deadline for deferred Unix peer exchange; no reconnect after failure",
+      "mutation_refresh": "confirmed create, upload, move, replace and remove clear stale entries and distinguish subsequent listing failure; no retry"
     },
     "terminal_candidate": {
       "xterm": "6.0.0",

@@ -10,7 +10,7 @@ use arcum_domain::{
 };
 use std::{
     ffi::CString,
-    fs::{File, OpenOptions},
+    fs::{File, Metadata, OpenOptions},
     io::{Read, Write},
     os::{
         fd::{AsRawFd, FromRawFd},
@@ -213,6 +213,22 @@ fn file_stat(root: &File, path: &str) -> Result<Vec<u8>, ReadError> {
     serde_json::to_vec(&serde_json::json!({"size_bytes":m.len(),"modified_unix_seconds":m.mtime()}))
         .map_err(|_| ReadError::Io)
 }
+// Compare the pinned inode and content metadata without treating read-induced
+// atime updates as a change. This is a bounded read consistency check, not a
+// snapshot across independently authorized operations.
+fn same_file_snapshot(a: &Metadata, b: &Metadata) -> bool {
+    a.is_file()
+        && b.is_file()
+        && a.nlink() == 1
+        && b.nlink() == 1
+        && a.dev() == b.dev()
+        && a.ino() == b.ino()
+        && a.len() == b.len()
+        && a.mtime() == b.mtime()
+        && a.mtime_nsec() == b.mtime_nsec()
+        && a.ctime() == b.ctime()
+        && a.ctime_nsec() == b.ctime_nsec()
+}
 fn bounded_file(root: &File, path: &str, offset: u64, length: u32) -> Result<Vec<u8>, ReadError> {
     let pinned = pinned_file(root, path)?;
     let m = pinned.metadata().map_err(|_| ReadError::Io)?;
@@ -227,18 +243,17 @@ fn bounded_file(root: &File, path: &str, offset: u64, length: u32) -> Result<Vec
         .open(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
         .map_err(|_| ReadError::Io)?;
     let actual = file.metadata().map_err(|_| ReadError::Io)?;
-    if !actual.is_file()
-        || actual.ino() != m.ino()
-        || actual.dev() != m.dev()
-        || actual.nlink() != 1
-    {
-        return Err(ReadError::Denied);
+    if !same_file_snapshot(&m, &actual) {
+        return Err(ReadError::Stale);
     }
-    let mut bytes = vec![0u8; length as usize];
-    let count = file
-        .read_at(&mut bytes, offset)
+    let expected = u64::from(length).min(actual.len() - offset) as usize;
+    let mut bytes = vec![0u8; expected];
+    // A short kernel read is not itself an EOF or a complete file response.
+    file.read_exact_at(&mut bytes, offset)
         .map_err(|_| ReadError::Io)?;
-    bytes.truncate(count);
+    if !same_file_snapshot(&actual, &file.metadata().map_err(|_| ReadError::Io)?) {
+        return Err(ReadError::Stale);
+    }
     Ok(bytes)
 }
 /// Create-only publication retains the original no-overwrite contract.
@@ -848,6 +863,25 @@ mod file_operation_tests {
         let stat: serde_json::Value =
             serde_json::from_slice(&file_stat(&dir, "docs/report.txt").unwrap()).unwrap();
         assert_eq!(stat["size_bytes"], data.len());
+        assert_eq!(
+            bounded_file(&dir, "docs/report.txt", data.len() as u64, 32).unwrap(),
+            b""
+        );
+        assert_eq!(
+            bounded_file(&dir, "docs/report.txt", 1, 2).unwrap(),
+            &data[1..3]
+        );
+        assert!(bounded_file(&dir, "docs/report.txt", data.len() as u64 + 1, 1).is_err());
+        let before = std::fs::metadata(path.join("docs/report.txt")).unwrap();
+        assert!(same_file_snapshot(&before, &before));
+        std::fs::write(
+            path.join("docs/report.txt"),
+            b"different length for consistency",
+        )
+        .unwrap();
+        let after = std::fs::metadata(path.join("docs/report.txt")).unwrap();
+        assert!(!same_file_snapshot(&before, &after));
+        std::fs::write(path.join("docs/report.txt"), data).unwrap();
         create_directory(&dir, "other", expires).unwrap();
         create_file(&dir, "other/existing", b"keep", expires).unwrap();
         assert!(move_file(&dir, "docs/report.txt", "other/existing", expires).is_err());

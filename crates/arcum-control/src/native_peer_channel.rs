@@ -14,7 +14,7 @@ use std::{
         net::UnixStream,
     },
     path::PathBuf,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Trusted deployment input. A connector route never accepts a URL or a socket
@@ -105,6 +105,7 @@ impl UnixPeerRoute {
             route: Some(self.clone()),
             expected_pid,
             connected: None,
+            deadline: None,
         }
     }
 }
@@ -113,6 +114,40 @@ pub struct DeferredUnixPeerStream {
     route: Option<UnixPeerRoute>,
     expected_pid: Option<NonZeroU32>,
     connected: Option<UnixStream>,
+    deadline: Option<Instant>,
+}
+impl DeferredUnixPeerStream {
+    // The entire deferred exchange shares one monotonic deadline. Progress
+    // in tiny fragments cannot keep a claimed dispatch open indefinitely.
+    fn exchange_io<T>(
+        &mut self,
+        operation: impl FnOnce(&mut UnixStream) -> io::Result<T>,
+    ) -> io::Result<T> {
+        let deadline = self.deadline.ok_or(io::ErrorKind::NotConnected)?;
+        let result = (|| {
+            let remaining = deadline
+                .checked_duration_since(Instant::now())
+                .filter(|d| !d.is_zero())
+                .ok_or(io::ErrorKind::TimedOut)?;
+            let stream = self.connected.as_mut().ok_or(io::ErrorKind::NotConnected)?;
+            stream.set_read_timeout(Some(remaining))?;
+            stream.set_write_timeout(Some(remaining))?;
+            let value = operation(stream)?;
+            if Instant::now() >= deadline {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            Ok(value)
+        })();
+        // No reconnect or replay after uncertain transport failure. EINTR
+        // may be retried by read_exact/write_all within the same deadline.
+        if result
+            .as_ref()
+            .is_err_and(|e: &io::Error| e.kind() != io::ErrorKind::Interrupted)
+        {
+            self.connected.take();
+        }
+        result
+    }
 }
 impl Write for DeferredUnixPeerStream {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -121,30 +156,22 @@ impl Write for DeferredUnixPeerStream {
         }
         if self.connected.is_none() {
             let route = self.route.take().ok_or(io::ErrorKind::NotConnected)?;
+            self.deadline = Some(Instant::now() + route.timeout);
             self.connected = Some(
                 route
                     .open_pinned(self.expected_pid)
                     .map_err(|_| io::ErrorKind::PermissionDenied)?,
             );
         }
-        self.connected
-            .as_mut()
-            .ok_or(io::ErrorKind::NotConnected)?
-            .write(bytes)
+        self.exchange_io(|stream| stream.write(bytes))
     }
     fn flush(&mut self) -> io::Result<()> {
-        self.connected
-            .as_mut()
-            .ok_or(io::ErrorKind::NotConnected)?
-            .flush()
+        self.exchange_io(|stream| stream.flush())
     }
 }
 impl Read for DeferredUnixPeerStream {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        self.connected
-            .as_mut()
-            .ok_or(io::ErrorKind::NotConnected)?
-            .read(bytes)
+        self.exchange_io(|stream| stream.read(bytes))
     }
 }
 
@@ -173,6 +200,27 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn expired_exchange_discards_socket_and_cannot_reopen() {
+        let (stream, mut peer) = UnixStream::pair().unwrap();
+        let mut exchange = DeferredUnixPeerStream {
+            route: None,
+            expected_pid: None,
+            connected: Some(stream),
+            deadline: Some(Instant::now()),
+        };
+        assert_eq!(
+            exchange.read(&mut [0]).unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
+        assert!(exchange.connected.is_none());
+        assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+        assert_eq!(
+            exchange.write(b"no retry").unwrap_err().kind(),
+            io::ErrorKind::NotConnected
+        );
     }
 
     #[test]

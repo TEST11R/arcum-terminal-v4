@@ -24,7 +24,7 @@
     const up=button('↑ Parent',()=>load(parent(path))),reload=button('Refresh',()=>load(path));
     const newDir=button('+ Folder',()=>create('directory')),newFile=button('+ File',()=>create('file'));
     const upload=make('input');upload.type='file';upload.hidden=true;
-    const pick=button('Upload',()=>upload.click());upload.addEventListener('change',async()=>{const f=upload.files[0];upload.value='';if(!f||!active)return;if(f.size>2048){message.textContent='This adapter accepts new files up to 2 KiB.';return;}try{await createBytes(join(path,f.name),new Uint8Array(await f.arrayBuffer()));}catch(e){message.textContent=e.message;}});
+    const pick=button('Upload',()=>upload.click());upload.addEventListener('change',()=>{const f=upload.files[0];upload.value='';if(!f||!active||busy)return;if(f.size>2048){message.textContent='This adapter accepts new files up to 2 KiB.';return;}try{const p=join(path,f.name);run(async seq=>{const bytes=new Uint8Array(await f.arrayBuffer());if(!active||seq!==serial)return;await submitCreate(p,bytes);await mutationDone(seq,'File uploaded.');});}catch(e){message.textContent=e.message;}});
     const move=button('Rename / move',()=>moveSelected());
     const edit=button('Edit text',()=>changeSelected(false)),remove=button('Delete file',()=>changeSelected(true));
     const download=button('Download',()=>{if(!selected)return;readFile(selected,true);});
@@ -75,7 +75,16 @@
       try{const s=new TextDecoder('utf-8',{fatal:true}).decode(bytes);if(s.includes('\0'))throw Error();if(selectedBytes!==null)selectedText=s;preview.append(make('pre',s));}catch{preview.append(make('p','Binary file. Use Download for supported file sizes.'));}
       message.textContent='File preview';
     });}
-    async function createBytes(p,bytes){return run(async seq=>{if(bytes.length>2048)throw Error('New files are limited to 2 KiB.');const prefix=new TextEncoder().encode('arcum-v4/operation/v1\0');const canonical=new Uint8Array(prefix.length+bytes.length);canonical.set(prefix);canonical.set(bytes,prefix.length);const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',canonical)));await request('FileCreate',{operation:'file_create',path:p,length:bytes.length,content_digest:hash},bytes);if(active&&seq===serial){message.textContent='File created. Refreshing…';const data=json(await request('DirectoryList',{operation:'directory_list',path:path||null,max_entries:32}));if(active)render(data);}});}
+    // After an acknowledged mutation, discard all stale selection and entries.
+    // A failed listing is not a failed mutation and never triggers a retry.
+    async function mutationDone(seq,notice){
+      if(!active||seq!==serial)return;
+      selected=null;selectedBytes=null;selectedText=null;preview.replaceChildren();list.replaceChildren();
+      try{const data=json(await request('DirectoryList',{operation:'directory_list',path:path||null,max_entries:32}));if(active&&seq===serial){render(data);message.textContent=notice;}}
+      catch{if(active&&seq===serial)message.textContent=notice+' Directory refresh failed; refresh manually.';}
+    }
+    async function submitCreate(p,bytes){if(bytes.length>2048)throw Error('New files are limited to 2 KiB.');const hash=await digest(bytes);if(!active)return;await request('FileCreate',{operation:'file_create',path:p,length:bytes.length,content_digest:hash},bytes);}
+    async function createBytes(p,bytes){return run(async seq=>{await submitCreate(p,bytes);await mutationDone(seq,'File created.');});}
     async function digest(bytes){
       const prefix=new TextEncoder().encode('arcum-v4/operation/v1\0');
       const canonical=new Uint8Array(prefix.length+bytes.length);canonical.set(prefix);canonical.set(bytes,prefix.length);
@@ -98,11 +107,7 @@
           if(bytes.length>2048)throw Error('Edited files are limited to 2 KiB.');
           await request('FileReplace',{operation:'file_replace',path:p,expected_digest,length:bytes.length,content_digest:await digest(bytes)},bytes);
         }
-        if(!active||seq!==serial)return;
-        selected=null;selectedBytes=null;selectedText=null;preview.replaceChildren();
-        const notice=deleting?'File deleted.':'File saved.';
-        try{const data=json(await request('DirectoryList',{operation:'directory_list',path:path||null,max_entries:32}));if(active&&seq===serial){render(data);message.textContent=notice;}}
-        catch{if(active&&seq===serial)message.textContent=notice+' Directory refresh failed; refresh manually.';}
+        await mutationDone(seq,deleting?'File deleted.':'File saved.');
       });});
       if(deleting)cancel.focus();else input.focus();
     }
@@ -114,12 +119,12 @@
       form.append(make('p','Destination path relative to the file root. Existing files will not be replaced.'),dest,submit,cancel);preview.append(form);dest.focus();
       form.addEventListener('submit',e=>{e.preventDefault();try{
         const to=dest.value.split('/').reduce((p,n)=>join(p,n),'');if(to===from)throw Error('Choose a different destination.');
-        run(async seq=>{await request('FileMove',{operation:'file_move',from,to});if(active&&seq===serial){message.textContent='File moved. Refreshing…';const data=json(await request('DirectoryList',{operation:'directory_list',path:path||null,max_entries:32}));if(active)render(data);}});
+        run(async seq=>{await request('FileMove',{operation:'file_move',from,to});await mutationDone(seq,'File moved.');});
       }catch(err){message.textContent=err.message;}});
     }
     function create(kind){
       if(busy)return;preview.replaceChildren();const form=make('form',undefined,'fm-create'),name=make('input'),text=make('textarea'),submit=make('button','Create'),cancel=button('Cancel',()=>preview.replaceChildren());name.required=true;name.maxLength=255;name.placeholder=kind==='directory'?'Folder name':'File name';name.setAttribute('aria-label',name.placeholder);text.placeholder='Initial file content';text.setAttribute('aria-label','Initial file content');submit.type='submit';form.append(name);if(kind==='file')form.append(text);form.append(submit,cancel);preview.append(form);name.focus();
-      form.addEventListener('submit',async e=>{e.preventDefault();try{const p=join(path,name.value);if(kind==='file')await createBytes(p,new TextEncoder().encode(text.value));else await run(async seq=>{await request('DirectoryCreate',{operation:'directory_create',path:p});if(active&&seq===serial){message.textContent='Directory created. Refreshing…';const data=json(await request('DirectoryList',{operation:'directory_list',path:path||null,max_entries:32}));if(active)render(data);}});}catch(err){message.textContent=err.message;}});
+      form.addEventListener('submit',async e=>{e.preventDefault();try{const p=join(path,name.value);if(kind==='file')await createBytes(p,new TextEncoder().encode(text.value));else await run(async seq=>{await request('DirectoryCreate',{operation:'directory_create',path:p});await mutationDone(seq,'Directory created.');});}catch(err){message.textContent=err.message;}});
     }
     update();if(toolFor(view,'DirectoryList'))load('');else message.textContent='Directory browsing is not authorized.';
     return ()=>{active=false;serial++;abort.abort();host.replaceChildren();};
