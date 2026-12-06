@@ -721,10 +721,13 @@ fn native_ship_membership_snapshot() {
 
 #[test]
 fn native_install_token_rotation_and_replay() {
-    use arcum_domain::{enrollment::InstallClaim, execution_authority::Capability};
+    use arcum_domain::{
+        common_authority::Target, enrollment::InstallClaim, execution_authority::Capability,
+    };
     use arcum_store::{
         route_registry::RouteRegistry,
         ship_authority::{
+            access::{GrantManager, GrantRequest, ShipAccessStore},
             enrollment::ShipEnrollmentStore,
             runtime_registry::{Catalog, ShipRuntimeRegistry},
             ShipAuthorityReader, FENCE_ID, MEMBERSHIP_COLUMNS, MEMBERSHIP_TABLE,
@@ -890,5 +893,58 @@ fn native_install_token_rotation_and_replay() {
     let (inventory, _) = runtime.inventory_snapshot(&ctx, &cat).unwrap();
     assert_eq!(inventory.len(), 1);
     assert_eq!(inventory[0].record.id, a.resource);
+    let access = ShipAccessStore::open(&routes, r.scope, &connection).unwrap();
+    let manager = GrantManager {
+        id: Uuid::new_v4(),
+        ship,
+        membership: mid,
+        membership_revision: ctx.membership_revision(),
+        policy_revision: ctx.policy_revision(),
+        revision: 1,
+        target: Target::Ship,
+        capabilities: vec![Capability::InventoryRead, Capability::FilesRead],
+        expires: now + 900,
+        active: true,
+    };
+    let records = [inventory[0].record.clone()];
+    let issue = |capability, expires| {
+        access
+            .issue_member_grant(
+                &ctx,
+                access.authority_fence(&ctx).unwrap(),
+                &manager,
+                &records,
+                Uuid::new_v4(),
+                GrantRequest {
+                    id: Uuid::new_v4(),
+                    user,
+                    target: Target::Resource(a.resource),
+                    capability,
+                    expires,
+                },
+                now,
+            )
+            .unwrap()
+            .id
+    };
+    let visibility = issue(Capability::InventoryRead, now + 600);
+    let files = issue(Capability::FilesRead, now + 600);
+    let v = runtime
+        .workspace(&ctx, &cat, visibility, a.resource, now)
+        .unwrap();
+    assert_eq!(v.resource.id, a.resource);
+    assert_eq!(v.visibility_expires, now + 600);
+    assert_eq!(v.server.unwrap().generation, Some(2));
+    assert!(v.tools.is_empty());
+    for (grant, resource, time) in [
+        (files, a.resource, now),
+        (visibility, Uuid::new_v4(), now),
+        (visibility, a.resource, now + 600),
+    ] {
+        assert!(matches!(
+            runtime.workspace(&ctx, &cat, grant, resource, time),
+            Err(StoreError::Denied)
+        ));
+    }
     drop(engine);
 }

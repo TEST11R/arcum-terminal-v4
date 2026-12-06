@@ -382,3 +382,18 @@ Server components batch (TYP-01, MAPT-021/022/023/024/026/050, ACT-01/04/05): ad
 Server components continuation (TYP-01, MAPT-021/024/026/050, ACT-04): typed FileMove uses discriminator 10 and exact FilesWrite tool/grant/lease/dispatch binding for both relative paths. Native Rust uses pinned private connector-owned parents and Linux renameat2 RENAME_NOREPLACE; only regular single-link files, no directories, symlinks, overwrites, mount crossing or automatic retries. Exclusive mutation custody of the private root is required; no arbitrary host filesystem. Bridge offers Rename / move only for selected files with candidate grants. The PTY worker owns and reaps the child, independently terminating its process group at the monotonic lease deadline even without input; escaped process groups require separate containment qualification. This does not mount a remote transport, provide continuous revocation polling, or activate a deployed runtime.
 
 Bridge availability correction: Server quick actions and inspector retain File Manager, Console and Services as navigable views even when execution is unavailable. The view reports actual runtime absence, Ship mode, binding and observation state and renders exact registered discovery tools; no shell, file action or service mutation is fabricated. This is a visibility change, not authority activation. Verified earlier server components continuation on Ubuntu 24: workspace cargo check (offline locked with existing pinned local libssdb source substitution), 41 domain tests, 3 native connector tests under non-root including idle expiry and file move, Chromium disposable browser fixture, helper tests and documentation guard passed. Deployment remains separate.
+
+### Server Inspector read latency
+
+`GET /v4/ship/workspace` (MAPT-006/007/021, ACT-04) reads one resource and
+organization snapshot under the selected member's current InventoryRead grant.
+It does not expand the relationship graph; the separate authorized Inventory
+response supplies visible relationships. Membership, grant target and expiry,
+resource, mode, enrollment, and the final native fence are still checked. This
+does not admit an operation or change the response schema.
+
+The Bridge shows tabs without enabling operations while the scoped read is
+pending. At 5 seconds it reports a slow read; at 70 seconds it aborts the browser
+read and offers a manual retry for transient failure. Selection changes cancel
+the previous browser read, and stale responses cannot replace the new view.
+A browser abort is not a claim that an in-flight native operation was canceled.

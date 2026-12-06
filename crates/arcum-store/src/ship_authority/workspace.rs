@@ -69,29 +69,32 @@ impl ShipRuntimeRegistry {
         id: Uuid,
         now: u64,
     ) -> Result<Workspace, StoreError> {
-        let (visible, _, fence) = self.visible_inventory(ctx, catalog, visibility, now)?;
-        let resource = visible
-            .into_iter()
-            .find(|r| r.id == id)
-            .ok_or(StoreError::Denied)?;
-        let snap = self.snapshot(fence)?;
-        let resources = self.resources(&snap, catalog)?;
-        let current = resources
-            .iter()
-            .find(|r| r.value.record == resource && r.value.active)
-            .ok_or(StoreError::Conflict)?;
-        let all: Vec<_> = resources.iter().map(|r| r.value.record.clone()).collect();
+        // The inspector does not publish relationships. Reuse one resource and
+        // organization snapshot instead of expanding the whole Inventory graph
+        // and then reading the same protected records again.
+        let snap = self.reader().snapshot(self.reader().scope)?;
+        snap.domain
+            .revalidate(ctx)
+            .map_err(|_| StoreError::Denied)?;
+        let fence = snap.fence_version;
         let access = self.access_store();
-        let org = access.organization(&snap, ctx, &all)?;
         let (grants, gf) = access.own_grants(ctx, now)?;
         if gf != fence {
             return Err(StoreError::Conflict);
         }
-        let visibility_expires = grants
+        let visibility_grant = grants
             .iter()
-            .find(|g| g.id == visibility)
-            .ok_or(StoreError::Denied)?
-            .expires;
+            .find(|g| g.id == visibility && g.capability == Capability::InventoryRead)
+            .ok_or(StoreError::Denied)?;
+        let visibility_expires = visibility_grant.expires;
+        let resources = self.resources(&snap, catalog)?;
+        let current = resources
+            .iter()
+            .find(|r| r.value.record.id == id && r.value.active)
+            .ok_or(StoreError::Denied)?;
+        let resource = current.value.record.clone();
+        let all: Vec<_> = resources.iter().map(|r| r.value.record.clone()).collect();
+        let org = access.organization(&snap, ctx, &all)?;
         let matches = |target: Target| match target {
             Target::Ship => true,
             Target::Resource(r) => r == id,
@@ -108,6 +111,9 @@ impl ShipRuntimeRegistry {
                 })
             }
         };
+        if !matches(visibility_grant.target) {
+            return Err(StoreError::Denied);
+        }
         let binding = self.binding(&snap, id)?.map(|r| r.value);
         let mode = match super::operating_policy::ShipPolicyStore(self.reader().clone()).load(ctx) {
             Ok((policy, pf)) if pf == fence => Some(policy.mode),
