@@ -251,6 +251,33 @@ mod tests {
 
     #[test]
     #[ignore = "run this real socket test as the non-root connector account"]
+    fn same_uid_wrong_pid_receives_no_bytes_and_cannot_retry() {
+        let f = Fixture::new();
+        let p = f.0.join("worker.sock");
+        let listener = UnixListener::bind(&p).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o660)).unwrap();
+        let uid = rustix::process::geteuid().as_raw();
+        let route = UnixPeerRoute::new(p, uid, Duration::from_secs(1)).unwrap();
+        let actual_pid = std::process::id();
+        let wrong_pid = NonZeroU32::new(if actual_pid == 1 { 2 } else { 1 }).unwrap();
+        let mut bridge = route.deferred(Some(wrong_pid));
+        assert_eq!(
+            bridge.write(b"must not be delivered").unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        let (mut peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+        assert_eq!(
+            bridge.write(b"no retry").unwrap_err().kind(),
+            io::ErrorKind::NotConnected
+        );
+        listener.set_nonblocking(true).unwrap();
+        assert!(matches!(listener.accept(), Err(e) if e.kind() == io::ErrorKind::WouldBlock));
+    }
+
+    #[test]
+    #[ignore = "run this real socket test as the non-root connector account"]
     fn exchanges_only_with_the_configured_non_root_peer() {
         let f = Fixture::new();
         let p = f.0.join("worker.sock");

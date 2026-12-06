@@ -106,6 +106,9 @@ pub fn execute(
     r.operation
         .validate_payload(r.payload)
         .map_err(|_| DeliveryError::Receipt)?;
+    if now()? >= r.account_expires.min(r.visibility_expires) {
+        return Err(DeliveryError::Clock);
+    }
     let mut c = runtime.open(r.resource)?;
     let job = Uuid::new_v4();
     let n = now()?;
@@ -135,6 +138,9 @@ pub fn execute(
         .min(n.saturating_add(current.max_lease_seconds.min(30)))
         .min(r.account_expires)
         .min(r.visibility_expires);
+    if expires <= n || now()? >= expires {
+        return Err(DeliveryError::Clock);
+    }
     let lease = Lease {
         binding: current.binding.clone(),
         nonce: Uuid::new_v4(),
@@ -185,9 +191,12 @@ pub mod unix_runtime {
     use super::*;
     use crate::native_peer_channel::UnixPeerRoute;
     use arcum_store::ship_authority::runtime_registry::observation_bytes;
-    use std::{collections::HashMap, sync::Arc};
+    use std::{collections::HashMap, num::NonZeroU32, sync::Arc};
 
     pub struct AuthorityMaterial {
+        /// Fresh exact worker process identity from trusted deployment custody.
+        /// This is never supplied by a browser or by the worker itself.
+        pub worker_pid: NonZeroU32,
         pub observation: HostObservation,
         pub signature: [u8; 64],
         pub issuer: Box<dyn DispatchSigner + Send>,
@@ -293,7 +302,7 @@ pub mod unix_runtime {
                 issuer: a.issuer,
                 dispatch: a.dispatch,
                 observer: a.observer,
-                stream: Box::new(p.channel.deferred(None)),
+                stream: Box::new(p.channel.deferred(Some(a.worker_pid))),
             })
         }
     }

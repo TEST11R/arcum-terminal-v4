@@ -85,6 +85,11 @@ fn deliver(
     if !observer.bind_dispatch(&dispatch) {
         return Err(DeliveryError::Unconfirmed);
     }
+    // Signing and independent binding can consume the remaining lease time.
+    // Never send an already-expired dispatch, even if the worker would deny it.
+    if now()? >= dispatch.lease.expires_at {
+        return Err(DeliveryError::Clock);
+    }
     // Exactly one send attempt. Any I/O error leaves the native job claimed.
     read_wire::send_dispatch(stream, &request).map_err(|_| DeliveryError::Transport)?;
     let reply = read_wire::receive_reply(stream).map_err(|_| DeliveryError::Transport)?;
