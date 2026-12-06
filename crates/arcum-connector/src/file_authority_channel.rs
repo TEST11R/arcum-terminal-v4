@@ -233,9 +233,94 @@ pub fn serve_read_only_one(
     send(stream, 2, &Proof::from(proof), MAX_PROOF)
 }
 
+/// Kernel identity expected on the private local attestor socket. Both
+/// identifiers are supplied by a trusted supervisor, never by request bytes.
+#[cfg(target_os = "linux")]
+pub struct FileAttestorPeer {
+    uid: std::num::NonZeroU32,
+    pid: std::num::NonZeroU32,
+}
+
+#[cfg(target_os = "linux")]
+impl FileAttestorPeer {
+    pub fn new(uid: u32, pid: u32) -> Result<Self, WorkerError> {
+        let uid = std::num::NonZeroU32::new(uid)
+            .filter(|u| u.get() != u32::MAX)
+            .ok_or(WorkerError::Authority)?;
+        let pid = std::num::NonZeroU32::new(pid)
+            .filter(|p| i32::try_from(p.get()).is_ok())
+            .ok_or(WorkerError::Authority)?;
+        Ok(Self { uid, pid })
+    }
+
+    fn matches(&self, stream: &std::os::unix::net::UnixStream) -> bool {
+        use std::os::fd::AsRawFd;
+        let mut peer = libc::ucred {
+            pid: -1,
+            uid: u32::MAX,
+            gid: u32::MAX,
+        };
+        let mut size = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        let rc = unsafe {
+            libc::getsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                (&mut peer as *mut libc::ucred).cast(),
+                &mut size,
+            )
+        };
+        rc == 0
+            && size as usize == std::mem::size_of::<libc::ucred>()
+            && peer.uid == self.uid.get()
+            && u32::try_from(peer.pid).ok() == Some(self.pid.get())
+    }
+}
+
+/// A Linux attestor endpoint accepts one request only after matching the
+/// kernel-reported UID and exact supervised PID. It sets bounded I/O before
+/// reading any of the caller's bytes. It never creates the listener or grants.
+#[cfg(target_os = "linux")]
+pub fn serve_read_only_unix(
+    stream: &mut std::os::unix::net::UnixStream,
+    expected: &FileAttestorPeer,
+    issue: impl FnOnce(
+        &ReadDispatch,
+        &[u8; 64],
+        &[u8; 64],
+    ) -> Result<AttestedLocalAuthority, WorkerError>,
+) -> Result<(), WorkerError> {
+    if !expected.matches(stream) {
+        return Err(WorkerError::Authority);
+    }
+    let deadline = Some(std::time::Duration::from_secs(10));
+    stream
+        .set_read_timeout(deadline)
+        .map_err(|_| WorkerError::Wire)?;
+    stream
+        .set_write_timeout(deadline)
+        .map_err(|_| WorkerError::Wire)?;
+    serve_read_only_one(stream, issue)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mismatched_process_cannot_reach_the_signer() {
+        let (_sender, mut stream) = std::os::unix::net::UnixStream::pair().unwrap();
+        let uid = unsafe { libc::geteuid() };
+        let uid = if uid == 0 { 65534 } else { uid };
+        let wrong = FileAttestorPeer::new(uid, std::process::id().checked_add(1).unwrap()).unwrap();
+        assert!(matches!(
+            serve_read_only_unix(&mut stream, &wrong, |_, _, _| panic!(
+                "wrong peer reached signer"
+            )),
+            Err(WorkerError::Authority)
+        ));
+    }
+
     #[test]
     fn oversized_request_does_not_read_payload_or_invoke_attestor() {
         let mut header = b"AFP1\x01".to_vec();

@@ -412,3 +412,5 @@ Bridge request and PTY lifecycle hardening: superseding a dashboard refresh or i
 Native File Manager preview requests one bounded FileRead and identifies possibly truncated output. Complete downloads still use fresh FileStat plus FileRead, and must match the expected byte count. No operation grant or transport limit changed.
 
 Read-only File Manager staging has a private version-one attestor message channel (AFP1). The caller must provide an independently authenticated confidential stream and bound I/O; the attestor rechecks the exact durable claim and the connector separately validates its signed proof. No listener, signer, key configuration or new public capability is provisioned by the codec.
+
+On Linux the private AFP1 attestor endpoint can require an exact supervisor-provisioned kernel peer UID/PID before reading any request. Zero/out-of-range process pins are rejected and the initial exchange gets bounded I/O. This does not open a service, move keys, or award an execution grant.

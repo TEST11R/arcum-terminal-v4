@@ -824,7 +824,7 @@ fn read_fixture<T: serde::de::DeserializeOwned>(path: &Path) -> T {
 #[test]
 #[ignore = "entry point for isolated attestor fixture"]
 fn native_http_attestor_child() {
-    use arcum_connector::file_authority_channel::serve_read_only_one;
+    use arcum_connector::file_authority_channel::{serve_read_only_unix, FileAttestorPeer};
     use arcum_store::{route_registry::RouteRegistry, ship_authority::runtime_registry::ReadQuery};
     let Some(config) = std::env::var_os("ARCUM_NATIVE_FILE_ATTESTOR_FIXTURE") else {
         return;
@@ -838,10 +838,7 @@ fn native_http_attestor_child() {
         .unwrap()
         .parse::<std::num::NonZeroU32>()
         .unwrap();
-    assert!(
-        peer_is(&stream, uid, pid),
-        "attestor accepted unexpected fixture peer"
-    );
+    let expected_worker = FileAttestorPeer::new(uid, pid.get()).unwrap();
     let route = RouteRegistry::validate(vec![cfg.route]).unwrap();
     let registry = ShipRuntimeRegistry::open(&route, cfg.route.scope, &cfg.connection).unwrap();
     let pins = FileAttestorPins {
@@ -851,7 +848,7 @@ fn native_http_attestor_child() {
     };
     let observation_signature: [u8; 64] = cfg.observation_signature.try_into().unwrap();
     let mut attestor = SignerKey(SigningKey::from_bytes(&cfg.attestor_seed));
-    serve_read_only_one(&mut stream, |d, lease, signature| {
+    serve_read_only_unix(&mut stream, &expected_worker, |d, lease, signature| {
         let relations = HashSet::new();
         let cat = Catalog {
             types: &cfg.types,
