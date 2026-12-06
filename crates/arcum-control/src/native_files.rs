@@ -287,7 +287,7 @@ pub mod unix_runtime {
                 issuer: a.issuer,
                 dispatch: a.dispatch,
                 observer: a.observer,
-                stream: Box::new(p.channel.open()?),
+                stream: Box::new(p.channel.deferred(None)),
             })
         }
     }
