@@ -275,6 +275,24 @@ fn enroll(path: &Path, url: &str, k: &SigningKey) -> io::Result<()> {
     {
         return Err(bad());
     }
+    // An identical receipt from the control plane proves this token still
+    // owns the active generation. Never trust a local token cache alone.
+    if existing.as_ref().is_some_and(|e| {
+        e.ship == r.ship
+            && e.resource == r.resource
+            && e.receipt == r.receipt
+            && e.expires_at == Some(r.expires_at)
+    }) {
+        println!("This system is already enrolled in this Ship.");
+        return Ok(());
+    }
+    if existing
+        .as_ref()
+        .is_some_and(|e| e.ship != r.ship || r.receipt.generation <= e.receipt.generation)
+    {
+        return Err(bad());
+    }
+    let replaced = existing.is_some();
     let record = Enrollment {
         origin: url.into(),
         ship: r.ship,
@@ -286,6 +304,9 @@ fn enroll(path: &Path, url: &str, k: &SigningKey) -> io::Result<()> {
     create(&tmp, &serde_json::to_vec(&record).map_err(|_| bad())?)?;
     fs::rename(&tmp, path.join("enrolled.json"))?;
     File::open(path)?.sync_all()?;
+    if replaced {
+        println!("Previous enrollment authority revoked; new token applied.");
+    }
     println!(
         "Enrolled {} · generation {} · expires {} · capabilities {:?}",
         record.resource,
@@ -378,7 +399,12 @@ fn run() -> io::Result<()> {
             if e.receipt.public_key != k.verifying_key().to_bytes() {
                 return Err(bad());
             }
-            println!("Recorded enrollment: resource {} · generation {} · read_only={} · capabilities={:?}",e.resource,e.receipt.generation,e.receipt.ceiling.read_only,e.receipt.ceiling.capabilities);
+            let state = match e.expires_at {
+                Some(t) if now()? >= t => "Expired",
+                Some(_) => "Recorded",
+                None => "Legacy",
+            };
+            println!("{state} enrollment: resource {} · generation {} · read_only={} · expires_at={:?} · capabilities={:?}",e.resource,e.receipt.generation,e.receipt.ceiling.read_only,e.expires_at,e.receipt.ceiling.capabilities);
             Ok(())
         }
         _ => Err(bad()),

@@ -815,6 +815,9 @@ impl ShipEnrollmentStore {
         }
         let latest = self.latest(&snap, t.resource)?;
         let digest = operation_digest(&bytes);
+        // Spent tokens are reconciliation credentials only for their original
+        // active generation. Rotation retires that generation in the same
+        // native transaction, so a prior token cannot reclaim authority.
         if let Some(receipt) = t.spent {
             if state != "SPENT"
                 || rev != 2
