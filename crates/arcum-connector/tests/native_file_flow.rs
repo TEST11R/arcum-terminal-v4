@@ -426,7 +426,8 @@ fn native_disposable_file_flow() {
             &connection,
             HttpFixture {
                 resource,
-                registry: runtime,
+                route: r,
+                connection: connection.clone(),
                 user,
                 types,
                 tools: tools.to_vec(),
@@ -658,28 +659,256 @@ fn epoch() -> u64 {
         .as_secs()
 }
 
-struct HttpSigningKey(SigningKey);
+struct HttpSigningKey {
+    key: SigningKey,
+    dispatch: Option<DispatchPin>,
+}
+type DispatchPin = std::sync::Arc<std::sync::Mutex<Option<[u8; 32]>>>;
 impl DispatchSigner for HttpSigningKey {
     fn public_key(&self) -> [u8; 32] {
-        self.0.verifying_key().to_bytes()
+        self.key.verifying_key().to_bytes()
     }
     fn sign(&mut self, bytes: &[u8]) -> Result<[u8; 64], DeliveryError> {
-        Ok(self.0.sign(bytes).to_bytes())
+        if let Some(p) = &self.dispatch {
+            let mut p = p.lock().map_err(|_| DeliveryError::Signer)?;
+            if p.is_some() {
+                return Err(DeliveryError::Signer);
+            }
+            *p = Some(arcum_domain::execution_authority::operation_digest(bytes));
+        }
+        Ok(self.key.sign(bytes).to_bytes())
     }
 }
 
-// A fixture worker is a thread under the same unprivileged UID. This tests the
-// listener and real file bytes, not production process supervision.
-struct FixtureWorker(std::sync::mpsc::Receiver<bool>);
-impl TerminalObserver for FixtureWorker {
-    fn independently_closed(&mut self, _: &ReadDispatch, _: &read_wire::SignedReply) -> bool {
-        self.0.recv_timeout(Duration::from_secs(3)) == Ok(true)
+// Test supervisor owns exactly one child and never accepts closure on a timer
+// or device receipt alone. It cleans up only that disposable child.
+struct FixtureWorker {
+    child: Option<Child>,
+    pin: DispatchPin,
+    path: PathBuf,
+}
+impl Drop for FixtureWorker {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let _ = fs::remove_dir_all(&self.path);
     }
 }
-#[derive(Clone)]
+impl TerminalObserver for FixtureWorker {
+    fn independently_closed(&mut self, d: &ReadDispatch, reply: &read_wire::SignedReply) -> bool {
+        let Ok(bytes) = d.signing_bytes() else {
+            return false;
+        };
+        if Some(arcum_domain::execution_authority::operation_digest(&bytes))
+            != self.pin.lock().ok().and_then(|p| *p)
+        {
+            return false;
+        }
+        let Some(child) = self.child.take() else {
+            return false;
+        };
+        match arcum_control::native_delivery::LocalWorkerClosure::new(
+            child,
+            d,
+            Duration::from_secs(3),
+        ) {
+            Ok(mut observer) => {
+                let verdict = observer.independently_closed(d, reply);
+                self.child = Some(observer.into_child());
+                verdict
+            }
+            Err((_, child)) => {
+                self.child = Some(child);
+                false
+            }
+        }
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChildFixture {
+    resource: InventoryResource,
+    route: RackRoute,
+    connection: PathBuf,
+    user: Uuid,
+    types: HashSet<ResourceType>,
+    tools: Vec<ReadTool>,
+    issuers: Vec<Issuer>,
+    observation: HostObservation,
+    observation_signature: Vec<u8>,
+    dispatcher_public: [u8; 32],
+    device_seed: [u8; 32],
+    attestor_seed: [u8; 32],
+    file_root: PathBuf,
+    journal: PathBuf,
+}
+
+#[test]
+#[ignore = "entry point for the isolated supervisor fixture"]
+fn native_http_worker_child() {
+    use arcum_store::{route_registry::RouteRegistry, ship_authority::runtime_registry::ReadQuery};
+    use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+    let Some(config) = std::env::var_os("ARCUM_NATIVE_FILE_CHILD_FIXTURE") else {
+        return;
+    };
+    let config = PathBuf::from(config);
+    let worker_uid = unsafe { libc::geteuid() };
+    assert_ne!(worker_uid, 0);
+    let cfg: ChildFixture = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    fs::remove_file(&config).unwrap();
+    let sock = config.with_file_name("worker.sock");
+    let listener = UnixListener::bind(&sock).unwrap();
+    fs::set_permissions(&sock, fs::Permissions::from_mode(0o600)).unwrap();
+    let marker = config.with_file_name("ready");
+    fs::write(marker, b"ready").unwrap();
+    let (mut worker, _) = listener.accept().unwrap();
+    worker
+        .set_read_timeout(Some(Duration::from_secs(27)))
+        .unwrap();
+    worker
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let route = RouteRegistry::validate(vec![cfg.route]).unwrap();
+    let registry = ShipRuntimeRegistry::open(&route, cfg.route.scope, &cfg.connection).unwrap();
+    let device = SigningKey::from_bytes(&cfg.device_seed);
+    let descriptor = Device {
+        ship: cfg.resource.ship_id,
+        resource: cfg.resource.id,
+        connector: cfg.observation.connector,
+        generation: cfg.observation.generation,
+        host_identity: cfg.observation.host_identity,
+        public_key: device.verifying_key().to_bytes(),
+        journal: &cfg.journal,
+        file_root: Some(&cfg.file_root),
+        write_root: None,
+    };
+    let pins = FileAttestorPins {
+        dispatcher_key: cfg.dispatcher_public,
+        dispatcher_expires_at: cfg.observation.expires,
+        worker_key: descriptor.public_key,
+    };
+    let observation_signature: [u8; 64] = cfg.observation_signature.try_into().unwrap();
+    let mut attestor = SignerKey(SigningKey::from_bytes(&cfg.attestor_seed));
+    let key = attestor.0.verifying_key().to_bytes();
+    let proof = NativeProof(|d: &ReadDispatch, lease: &[u8; 64], dispatch: &[u8; 64]| {
+        let relations = HashSet::new();
+        let cat = Catalog {
+            types: &cfg.types,
+            relations: &relations,
+            tools: &cfg.tools,
+            issuers: &cfg.issuers,
+        };
+        let ctx = registry
+            .select_member(cfg.user)
+            .map_err(|_| WorkerError::Authority)?;
+        let resolved = registry
+            .resolve_read(
+                &ctx,
+                &cat,
+                &ReadQuery {
+                    resource: cfg.resource.id,
+                    tool: d.lease.binding.tool,
+                    grant: d.lease.binding.grant,
+                    job: d.lease.binding.job,
+                    operation: &d.operation,
+                    observation: &cfg.observation,
+                    observation_signature: &observation_signature,
+                    independent_host_identity: cfg.observation.host_identity,
+                    allocation: None,
+                    now: epoch(),
+                },
+            )
+            .map_err(|_| WorkerError::Authority)?;
+        issue_claimed_file_authority(&resolved, &ctx, d, lease, dispatch, &pins, &mut attestor)
+    });
+    let mut loader = AttestedAuthorityLoader::new(proof, key, pins.worker_key).unwrap();
+    let mut signer = WorkerKey(device);
+    serve_unix(
+        &mut worker,
+        worker_uid,
+        &descriptor,
+        &mut loader,
+        &mut signer,
+    )
+    .unwrap();
+}
+
+// Connect at the first dispatch write, not before the durable lease claim.
+// The worker socket's I/O deadline must not include unrelated SSDB admission.
+struct DeferredWorkerChannel {
+    route: arcum_control::native_peer_channel::UnixPeerRoute,
+    expected_pid: u32,
+    stream: Option<UnixStream>,
+    attempted: bool,
+}
+
+impl DeferredWorkerChannel {
+    fn connect(&mut self) -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+        let denied =
+            || std::io::Error::new(std::io::ErrorKind::PermissionDenied, "fixture worker peer");
+        if self.attempted {
+            return Err(denied());
+        }
+        self.attempted = true;
+        let stream = self.route.open().map_err(|_| denied())?;
+        let mut cred = libc::ucred {
+            pid: -1,
+            uid: u32::MAX,
+            gid: u32::MAX,
+        };
+        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        if unsafe {
+            libc::getsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                (&mut cred as *mut libc::ucred).cast(),
+                &mut len,
+            )
+        } != 0
+            || len as usize != std::mem::size_of::<libc::ucred>()
+            || u32::try_from(cred.pid).ok() != Some(self.expected_pid)
+        {
+            return Err(denied());
+        }
+        self.stream = Some(stream);
+        Ok(())
+    }
+}
+impl std::io::Write for DeferredWorkerChannel {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.stream.is_none() {
+            self.connect()?;
+        }
+        self.stream
+            .as_mut()
+            .ok_or(std::io::ErrorKind::NotConnected)?
+            .write(bytes)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream
+            .as_mut()
+            .ok_or(std::io::ErrorKind::NotConnected)?
+            .flush()
+    }
+}
+impl std::io::Read for DeferredWorkerChannel {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        self.stream
+            .as_mut()
+            .ok_or(std::io::ErrorKind::NotConnected)?
+            .read(bytes)
+    }
+}
+
 struct HttpFixture {
     resource: InventoryResource,
-    registry: ShipRuntimeRegistry,
+    route: RackRoute,
+    connection: PathBuf,
     user: Uuid,
     types: HashSet<ResourceType>,
     tools: Vec<ReadTool>,
@@ -694,28 +923,24 @@ struct HttpFixture {
     file_root: PathBuf,
     journal: PathBuf,
 }
-
 impl FileRuntime for HttpFixture {
     fn available(&self, r: &InventoryResource) -> bool {
         *r == self.resource
     }
 
     fn open(&self, r: &InventoryResource) -> Result<Channel, DeliveryError> {
-        use arcum_store::ship_authority::runtime_registry::ReadQuery;
+        use arcum_control::native_peer_channel::UnixPeerRoute;
+        use std::{
+            io::Write,
+            os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+        };
         if !self.available(r) {
             return Err(DeliveryError::Transport);
         }
-        let (control, mut worker) = UnixStream::pair().map_err(|_| DeliveryError::Transport)?;
-        for socket in [&control, &worker] {
-            socket
-                .set_read_timeout(Some(Duration::from_secs(29)))
-                .map_err(|_| DeliveryError::Transport)?;
-            socket
-                .set_write_timeout(Some(Duration::from_secs(5)))
-                .map_err(|_| DeliveryError::Transport)?;
+        let worker_uid = unsafe { libc::geteuid() };
+        if worker_uid == 0 {
+            return Err(DeliveryError::Transport);
         }
-        let (complete, closed) = std::sync::mpsc::sync_channel(1);
-        let fixture = self.clone();
         let n = epoch();
         let observed = HostObservation {
             id: Uuid::new_v4(),
@@ -728,86 +953,106 @@ impl FileRuntime for HttpFixture {
             expires: n + 60,
         };
         let signature = self.device.sign(&observation_bytes(&observed)).to_bytes();
-        let child_observation = observed.clone();
-        std::thread::spawn(move || {
-            let uid = unsafe { libc::geteuid() };
-            assert_ne!(uid, 0);
-            let descriptor = Device {
-                ship: fixture.resource.ship_id,
-                resource: fixture.resource.id,
-                connector: fixture.connector,
-                generation: fixture.generation,
-                host_identity: fixture.host,
-                public_key: fixture.device.verifying_key().to_bytes(),
-                journal: &fixture.journal,
-                file_root: Some(&fixture.file_root),
-                write_root: None,
-            };
-            let pins = FileAttestorPins {
-                dispatcher_key: fixture.dispatcher.verifying_key().to_bytes(),
-                dispatcher_expires_at: n + 60,
-                worker_key: descriptor.public_key,
-            };
-            let mut attestor = SignerKey(fixture.attestor.clone());
-            let attestor_key = fixture.attestor.verifying_key().to_bytes();
-            let proof = NativeProof(|d: &ReadDispatch, lease: &[u8; 64], dispatch: &[u8; 64]| {
-                let relations = HashSet::new();
-                let cat = Catalog {
-                    types: &fixture.types,
-                    relations: &relations,
-                    tools: &fixture.tools,
-                    issuers: &fixture.issuers,
-                };
-                let ctx = fixture
-                    .registry
-                    .select_member(fixture.user)
-                    .map_err(|_| WorkerError::Authority)?;
-                let resolved = fixture
-                    .registry
-                    .resolve_read(
-                        &ctx,
-                        &cat,
-                        &ReadQuery {
-                            resource: fixture.resource.id,
-                            tool: d.lease.binding.tool,
-                            grant: d.lease.binding.grant,
-                            job: d.lease.binding.job,
-                            operation: &d.operation,
-                            observation: &child_observation,
-                            observation_signature: &signature,
-                            independent_host_identity: fixture.host,
-                            allocation: None,
-                            now: epoch(),
-                        },
-                    )
-                    .map_err(|_| WorkerError::Authority)?;
-                issue_claimed_file_authority(
-                    &resolved,
-                    &ctx,
-                    d,
-                    lease,
-                    dispatch,
-                    &pins,
-                    &mut attestor,
-                )
-            });
-            let mut loader =
-                AttestedAuthorityLoader::new(proof, attestor_key, pins.worker_key).unwrap();
-            let mut worker_key = WorkerKey(fixture.device.clone());
-            let ok =
-                serve_unix(&mut worker, uid, &descriptor, &mut loader, &mut worker_key).is_ok();
-            drop(worker);
-            let _ = complete.send(ok);
-        });
+        let path = self
+            .journal
+            .join(format!("w-{}", &Uuid::new_v4().simple().to_string()[..8]));
+        let mut supervised = FixtureWorker {
+            child: None,
+            pin: DispatchPin::default(),
+            path,
+        };
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&supervised.path)
+            .map_err(|_| DeliveryError::Transport)?;
+        let file = supervised.path.join("worker.json");
+        let f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&file)
+            .map_err(|_| DeliveryError::Transport)?;
+        serde_json::to_writer(
+            &f,
+            &ChildFixture {
+                resource: self.resource.clone(),
+                route: self.route,
+                connection: self.connection.clone(),
+                user: self.user,
+                types: self.types.clone(),
+                tools: self.tools.clone(),
+                issuers: self.issuers.clone(),
+                observation: observed.clone(),
+                observation_signature: signature.to_vec(),
+                dispatcher_public: self.dispatcher.verifying_key().to_bytes(),
+                device_seed: self.device.to_bytes(),
+                attestor_seed: self.attestor.to_bytes(),
+                file_root: self.file_root.clone(),
+                journal: self.journal.clone(),
+            },
+        )
+        .map_err(|_| DeliveryError::Transport)?;
+        (&f).flush().map_err(|_| DeliveryError::Transport)?;
+        drop(f);
+        let exe = std::env::current_exe().map_err(|_| DeliveryError::Transport)?;
+        supervised.child = Some(
+            Command::new(exe)
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "native_http_worker_child",
+                    "--nocapture",
+                ])
+                .env("ARCUM_NATIVE_FILE_CHILD_FIXTURE", &file)
+                .stdin(Stdio::null())
+                .spawn()
+                .map_err(|_| DeliveryError::Transport)?,
+        );
+        let until = Instant::now() + Duration::from_secs(4);
+        while !supervised.path.join("ready").is_file() {
+            if Instant::now() >= until
+                || supervised
+                    .child
+                    .as_mut()
+                    .ok_or(DeliveryError::Transport)?
+                    .try_wait()
+                    .map_err(|_| DeliveryError::Transport)?
+                    .is_some()
+            {
+                return Err(DeliveryError::Transport);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let channel = DeferredWorkerChannel {
+            route: UnixPeerRoute::new(
+                supervised.path.join("worker.sock"),
+                worker_uid,
+                Duration::from_secs(10),
+            )?,
+            expected_pid: supervised
+                .child
+                .as_ref()
+                .ok_or(DeliveryError::Transport)?
+                .id(),
+            stream: None,
+            attempted: false,
+        };
+        let pin = supervised.pin.clone();
         Ok(Channel {
             observation: observed,
             signature,
             independent_host: self.host,
             allocation: None,
-            issuer: Box::new(HttpSigningKey(self.issuer.clone())),
-            dispatch: Box::new(HttpSigningKey(self.dispatcher.clone())),
-            observer: Box::new(FixtureWorker(closed)),
-            stream: Box::new(control),
+            issuer: Box::new(HttpSigningKey {
+                key: self.issuer.clone(),
+                dispatch: None,
+            }),
+            dispatch: Box::new(HttpSigningKey {
+                key: self.dispatcher.clone(),
+                dispatch: Some(pin),
+            }),
+            observer: Box::new(supervised),
+            stream: Box::new(channel),
         })
     }
 }
@@ -944,5 +1189,5 @@ fn exercise_http(
         serde_json::json!([{"name":"owner-fixture.txt","kind":"file"}])
     );
     server.abort();
-    println!("PASS native login, TLS-proxy origin contract, anonymous/wrong-origin denial, and signed typed directory listing over loopback HTTP");
+    println!("PASS native login, TLS-proxy origin contract, anonymous/wrong-origin denial, and signed typed directory listing over loopback HTTP to a separate kernel-verified worker process");
 }
