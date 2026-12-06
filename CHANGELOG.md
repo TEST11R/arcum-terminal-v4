@@ -122,3 +122,16 @@ This is a development checkpoint, not a release.
 Server components continuation (TYP-01, MAPT-021/024/026/050, ACT-04): typed FileMove uses discriminator 10 and exact FilesWrite tool/grant/lease/dispatch binding for both relative paths. Native Rust uses pinned private connector-owned parents and Linux renameat2 RENAME_NOREPLACE; only regular single-link files, no directories, symlinks, overwrites, mount crossing or automatic retries. Exclusive mutation custody of the private root is required; no arbitrary host filesystem. Bridge offers Rename / move only for selected files with candidate grants. The PTY worker owns and reaps the child, independently terminating its process group at the monotonic lease deadline even without input; escaped process groups require separate containment qualification. This does not mount a remote transport, provide continuous revocation polling, or activate a deployed runtime.
 
 Bridge availability correction: Server quick actions and inspector retain File Manager, Console and Services as navigable views even when execution is unavailable. The view reports actual runtime absence, Ship mode, binding and observation state and renders exact registered discovery tools; no shell, file action or service mutation is fabricated. This is a visibility change, not authority activation. Verified earlier server components continuation on Ubuntu 24: workspace cargo check (offline locked with existing pinned local libssdb source substitution), 41 domain tests, 3 native connector tests under non-root including idle expiry and file move, Chromium disposable browser fixture, helper tests and documentation guard passed. Deployment remains separate.
+
+- V4-011 Bridge read-path reduction: resolve authenticated Inventory and
+  Inspector views against one member snapshot per read. Inspector grant,
+  policy and enrollment lookups use that same snapshot. Final authority fence
+  and fail-closed scope checks remain; no cache or execution activation.
+  Ship startup and grant listing share their own member snapshot as well.
+  A lost, busy or invalid SSDB exchange is reported as unavailable rather
+  than as a user permission denial. Explicit SSDB rejection still fails closed.
+  Organization reads now reuse the caller's checked membership snapshot while
+  retaining their own allocator recheck and record validation.
+  Tenant Authority handles in one process share conservative, bounded
+  client-side proof pacing for the pin's independent replay windows.
+  Admission checks and the existing 60-second cap remain; no request is replayed.

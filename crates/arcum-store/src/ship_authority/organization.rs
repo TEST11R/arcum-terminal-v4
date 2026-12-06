@@ -176,8 +176,21 @@ impl ShipOrganizationStore {
     }
 
     fn snapshot(&self, resources: &[InventoryResource]) -> Result<OrgSnapshot, StoreError> {
+        let authority = self.0.snapshot(self.0.scope)?;
+        let (state, rows) = self.organization_at(&authority, resources)?;
+        Ok(OrgSnapshot {
+            authority,
+            state,
+            rows,
+        })
+    }
+
+    fn organization_at(
+        &self,
+        authority: &Snapshot,
+        resources: &[InventoryResource],
+    ) -> Result<(Organization, Vec<Stored>), StoreError> {
         let scope = self.0.scope;
-        let authority = self.0.snapshot(scope)?;
         let table = self
             .0
             .session
@@ -252,11 +265,22 @@ impl ShipOrganizationStore {
             Vec::new(),
         )
         .map_err(domain_error)?;
-        Ok(OrgSnapshot {
-            authority,
-            state,
-            rows: stored,
-        })
+        Ok((state, stored))
+    }
+
+    /// Use the caller's exact authority snapshot and recheck its native fence.
+    pub(super) fn load_at(
+        &self,
+        authority: &Snapshot,
+        context: &ShipContext,
+        resources: &[InventoryResource],
+    ) -> Result<Organization, StoreError> {
+        authority
+            .domain
+            .revalidate(context)
+            .map_err(|_| StoreError::Denied)?;
+        let (state, _) = self.organization_at(authority, resources)?;
+        Ok(state)
     }
 
     /// Internal complete snapshot, not a user-facing projection. Its revision

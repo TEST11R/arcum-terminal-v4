@@ -595,9 +595,36 @@ impl ShipAccessStore {
         snap.domain
             .revalidate(ctx)
             .map_err(|_| StoreError::Denied)?;
+        let grants = self.own_grants_at(&snap, ctx, now)?;
+        self.0.recheck(&snap)?;
+        Ok((grants, snap.fence_version))
+    }
+
+    /// Resolve the verified account and list its current member grants under one fence.
+    pub fn own_grants_for_member(
+        &self,
+        user: Uuid,
+        now: u64,
+    ) -> Result<(Vec<Grant>, u64, Uuid), StoreError> {
+        let snap = self.0 .0.snapshot(self.0 .0.scope)?;
+        let ctx = snap.domain.select(user).map_err(|_| StoreError::Denied)?;
+        let grants = self.own_grants_at(&snap, &ctx, now)?;
+        self.0.recheck(&snap)?;
+        Ok((grants, snap.fence_version, ctx.ship_id()))
+    }
+
+    /// Read grants against the caller's already revalidated authority snapshot.
+    /// The caller must recheck that snapshot before releasing its response.
+    pub(super) fn own_grants_at(
+        &self,
+        snap: &Snapshot,
+        ctx: &ShipContext,
+        now: u64,
+    ) -> Result<Vec<Grant>, StoreError> {
+        let scope = self.0 .0.scope;
         let rows =
             self.0
-                .list::<GrantRecord>(&snap, &format!("@grant/{}", scope.tenant), "GRANT_V1")?;
+                .list::<GrantRecord>(snap, &format!("@grant/{}", scope.tenant), "GRANT_V1")?;
         let mut grants = Vec::new();
         let mut ids = std::collections::HashSet::new();
         for (key, row, rev, state) in rows {
@@ -631,8 +658,7 @@ impl ShipAccessStore {
             }
         }
         grants.sort_by_key(|g| g.id);
-        self.0.recheck(&snap)?;
-        Ok((grants, snap.fence_version))
+        Ok(grants)
     }
     pub(super) fn grant(
         &self,
@@ -747,12 +773,7 @@ impl ShipAccessStore {
         ctx: &ShipContext,
         resources: &[InventoryResource],
     ) -> Result<Organization, StoreError> {
-        let org =
-            super::organization::ShipOrganizationStore(self.0 .0.clone()).load(ctx, resources)?;
-        if org.revision() != snap.fence_version {
-            return Err(StoreError::Conflict);
-        }
-        Ok(org)
+        super::organization::ShipOrganizationStore(self.0 .0.clone()).load_at(snap, ctx, resources)
     }
     pub fn issue_member_grant(
         &self,

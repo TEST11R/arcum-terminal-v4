@@ -985,6 +985,44 @@ fn native_install_token_rotation_and_replay() {
     assert_eq!(v.visibility_expires, now + 600);
     assert_eq!(v.server.unwrap().generation, Some(2));
     assert!(v.tools.is_empty());
+    let view = runtime
+        .workspace_for_member(user, &cat, visibility, a.resource, now)
+        .unwrap();
+    assert_eq!(view.resource.id, a.resource);
+    assert_eq!(view.visibility_expires, now + 600);
+    assert_eq!(view.server.unwrap().generation, Some(2));
+    let (visible, _, fence, selected_ship) = runtime
+        .visible_inventory_for_member(user, &cat, visibility, now)
+        .unwrap();
+    assert_eq!(selected_ship, ship);
+    assert_eq!(fence, view.fence);
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].id, a.resource);
+    let (grants, grants_fence, grants_ship) = access.own_grants_for_member(user, now).unwrap();
+    assert_eq!(grants_fence, fence);
+    assert_eq!(grants_ship, ship);
+    assert!(grants.iter().any(|g| g.id == visibility));
+    let outsider = Uuid::new_v4();
+    assert!(matches!(
+        access.own_grants_for_member(outsider, now),
+        Err(StoreError::Denied)
+    ));
+    assert!(matches!(
+        runtime.member_operating_mode(outsider),
+        Err(StoreError::Denied)
+    ));
+    assert!(matches!(
+        runtime.workspace_for_member(outsider, &cat, visibility, a.resource, now),
+        Err(StoreError::Denied)
+    ));
+    assert!(matches!(
+        runtime.visible_inventory_for_member(outsider, &cat, visibility, now),
+        Err(StoreError::Denied)
+    ));
+    assert!(matches!(
+        runtime.visible_inventory_for_member(user, &cat, visibility, now + 600),
+        Err(StoreError::Denied)
+    ));
     for (grant, resource, time) in [
         (files, a.resource, now),
         (visibility, Uuid::new_v4(), now),
@@ -992,6 +1030,10 @@ fn native_install_token_rotation_and_replay() {
     ] {
         assert!(matches!(
             runtime.workspace(&ctx, &cat, grant, resource, time),
+            Err(StoreError::Denied)
+        ));
+        assert!(matches!(
+            runtime.workspace_for_member(user, &cat, grant, resource, time),
             Err(StoreError::Denied)
         ));
     }

@@ -14,7 +14,7 @@ use libssdb::client::{
 };
 use std::{
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock, Weak},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -24,11 +24,67 @@ pub const MEMBERSHIP_COLUMNS: &[&str] = &["!text", "text", "text", "text", "text
 pub const FENCE_ID: &str = "@authority-fence-v1";
 const FENCE_ROW: u64 = 1;
 
+// The pinned SSDB Authority independently caps caller proofs at 32/second
+// and 64 live nonces, with a five-second libssdb proof lifetime. Leave margin
+// for direct engine requests, scheduler delay and the runtime's other readers.
+// This is client-side backpressure only; SSDB remains the authority.
+const PROOF_BURST: usize = 24;
+const PROOF_LIVE: usize = 48;
+const PROOF_BURST_WINDOW: Duration = Duration::from_millis(1_100);
+const PROOF_LIVE_WINDOW: Duration = Duration::from_millis(5_200);
+const PROOF_WAIT: Duration = Duration::from_secs(6);
+
+type Wake = Mutex<Vec<Instant>>;
+type Caller = ([u8; 16], [u8; 16]);
+type WakeRegistry = std::collections::HashMap<Caller, Weak<Wake>>;
+
+fn shared_wake(endpoint: &Endpoint) -> Result<Arc<Wake>, StoreError> {
+    static REGISTRY: OnceLock<Mutex<WakeRegistry>> = OnceLock::new();
+    let mut registry = REGISTRY
+        .get_or_init(|| Mutex::new(WakeRegistry::new()))
+        .lock()
+        .map_err(|_| StoreError::Contract)?;
+    registry.retain(|_, weak| weak.strong_count() > 0);
+    let caller = (endpoint.reception, endpoint.principal);
+    if let Some(wake) = registry.get(&caller).and_then(Weak::upgrade) {
+        return Ok(wake);
+    }
+    let wake = Arc::new(Mutex::new(Vec::new()));
+    registry.insert(caller, Arc::downgrade(&wake));
+    Ok(wake)
+}
+
+fn proof_delay(calls: &[Instant], now: Instant) -> Duration {
+    let delay = |window: Duration, cap: usize| {
+        calls
+            .iter()
+            .rev()
+            .filter_map(|at| window.checked_sub(now.duration_since(*at)))
+            .filter(|remaining| !remaining.is_zero())
+            .nth(cap - 1)
+            .unwrap_or_default()
+    };
+    delay(PROOF_BURST_WINDOW, PROOF_BURST).max(delay(PROOF_LIVE_WINDOW, PROOF_LIVE))
+}
+
+#[cfg(test)]
+#[test]
+fn proof_delay_honors_burst_and_live_windows() {
+    let now = Instant::now();
+    assert!(proof_delay(&[now; PROOF_BURST - 1], now).is_zero());
+    assert_eq!(proof_delay(&[now; PROOF_BURST], now), PROOF_BURST_WINDOW);
+    let earlier = now - Duration::from_secs(2);
+    assert_eq!(
+        proof_delay(&[earlier; PROOF_LIVE], now),
+        PROOF_LIVE_WINDOW - Duration::from_secs(2)
+    );
+}
+
 #[derive(Clone)]
 pub struct ShipAuthorityReader {
     scope: ScopeKey,
     session: Arc<Session>,
-    wake: Arc<Mutex<Vec<Instant>>>,
+    wake: Arc<Wake>,
 }
 struct MemberRow {
     row: u64,
@@ -86,21 +142,30 @@ impl ShipAuthorityReader {
         Ok(Self {
             scope,
             session: Arc::new(session),
-            wake: Arc::new(Mutex::new(Vec::new())),
+            wake: shared_wake(&endpoint)?,
         })
     }
     fn admit(&self) -> Result<(), StoreError> {
-        let mut calls = self.wake.lock().map_err(|_| StoreError::Denied)?;
-        let now = Instant::now();
-        calls.retain(|at| {
-            now.duration_since(*at)
-                < Duration::from_millis(u64::from(crate::schema::WAKE_WINDOW_MS))
-        });
-        if calls.len() >= crate::schema::WAKE_MAXIMUM as usize {
-            return Err(StoreError::Limit);
+        let deadline = Instant::now() + PROOF_WAIT;
+        let wake_window = Duration::from_millis(u64::from(crate::schema::WAKE_WINDOW_MS));
+        loop {
+            let mut calls = self.wake.lock().map_err(|_| StoreError::Contract)?;
+            let now = Instant::now();
+            calls.retain(|at| now.duration_since(*at) < wake_window);
+            if calls.len() >= crate::schema::WAKE_MAXIMUM as usize {
+                return Err(StoreError::Limit);
+            }
+            let wait = proof_delay(&calls, now);
+            if wait.is_zero() {
+                calls.push(now);
+                return Ok(());
+            }
+            if now + wait > deadline {
+                return Err(StoreError::Limit);
+            }
+            drop(calls);
+            std::thread::sleep(wait);
         }
-        calls.push(now);
-        Ok(())
     }
     fn snapshot(&self, scope: ScopeKey) -> Result<Snapshot, StoreError> {
         if scope != self.scope {
@@ -125,7 +190,7 @@ impl ShipAuthorityReader {
                     limit: LIST_LIMIT,
                 },
             )
-            .map_err(|_| StoreError::Denied)?
+            .map_err(membership_read_error)?
         {
             Outcome::Data { bytes, .. } => {
                 decode_matches(&bytes).map_err(|_| StoreError::Decode)?
@@ -180,6 +245,31 @@ impl ShipAuthorityReader {
         Ok(self.snapshot(scope)?.domain)
     }
 }
+fn membership_read_error(error: libssdb::client::Error) -> StoreError {
+    match error {
+        libssdb::client::Error::Rejected => StoreError::Denied,
+        other => StoreError::Engine(other.to_string()),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn membership_transport_error_is_not_a_tenant_denial() {
+    use libssdb::client::Error;
+    assert!(matches!(
+        membership_read_error(Error::Rejected),
+        StoreError::Denied
+    ));
+    assert!(matches!(
+        membership_read_error(Error::Busy),
+        StoreError::Engine(_)
+    ));
+    assert!(matches!(
+        membership_read_error(Error::Exchange(std::io::ErrorKind::TimedOut.into())),
+        StoreError::Engine(_)
+    ));
+}
+
 fn decode_fence(values: &[Scalar], scope: ScopeKey) -> Result<u64, StoreError> {
     let [Scalar::Text(id), Scalar::Text(owner), Scalar::Text(next), Scalar::Text(role), Scalar::Text(state), Scalar::Integer(rev)] =
         values

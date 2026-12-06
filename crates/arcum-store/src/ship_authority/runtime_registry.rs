@@ -440,6 +440,30 @@ impl ShipRuntimeRegistry {
             Mode::Maintenance => "MAINTENANCE",
         })
     }
+    /// Load the verified account's Ship and mode under one current fence.
+    /// As with operating_mode, an uninitialized policy is not a valid view.
+    pub fn member_operating_mode(
+        &self,
+        authenticated_user: Uuid,
+    ) -> Result<(ShipContext, &'static str), StoreError> {
+        use arcum_domain::execution_authority::Mode;
+        let snap = self.reader().snapshot(self.reader().scope)?;
+        let ctx = snap
+            .domain
+            .select(authenticated_user)
+            .map_err(|_| StoreError::Denied)?;
+        let mode = super::operating_policy::ShipPolicyStore(self.reader().clone())
+            .mode_at(&snap)?
+            .ok_or(StoreError::Denied)?;
+        self.rows().recheck(&snap)?;
+        let label = match mode {
+            Mode::Ready => "READY",
+            Mode::Locked => "LOCKED",
+            Mode::Maintenance => "MAINTENANCE",
+        };
+        Ok((ctx, label))
+    }
+
     pub fn select_member(&self, authenticated_user: Uuid) -> Result<ShipContext, StoreError> {
         let snap = self.reader().snapshot(self.reader().scope)?;
         let ctx = snap
@@ -458,10 +482,35 @@ impl ShipRuntimeRegistry {
         now: u64,
     ) -> Result<(Vec<InventoryResource>, Vec<ResourceRelation>, u64), StoreError> {
         let snap = self.reader().snapshot(self.reader().scope)?;
+        self.visible_inventory_at(&snap, ctx, catalog, grant_id, now)
+    }
+
+    pub fn visible_inventory_for_member(
+        &self,
+        user: Uuid,
+        catalog: &Catalog<'_>,
+        grant_id: Uuid,
+        now: u64,
+    ) -> Result<(Vec<InventoryResource>, Vec<ResourceRelation>, u64, Uuid), StoreError> {
+        let snap = self.reader().snapshot(self.reader().scope)?;
+        let ctx = snap.domain.select(user).map_err(|_| StoreError::Denied)?;
+        let (resources, relations, fence) =
+            self.visible_inventory_at(&snap, &ctx, catalog, grant_id, now)?;
+        Ok((resources, relations, fence, ctx.ship_id()))
+    }
+
+    fn visible_inventory_at(
+        &self,
+        snap: &Snapshot,
+        ctx: &ShipContext,
+        catalog: &Catalog<'_>,
+        grant_id: Uuid,
+        now: u64,
+    ) -> Result<(Vec<InventoryResource>, Vec<ResourceRelation>, u64), StoreError> {
         snap.domain
             .revalidate(ctx)
             .map_err(|_| StoreError::Denied)?;
-        let g = self.0.grant(&snap, grant_id)?.value;
+        let g = self.0.grant(snap, grant_id)?.value;
         let grant = g.grant;
         if g.source.is_some()
             || !grant.active
@@ -474,10 +523,10 @@ impl ShipRuntimeRegistry {
         {
             return Err(StoreError::Denied);
         }
-        let resources = self.resources(&snap, catalog)?;
-        let relations = self.relations(&snap, catalog, &resources)?;
+        let resources = self.resources(snap, catalog)?;
+        let relations = self.relations(snap, catalog, &resources)?;
         let all: Vec<_> = resources.iter().map(|r| r.value.record.clone()).collect();
-        let org = self.0.organization(&snap, ctx, &all)?;
+        let org = self.0.organization(snap, ctx, &all)?;
         let group = match grant.target {
             Target::Group { id, revision } => {
                 if !org.collections().iter().any(|g| {
@@ -504,7 +553,7 @@ impl ShipRuntimeRegistry {
             })
             .collect();
         visible.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
-        self.rows().recheck(&snap)?;
+        self.rows().recheck(snap)?;
         let ids: HashSet<_> = visible.iter().map(|r| r.id).collect();
         let mut edges: Vec<_> = relations
             .into_iter()

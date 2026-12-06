@@ -185,11 +185,13 @@ async fn ship(
 ) -> Result<Response, StatusCode> {
     let a = account(auth)?;
     let result = tokio::task::spawn_blocking(move || {
-        let ctx = state.registry.select_member(a.user).map_err(status)?;
+        let (ctx, mode) = state
+            .registry
+            .member_operating_mode(a.user)
+            .map_err(status)?;
         if now().is_none_or(|n| n >= a.expires) {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        let mode = state.registry.operating_mode(&ctx).map_err(status)?;
         Ok::<_, StatusCode>(ShipView {
             ship: ctx.ship_id(),
             role: ctx.role(),
@@ -216,16 +218,15 @@ async fn inventory(
         if n >= a.expires {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        let ctx = state.registry.select_member(a.user).map_err(status)?;
-        let (resources, relations, fence) = state
+        let (resources, relations, fence, ship) = state
             .registry
-            .visible_inventory(&ctx, &state.catalog(), q.grant, n)
+            .visible_inventory_for_member(a.user, &state.catalog(), q.grant, n)
             .map_err(status)?;
         if now().is_none_or(|n| n >= a.expires) {
             return Err(StatusCode::UNAUTHORIZED);
         }
         Ok::<_, StatusCode>(InventoryView {
-            ship: ctx.ship_id(),
+            ship,
             fence,
             resources,
             relations,
@@ -262,11 +263,10 @@ async fn grants(
     let a = account(auth)?;
     let result = tokio::task::spawn_blocking(move || {
         let n = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-        let ctx = state.registry.select_member(a.user).map_err(status)?;
-        let (grants, fence) = state
+        let (grants, fence, ship) = state
             .registry
             .access_store()
-            .own_grants(&ctx, n)
+            .own_grants_for_member(a.user, n)
             .map_err(status)?;
         let ended = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
         if ended >= a.expires {
@@ -283,7 +283,7 @@ async fn grants(
             })
             .collect();
         Ok::<_, StatusCode>(GrantsView {
-            ship: ctx.ship_id(),
+            ship,
             fence,
             grants,
         })
@@ -366,10 +366,9 @@ async fn workspace(
         if n >= a.expires {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        let ctx = state.registry.select_member(a.user).map_err(status)?;
         let v = state
             .registry
-            .workspace(&ctx, &state.catalog(), q.grant, q.resource, n)
+            .workspace_for_member(a.user, &state.catalog(), q.grant, q.resource, n)
             .map_err(status)?;
         let ended = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
         if ended >= a.expires {

@@ -92,6 +92,13 @@ impl ShipPolicyStore {
     fn snapshot(&self) -> Result<(Snapshot, Option<PolicyRow>), StoreError> {
         let scope = self.0.scope;
         let snap = self.0.snapshot(scope)?;
+        let policy = self.policy_row_at(&snap)?;
+        self.recheck_policy_snapshot(&snap)?;
+        Ok((snap, policy))
+    }
+
+    fn policy_row_at(&self, snap: &Snapshot) -> Result<Option<PolicyRow>, StoreError> {
+        let scope = self.0.scope;
         let table = self
             .0
             .session
@@ -121,6 +128,16 @@ impl ShipPolicyStore {
         } else {
             None
         };
+        Ok(policy)
+    }
+
+    fn recheck_policy_snapshot(&self, snap: &Snapshot) -> Result<(), StoreError> {
+        let scope = self.0.scope;
+        let table = self
+            .0
+            .session
+            .bind(MEMBERSHIP_TABLE)
+            .map_err(|_| StoreError::Contract)?;
         // The policy lookup and member read are distinct native requests.
         // Reject a snapshot if any conforming authority mutation intervened.
         self.0.admit()?;
@@ -139,8 +156,14 @@ impl ShipPolicyStore {
             }
             _ => return Err(StoreError::Conflict),
         }
-        Ok((snap, policy))
+        Ok(())
     }
+
+    /// Policy on the caller's exact snapshot. The caller rechecks before returning.
+    pub(super) fn mode_at(&self, snap: &Snapshot) -> Result<Option<Mode>, StoreError> {
+        Ok(self.policy_row_at(snap)?.map(|row| row.policy.mode))
+    }
+
     /// Missing policy fails closed, rather than assuming READY.
     pub fn load(&self, context: &ShipContext) -> Result<(OperatingPolicy, u64), StoreError> {
         let (snap, policy) = self.snapshot()?;

@@ -69,32 +69,56 @@ impl ShipRuntimeRegistry {
         id: Uuid,
         now: u64,
     ) -> Result<Workspace, StoreError> {
+        let snap = self.reader().snapshot(self.reader().scope)?;
+        self.workspace_at(&snap, ctx, catalog, visibility, id, now)
+    }
+
+    /// Select the verified browser account from the same current snapshot as
+    /// its resource view. The response still requires a final fence read.
+    pub fn workspace_for_member(
+        &self,
+        user: Uuid,
+        catalog: &Catalog<'_>,
+        visibility: Uuid,
+        id: Uuid,
+        now: u64,
+    ) -> Result<Workspace, StoreError> {
+        let snap = self.reader().snapshot(self.reader().scope)?;
+        let ctx = snap.domain.select(user).map_err(|_| StoreError::Denied)?;
+        self.workspace_at(&snap, &ctx, catalog, visibility, id, now)
+    }
+
+    fn workspace_at(
+        &self,
+        snap: &super::Snapshot,
+        ctx: &ShipContext,
+        catalog: &Catalog<'_>,
+        visibility: Uuid,
+        id: Uuid,
+        now: u64,
+    ) -> Result<Workspace, StoreError> {
         // The inspector does not publish relationships. Reuse one resource and
         // organization snapshot instead of expanding the whole Inventory graph
         // and then reading the same protected records again.
-        let snap = self.reader().snapshot(self.reader().scope)?;
         snap.domain
             .revalidate(ctx)
             .map_err(|_| StoreError::Denied)?;
         let fence = snap.fence_version;
         let access = self.access_store();
-        let (grants, gf) = access.own_grants(ctx, now)?;
-        if gf != fence {
-            return Err(StoreError::Conflict);
-        }
+        let grants = access.own_grants_at(snap, ctx, now)?;
         let visibility_grant = grants
             .iter()
             .find(|g| g.id == visibility && g.capability == Capability::InventoryRead)
             .ok_or(StoreError::Denied)?;
         let visibility_expires = visibility_grant.expires;
-        let resources = self.resources(&snap, catalog)?;
+        let resources = self.resources(snap, catalog)?;
         let current = resources
             .iter()
             .find(|r| r.value.record.id == id && r.value.active)
             .ok_or(StoreError::Denied)?;
         let resource = current.value.record.clone();
         let all: Vec<_> = resources.iter().map(|r| r.value.record.clone()).collect();
-        let org = access.organization(&snap, ctx, &all)?;
+        let org = access.organization(snap, ctx, &all)?;
         let matches = |target: Target| match target {
             Target::Ship => true,
             Target::Resource(r) => r == id,
@@ -114,18 +138,10 @@ impl ShipRuntimeRegistry {
         if !matches(visibility_grant.target) {
             return Err(StoreError::Denied);
         }
-        let binding = self.binding(&snap, id)?.map(|r| r.value);
-        let mode = match super::operating_policy::ShipPolicyStore(self.reader().clone()).load(ctx) {
-            Ok((policy, pf)) if pf == fence => Some(policy.mode),
-            Ok(_) => return Err(StoreError::Conflict),
-            Err(StoreError::Denied) => None,
-            Err(e) => return Err(e),
-        };
-        let (generation, ef) = super::enrollment::ShipEnrollmentStore(self.reader().clone())
-            .current_generation(ctx, id)?;
-        if ef != fence {
-            return Err(StoreError::Conflict);
-        }
+        let binding = self.binding(snap, id)?.map(|r| r.value);
+        let mode = super::operating_policy::ShipPolicyStore(self.reader().clone()).mode_at(snap)?;
+        let generation = super::enrollment::ShipEnrollmentStore(self.reader().clone())
+            .active_generation(snap, id)?;
         let rental = matches!(current.value.origin, Origin::Rental { .. });
         let mut tools = Vec::new();
         for t in catalog
@@ -228,8 +244,8 @@ impl ShipRuntimeRegistry {
             });
         }
         tools.sort_by_key(|t| t.id);
-        let server = self.server_view(&snap, &resource, binding.as_ref(), generation.as_ref())?;
-        self.rows().recheck(&snap)?;
+        let server = self.server_view(snap, &resource, binding.as_ref(), generation.as_ref())?;
+        self.rows().recheck(snap)?;
         Ok(Workspace {
             resource,
             fence,
