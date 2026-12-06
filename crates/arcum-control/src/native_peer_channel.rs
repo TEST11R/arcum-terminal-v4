@@ -7,6 +7,8 @@ use rustix::{
 };
 use std::{
     fs,
+    io::{self, Read, Write},
+    num::NonZeroU32,
     os::unix::{
         fs::{FileTypeExt, MetadataExt},
         net::UnixStream,
@@ -18,6 +20,7 @@ use std::{
 /// Trusted deployment input. A connector route never accepts a URL or a socket
 /// path supplied by the authenticated Bridge account. Signed dispatch and
 /// receipt checks remain mandatory after transport authentication.
+#[derive(Clone)]
 pub struct UnixPeerRoute {
     socket: PathBuf,
     peer_uid: u32,
@@ -46,6 +49,10 @@ impl UnixPeerRoute {
     /// Reject substituted or publicly writable paths and authenticate the local
     /// process before exchanging bytes. A full listener queue fails closed.
     pub fn open(&self) -> Result<UnixStream, DeliveryError> {
+        self.open_pinned(None)
+    }
+
+    fn open_pinned(&self, expected_pid: Option<NonZeroU32>) -> Result<UnixStream, DeliveryError> {
         let parent = self.socket.parent().ok_or(DeliveryError::Transport)?;
         if fs::canonicalize(parent).map_err(|_| DeliveryError::Transport)? != parent {
             return Err(DeliveryError::Transport);
@@ -73,7 +80,10 @@ impl UnixPeerRoute {
         // connection loop, alternate endpoint, or retry after signed dispatch.
         connect(&fd, &addr).map_err(|_| DeliveryError::Transport)?;
         let peer = sockopt::socket_peercred(&fd).map_err(|_| DeliveryError::Transport)?;
-        if peer.uid.as_raw() != self.peer_uid {
+        if peer.uid.as_raw() != self.peer_uid
+            || expected_pid
+                .is_some_and(|pid| u32::try_from(peer.pid.as_raw_pid()).ok() != Some(pid.get()))
+        {
             return Err(DeliveryError::Transport);
         }
         let flags = fcntl_getfl(&fd).map_err(|_| DeliveryError::Transport)?;
@@ -86,6 +96,55 @@ impl UnixPeerRoute {
             .set_write_timeout(Some(self.timeout))
             .map_err(|_| DeliveryError::Transport)?;
         Ok(stream)
+    }
+
+    /// Build a one-exchange stream without starting the worker's socket timeout.
+    /// Kernel credentials are checked exactly once, on the first nonempty write.
+    pub fn deferred(&self, expected_pid: Option<NonZeroU32>) -> DeferredUnixPeerStream {
+        DeferredUnixPeerStream {
+            route: Some(self.clone()),
+            expected_pid,
+            connected: None,
+        }
+    }
+}
+
+pub struct DeferredUnixPeerStream {
+    route: Option<UnixPeerRoute>,
+    expected_pid: Option<NonZeroU32>,
+    connected: Option<UnixStream>,
+}
+impl Write for DeferredUnixPeerStream {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.is_empty() {
+            return Ok(0);
+        }
+        if self.connected.is_none() {
+            let route = self.route.take().ok_or(io::ErrorKind::NotConnected)?;
+            self.connected = Some(
+                route
+                    .open_pinned(self.expected_pid)
+                    .map_err(|_| io::ErrorKind::PermissionDenied)?,
+            );
+        }
+        self.connected
+            .as_mut()
+            .ok_or(io::ErrorKind::NotConnected)?
+            .write(bytes)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.connected
+            .as_mut()
+            .ok_or(io::ErrorKind::NotConnected)?
+            .flush()
+    }
+}
+impl Read for DeferredUnixPeerStream {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        self.connected
+            .as_mut()
+            .ok_or(io::ErrorKind::NotConnected)?
+            .read(bytes)
     }
 }
 
@@ -151,9 +210,16 @@ mod tests {
         fs::set_permissions(&p, fs::Permissions::from_mode(0o660)).unwrap();
         let uid = rustix::process::geteuid().as_raw();
         let route = UnixPeerRoute::new(p, uid, Duration::from_secs(1)).unwrap();
-        let mut bridge = route.open().unwrap();
-        let (mut worker, _) = listener.accept().unwrap();
+        let mut bridge = route.deferred(NonZeroU32::new(std::process::id()));
+        listener.set_nonblocking(true).unwrap();
+        assert!(matches!(listener.accept(), Err(e) if e.kind() == io::ErrorKind::WouldBlock));
+        assert_eq!(
+            bridge.read(&mut [0]).unwrap_err().kind(),
+            io::ErrorKind::NotConnected
+        );
+        assert!(matches!(listener.accept(), Err(e) if e.kind() == io::ErrorKind::WouldBlock));
         bridge.write_all(b"ready").unwrap();
+        let (mut worker, _) = listener.accept().unwrap();
         let mut msg = [0; 5];
         worker.read_exact(&mut msg).unwrap();
         assert_eq!(&msg, b"ready");

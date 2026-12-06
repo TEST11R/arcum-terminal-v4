@@ -836,75 +836,6 @@ fn native_http_worker_child() {
     .unwrap();
 }
 
-// Connect at the first dispatch write, not before the durable lease claim.
-// The worker socket's I/O deadline must not include unrelated SSDB admission.
-struct DeferredWorkerChannel {
-    route: arcum_control::native_peer_channel::UnixPeerRoute,
-    expected_pid: u32,
-    stream: Option<UnixStream>,
-    attempted: bool,
-}
-
-impl DeferredWorkerChannel {
-    fn connect(&mut self) -> std::io::Result<()> {
-        use std::os::fd::AsRawFd;
-        let denied =
-            || std::io::Error::new(std::io::ErrorKind::PermissionDenied, "fixture worker peer");
-        if self.attempted {
-            return Err(denied());
-        }
-        self.attempted = true;
-        let stream = self.route.open().map_err(|_| denied())?;
-        let mut cred = libc::ucred {
-            pid: -1,
-            uid: u32::MAX,
-            gid: u32::MAX,
-        };
-        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-        if unsafe {
-            libc::getsockopt(
-                stream.as_raw_fd(),
-                libc::SOL_SOCKET,
-                libc::SO_PEERCRED,
-                (&mut cred as *mut libc::ucred).cast(),
-                &mut len,
-            )
-        } != 0
-            || len as usize != std::mem::size_of::<libc::ucred>()
-            || u32::try_from(cred.pid).ok() != Some(self.expected_pid)
-        {
-            return Err(denied());
-        }
-        self.stream = Some(stream);
-        Ok(())
-    }
-}
-impl std::io::Write for DeferredWorkerChannel {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        if self.stream.is_none() {
-            self.connect()?;
-        }
-        self.stream
-            .as_mut()
-            .ok_or(std::io::ErrorKind::NotConnected)?
-            .write(bytes)
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.stream
-            .as_mut()
-            .ok_or(std::io::ErrorKind::NotConnected)?
-            .flush()
-    }
-}
-impl std::io::Read for DeferredWorkerChannel {
-    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
-        self.stream
-            .as_mut()
-            .ok_or(std::io::ErrorKind::NotConnected)?
-            .read(bytes)
-    }
-}
-
 struct HttpFixture {
     resource: InventoryResource,
     route: RackRoute,
@@ -1023,20 +954,17 @@ impl FileRuntime for HttpFixture {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        let channel = DeferredWorkerChannel {
-            route: UnixPeerRoute::new(
-                supervised.path.join("worker.sock"),
-                worker_uid,
-                Duration::from_secs(10),
-            )?,
-            expected_pid: supervised
-                .child
-                .as_ref()
-                .ok_or(DeliveryError::Transport)?
-                .id(),
-            stream: None,
-            attempted: false,
-        };
+        let pid = supervised
+            .child
+            .as_ref()
+            .and_then(|child| std::num::NonZeroU32::new(child.id()))
+            .ok_or(DeliveryError::Transport)?;
+        let channel = UnixPeerRoute::new(
+            supervised.path.join("worker.sock"),
+            worker_uid,
+            Duration::from_secs(10),
+        )?
+        .deferred(Some(pid));
         let pin = supervised.pin.clone();
         Ok(Channel {
             observation: observed,
@@ -1100,6 +1028,14 @@ fn exercise_http(
     };
     let slot = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = slot.local_addr().unwrap();
+    let runner = std::env::var_os("ARCUM_FILE_BROWSER_RUNNER");
+    let https = runner
+        .as_ref()
+        .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+    let origin = https
+        .as_ref()
+        .map(|v| format!("https://{}", v.local_addr().unwrap()))
+        .unwrap_or_else(|| ORIGIN.to_owned());
     protected(
         &session,
         serde_json::json!({"sessions":[{
@@ -1109,7 +1045,7 @@ fn exercise_http(
     );
     protected(
         &config,
-        serde_json::json!({"bind":addr, "https_origin":ORIGIN,
+        serde_json::json!({"bind":addr, "https_origin":origin,
             "route":route, "connection":endpoint, "sessions":session, "types":fixture.types,
             "relations":[], "tools":fixture.tools, "issuers":fixture.issuers
         }),
@@ -1134,6 +1070,42 @@ fn exercise_http(
         assert!(Instant::now() < until);
         std::thread::sleep(Duration::from_millis(25));
     }
+    drop(https);
+
+    if let Some(script) = runner {
+        let mut browser = Command::new(std::env::var_os("ARCUM_FILE_BROWSER_NODE").unwrap())
+            .arg(script)
+            .arg(addr.to_string())
+            .arg(&origin)
+            .arg(path)
+            .arg(std::env::var_os("ARCUM_FILE_BROWSER_PACKAGES").unwrap())
+            .arg(std::env::var_os("ARCUM_FILE_BROWSER_CHROMIUM").unwrap())
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        browser
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(token.as_bytes())
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(170);
+        let result = loop {
+            if let Some(status) = browser.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = browser.kill();
+                let _ = browser.wait();
+                panic!("native browser fixture timed out");
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        server.abort();
+        assert!(result.success(), "native browser fixture exited {result}");
+        return;
+    }
+
     let headers = format!("Origin: {ORIGIN}\r\n");
     let login = post(
         addr,

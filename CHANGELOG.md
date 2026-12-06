@@ -174,3 +174,5 @@ Bridge availability correction: Server quick actions and inspector retain File M
 - Forward the received lease and dispatch signatures to the provisioned
   attestor. The pinned native fixture now obtains authority at worker receipt
   time from the exact signed envelope, without a precomputed response.
+
+- Verify the native File Manager with the scoped deferred connector and an isolated browser regression.
