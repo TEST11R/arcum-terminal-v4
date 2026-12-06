@@ -10,3 +10,5 @@ Run as root on Linux x86_64 with systemd, curl, OpenSSL, xz and coreutils. The r
 
 ### Enrollment lifecycle
 The same active token reconciles the native signed claim and reports "This system is already enrolled in this Ship." The same resource and generation remain. A new valid token targeting the existing Server rotates the generation atomically; its predecessor cannot reclaim authority. Invalid, expired, wrong-resource and superseded tokens fail without replacing the committed authority. The installer reuses the exact verified release binary when possible and retains the existing active observation timer. The shell wrapper supports the existing signed v3 binary. No additional execution components are activated by this patch.
+
+Server components development: the next backend revision explicitly revokes a linked predecessor token in the generation-replacement transaction. Older unlinked claims remain fenced by their retired generation. The public signed package has not changed in this batch; the file and terminal transport/runtime are not installed or activated by this candidate.

@@ -51,7 +51,7 @@ fn cap(t: &ReadTool) -> Capability {
         | ReadKind::ServerMetrics
         | ReadKind::ServerDescribe
         | ReadKind::ServiceStatus => Capability::InventoryRead,
-        ReadKind::FileCreate => Capability::FilesWrite,
+        ReadKind::FileCreate | ReadKind::DirectoryCreate => Capability::FilesWrite,
         ReadKind::FileRead | ReadKind::FileStat | ReadKind::DirectoryList => Capability::FilesRead,
     }
 }

@@ -15,6 +15,7 @@ pub enum OperationKind {
     FileRead,
     FileStat,
     DirectoryList,
+    DirectoryCreate,
     FileCreate,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +28,9 @@ pub enum OperationRequest {
     },
     ServiceStatus {
         unit: String,
+    },
+    DirectoryCreate {
+        path: String,
     },
     FileCreate {
         path: String,
@@ -59,6 +63,7 @@ impl OperationRequest {
             Self::ServerDescribe { .. } => OperationKind::ServerDescribe,
             Self::ServiceStatus { .. } => OperationKind::ServiceStatus,
             Self::FileCreate { .. } => OperationKind::FileCreate,
+            Self::DirectoryCreate { .. } => OperationKind::DirectoryCreate,
             Self::DirectoryList { .. } => OperationKind::DirectoryList,
             Self::FileStat { .. } => OperationKind::FileStat,
             Self::FileRead { .. } => OperationKind::FileRead,
@@ -70,7 +75,7 @@ impl OperationRequest {
             | OperationKind::ServerMetrics
             | OperationKind::ServerDescribe
             | OperationKind::ServiceStatus => Capability::InventoryRead,
-            OperationKind::FileCreate => Capability::FilesWrite,
+            OperationKind::FileCreate | OperationKind::DirectoryCreate => Capability::FilesWrite,
             OperationKind::FileRead | OperationKind::FileStat | OperationKind::DirectoryList => {
                 Capability::FilesRead
             }
@@ -121,6 +126,12 @@ impl OperationRequest {
                 b.push(7);
                 b.extend_from_slice(&(unit.len() as u32).to_be_bytes());
                 b.extend_from_slice(unit.as_bytes());
+            }
+            Self::DirectoryCreate { path } => {
+                validate_path(path)?;
+                b.push(9);
+                b.extend_from_slice(&(path.len() as u32).to_be_bytes());
+                b.extend_from_slice(path.as_bytes());
             }
             Self::FileCreate {
                 path,
@@ -218,7 +229,7 @@ impl OperationTool {
             && self.adapter_version != 0
             && &self.resource_type == resource_type
             && match self.kind {
-                OperationKind::FileCreate => {
+                OperationKind::FileCreate | OperationKind::DirectoryCreate => {
                     matches!(resource_type.id.as_str(), "server" | "storage")
                         && capability == Capability::FilesWrite
                 }

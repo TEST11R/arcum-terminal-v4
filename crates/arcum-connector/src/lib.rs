@@ -619,3 +619,5 @@ pub mod typed_read;
 pub mod read_worker;
 
 pub mod server;
+
+pub mod native_pty;

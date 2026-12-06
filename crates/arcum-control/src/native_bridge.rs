@@ -64,6 +64,7 @@ pub struct NativeBridge {
     catalog: BridgeCatalog,
     commercial: Option<ShipCommercial>,
     observations: Option<Arc<crate::native_observation::Hub>>,
+    file_runtime: Option<Arc<dyn crate::native_files::FileRuntime>>,
     install_tokens: Option<(
         arcum_store::ship_authority::enrollment::ShipEnrollmentStore,
         String,
@@ -76,6 +77,7 @@ impl NativeBridge {
             catalog,
             commercial: None,
             observations: None,
+            file_runtime: None,
             install_tokens: None,
         }
     }
@@ -98,6 +100,10 @@ impl NativeBridge {
         self.install_tokens = Some((store, origin));
         self
     }
+    pub fn with_file_runtime(mut self, runtime: Arc<dyn crate::native_files::FileRuntime>) -> Self {
+        self.file_runtime = Some(runtime);
+        self
+    }
     fn catalog(&self) -> Catalog<'_> {
         Catalog {
             types: &self.catalog.types,
@@ -112,6 +118,11 @@ impl NativeBridge {
             .route("/v4/bridge", get(bridge_page))
             .route("/v4/bridge.js", get(bridge_script))
             .route("/v4/bridge.css", get(bridge_style))
+            .route("/v4/server-files.js", get(file_script))
+            .route(
+                "/v4/ship/files",
+                post(files).layer(axum::extract::DefaultBodyLimit::max(16384)),
+            )
             .route("/v4/ship/grants", get(grants))
             .route(
                 "/v4/ship/install-token",
@@ -381,8 +392,21 @@ async fn workspace(
             #[serde(flatten)]
             workspace: arcum_store::ship_authority::workspace::Workspace,
             observation: Option<crate::native_observation::Sample>,
+            file_manager: bool,
         }
+        let file_manager = state
+            .file_runtime
+            .as_ref()
+            .is_some_and(|rt| rt.available(&v.resource))
+            && v.tools.iter().any(|t| {
+                crate::native_files::is_file_operation(t.operation)
+                    && matches!(
+                        t.availability,
+                        arcum_store::ship_authority::workspace::Availability::Candidate
+                    )
+            });
         Ok::<_, StatusCode>(View {
+            file_manager,
             workspace: v,
             observation,
         })
@@ -466,4 +490,114 @@ async fn install_token(
     .await
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
     Ok(private(result))
+}
+
+async fn file_script(auth: Option<Extension<VerifiedAccount>>) -> Result<Response, StatusCode> {
+    account(auth)?;
+    Ok(asset(
+        "text/javascript; charset=utf-8",
+        include_str!("native_bridge_assets/server-files.js"),
+    ))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileBody {
+    resource: Uuid,
+    visibility: Uuid,
+    tool: Uuid,
+    grant: Uuid,
+    operation: arcum_domain::typed_read::ReadRequest,
+    #[serde(default)]
+    payload: Vec<u8>,
+}
+async fn files(
+    State(s): State<Arc<NativeBridge>>,
+    auth: Option<Extension<VerifiedAccount>>,
+    headers: HeaderMap,
+    Json(q): Json<FileBody>,
+) -> Result<Response, StatusCode> {
+    let a = account(auth)?;
+    let (_, origin) = s
+        .install_tokens
+        .as_ref()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let mut origins = headers.get_all(header::ORIGIN).iter();
+    if origins.next().and_then(|v| v.to_str().ok()) != Some(origin.as_str())
+        || origins.next().is_some()
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let rt = s
+        .file_runtime
+        .clone()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let result = tokio::task::spawn_blocking(move || {
+        let ctx = s.registry.select_member(a.user).map_err(status)?;
+        let n = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        if n >= a.expires {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        let v = s
+            .registry
+            .workspace(&ctx, &s.catalog(), q.visibility, q.resource, n)
+            .map_err(status)?;
+        if !v.tools.iter().any(|t| {
+            t.id == q.tool
+                && t.operation == q.operation.kind()
+                && t.grants.contains(&q.grant)
+                && matches!(
+                    t.availability,
+                    arcum_store::ship_authority::workspace::Availability::Candidate
+                )
+        }) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let out = crate::native_files::execute(
+            rt.as_ref(),
+            &s.registry,
+            &s.catalog(),
+            &ctx,
+            crate::native_files::Request {
+                resource: &v.resource,
+                tool: q.tool,
+                grant: q.grant,
+                operation: &q.operation,
+                payload: &q.payload,
+                account_expires: a.expires,
+                visibility_expires: v.visibility_expires,
+            },
+        )
+        .map_err(|e| match e {
+            crate::native_delivery::DeliveryError::Claim(e) => status(e),
+            _ => StatusCode::SERVICE_UNAVAILABLE,
+        })?;
+        // Recheck exact visibility before releasing ephemeral file output.
+        let end = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        if end >= a.expires {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        let current = s.registry.select_member(a.user).map_err(status)?;
+        let after = s
+            .registry
+            .workspace(&current, &s.catalog(), q.visibility, q.resource, end)
+            .map_err(status)?;
+        if after.resource != v.resource
+            || after.server.as_ref().and_then(|x| x.generation)
+                != v.server.as_ref().and_then(|x| x.generation)
+            || !after.tools.iter().any(|t| {
+                t.id == q.tool
+                    && t.grants.contains(&q.grant)
+                    && matches!(
+                        t.availability,
+                        arcum_store::ship_authority::workspace::Availability::Candidate
+                    )
+            })
+        {
+            return Err(StatusCode::CONFLICT);
+        }
+        Ok::<_, StatusCode>(out)
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
+    Ok(private(serde_json::json!({"bytes":result})))
 }

@@ -1,0 +1,18 @@
+# Server workspace components
+
+File Manager is mounted by the native Bridge only for an active Server workspace with a qualified runtime and matching current operation grants. Its GUI supports directory navigation, file previews, bounded downloads, new file uploads and folder creation against the connector's configured private managed root. It does not browse the Bridge host. Existing files are not overwritten, renamed or removed by this adapter. Directory listings are bounded previews (32 entries); reads/downloads are bounded to 32 KiB and new files to 2 KiB.
+
+Terminal uses the pinned latest stable npm versions observed in this laboratory: @xterm/xterm 6.0.0 and @xterm/addon-fit 0.11.0. The renderer requires an injected qualified PTY transport, forwards actual UTF-8 input bytes and viewport sizes, and disposes on disconnect. The native connector PTY requires current exact signed TerminalOpen authority and rejects root execution. No network PTY runtime is enabled by this batch.
+
+## Build and test
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+npm test
+npm run test:browser
+npm run stage -- /absolute/path/to/new-assets-directory
+```
+
+The stage script verifies installed versions against the lock, copies browser ESM assets and upstream MIT licenses, rewrites only local imports, and emits a deterministic SHA-256 manifest. Serve these as authenticated same-origin assets when the qualified terminal transport is integrated; include xterm.css and no CDN. Browser dev dependencies are laboratory-only and must not be included in a runtime bundle.
+
+The browser test uses real headless Chromium and a disposable loopback-only filesystem fixture and a test transport callback. It verifies the actual UI, not remote execution. The Rust connector tests independently drive real Linux file operations and PTY I/O under an unprivileged account. The native mapper test uses the real pinned SSDB engine in disposable storage, never the live Ship database.

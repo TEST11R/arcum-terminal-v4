@@ -718,3 +718,177 @@ fn native_ship_membership_snapshot() {
         "PASS native restart, durable intent, duplicate Master denial and other Ship unchanged"
     );
 }
+
+#[test]
+fn native_install_token_rotation_and_replay() {
+    use arcum_domain::{enrollment::InstallClaim, execution_authority::Capability};
+    use arcum_store::{
+        route_registry::RouteRegistry,
+        ship_authority::{
+            enrollment::ShipEnrollmentStore,
+            runtime_registry::{Catalog, ShipRuntimeRegistry},
+            ShipAuthorityReader, FENCE_ID, MEMBERSHIP_COLUMNS, MEMBERSHIP_TABLE,
+        },
+    };
+    use std::collections::HashSet;
+    let bin = PathBuf::from(std::env::var_os("ARCUM_SSDB_BIN").expect("ARCUM_SSDB_BIN"));
+    let parent = PathBuf::from(std::env::var_os("ARCUM_MAP_LAB").unwrap()).join(format!(
+        "token-{}",
+        &Uuid::new_v4().simple().to_string()[..12]
+    ));
+    fs::create_dir(&parent).unwrap();
+    let db = parent.join("db");
+    let dbs = db.to_str().unwrap();
+    run(&bin, &["init", dbs]);
+    let mut args = vec![
+        "enroll".to_string(),
+        dbs.into(),
+        "ship".into(),
+        "private".into(),
+    ];
+    args.extend(ENROLL_POLICY.iter().map(|(k, v)| format!("{k}={v}")));
+    run(&bin, &args.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut table = vec!["table", dbs, "ship", "create", MEMBERSHIP_TABLE];
+    table.extend(MEMBERSHIP_COLUMNS);
+    run(&bin, &table);
+    let mut engine = Engine {
+        bin: bin.clone(),
+        db: db.clone(),
+        process: Some(
+            Command::new(&bin)
+                .args(["serve", dbs])
+                .stdout(Stdio::null())
+                .stderr(Stdio::from(
+                    fs::File::create(parent.join("engine.log")).unwrap(),
+                ))
+                .spawn()
+                .unwrap(),
+        ),
+    };
+    let connection = db.join("apps/ship/connection");
+    let ep = Endpoint::read(&connection).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !ep.socket.exists() {
+        assert!(engine
+            .process
+            .as_mut()
+            .unwrap()
+            .try_wait()
+            .unwrap()
+            .is_none());
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let ship = Uuid::new_v4();
+    let user = Uuid::new_v4();
+    let mid = Uuid::new_v4();
+    let r = route(ship, &ep);
+    let routes = RouteRegistry::validate(vec![r]).unwrap();
+    let s = Session::open(&connection).unwrap();
+    let t = s.bind(MEMBERSHIP_TABLE).unwrap();
+    let ship_text = ship.to_string();
+    let mid_text = mid.to_string();
+    let user_text = user.to_string();
+    t.insert(
+        *Uuid::new_v4().as_bytes(),
+        2,
+        &[
+            ScalarRef::Text(&mid_text),
+            ScalarRef::Text(&ship_text),
+            ScalarRef::Text(&user_text),
+            ScalarRef::Text("MASTER"),
+            ScalarRef::Text("ACTIVE"),
+            ScalarRef::Integer(1),
+        ],
+    )
+    .unwrap();
+    t.insert(
+        *Uuid::new_v4().as_bytes(),
+        1,
+        &[
+            ScalarRef::Text(FENCE_ID),
+            ScalarRef::Text(&ship_text),
+            ScalarRef::Text("3"),
+            ScalarRef::Text("FENCE"),
+            ScalarRef::Text("ACTIVE"),
+            ScalarRef::Integer(1),
+        ],
+    )
+    .unwrap();
+    let reader = ShipAuthorityReader::open(&routes, r.scope, &connection).unwrap();
+    let ctx = reader.memberships(r.scope).unwrap().select(user).unwrap();
+    let store = ShipEnrollmentStore::open(&routes, r.scope, &connection).unwrap();
+    let runtime = ShipRuntimeRegistry::open(&routes, r.scope, &connection).unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let key = arcum_domain::generate_connector_key();
+    let claim = |token: String, target: Option<Uuid>| {
+        let mut q = InstallClaim {
+            token,
+            name: "native-lab-server".into(),
+            existing_resource: target,
+            request: Uuid::new_v4(),
+            generation_id: Uuid::new_v4(),
+            connector: Uuid::new_v4(),
+            public_key: key.verifying_key().to_bytes(),
+            signature: vec![],
+        };
+        q.signature = arcum_domain::sign_connector(&key, &q.signing_bytes().unwrap()).to_vec();
+        q
+    };
+    let first = claim(
+        store
+            .issue_install(&ctx, None, true, true, now + 600, now)
+            .unwrap(),
+        None,
+    );
+    let a = store.redeem_install(first.clone(), now).unwrap();
+    assert_eq!(a.receipt.generation, 1);
+    assert_eq!(a.receipt.ceiling.capabilities.len(), 9);
+    assert_eq!(store.redeem_install(first.clone(), now).unwrap(), a);
+    let replacement = claim(
+        store
+            .issue_install(&ctx, Some(a.resource), true, false, now + 900, now)
+            .unwrap(),
+        Some(a.resource),
+    );
+    let b = store.redeem_install(replacement.clone(), now).unwrap();
+    assert_eq!(a.resource, b.resource);
+    assert_eq!(b.receipt.generation, 2);
+    assert_eq!(b.expires_at, now + 900);
+    assert!(b.receipt.ceiling.read_only);
+    assert!(b
+        .receipt
+        .ceiling
+        .capabilities
+        .contains(&Capability::FilesRead));
+    assert!(!b
+        .receipt
+        .ceiling
+        .capabilities
+        .contains(&Capability::FilesWrite));
+    assert!(store.redeem_install(first, now).is_err());
+    assert_eq!(store.redeem_install(replacement.clone(), now).unwrap(), b);
+    assert!(store.redeem_install(replacement, now + 900).is_err());
+    let (active, _) = store.current_generation(&ctx, a.resource).unwrap();
+    let active = active.unwrap();
+    assert_eq!(active.id, b.receipt.generation_id);
+    assert_eq!(active.generation, 2);
+    let types = HashSet::from([arcum_domain::inventory::ResourceType {
+        id: "server".into(),
+        version: 1,
+    }]);
+    let rel = HashSet::new();
+    let cat = Catalog {
+        types: &types,
+        relations: &rel,
+        tools: &[],
+        issuers: &[],
+    };
+    let (inventory, _) = runtime.inventory_snapshot(&ctx, &cat).unwrap();
+    assert_eq!(inventory.len(), 1);
+    assert_eq!(inventory[0].record.id, a.resource);
+    drop(engine);
+}

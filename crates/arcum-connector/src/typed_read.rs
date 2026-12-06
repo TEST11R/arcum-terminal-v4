@@ -164,6 +164,7 @@ fn directory_list(root: &File, path: Option<&str>, max_entries: u32) -> Result<V
     let iter = std::fs::read_dir(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
         .map_err(|_| ReadError::Io)?;
     let mut names = Vec::new();
+    let mut entries = Vec::new();
     let mut truncated = false;
     let mut omitted = false;
     for (i, entry) in iter.enumerate() {
@@ -175,14 +176,27 @@ fn directory_list(root: &File, path: Option<&str>, max_entries: u32) -> Result<V
         let name = entry.file_name();
         match name.to_str() {
             Some(n) if n.len() <= 255 && !n.chars().any(char::is_control) => {
-                names.push(n.to_owned())
+                let kind = entry.file_type().map_err(|_| ReadError::Io)?;
+                // Do not follow links or open entries merely to list them.
+                let kind = if kind.is_symlink() {
+                    "symlink"
+                } else if kind.is_dir() {
+                    "directory"
+                } else if kind.is_file() {
+                    "file"
+                } else {
+                    "other"
+                };
+                names.push(n.to_owned());
+                entries.push(serde_json::json!({"name":n,"kind":kind}));
             }
             _ => omitted = true,
         }
     }
     names.sort_unstable();
+    entries.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
     let output = serde_json::to_vec(
-        &serde_json::json!({"names":names,"truncated":truncated,"omitted_names":omitted}),
+        &serde_json::json!({"names":names,"entries":entries,"truncated":truncated,"omitted_names":omitted}),
     )
     .map_err(|_| ReadError::Io)?;
     if output.len() > arcum_domain::typed_read::MAX_FILE_READ as usize {
@@ -303,6 +317,36 @@ fn create_file(
     dir.sync_all().map_err(|_| ReadError::Io)?;
     serde_json::to_vec(&serde_json::json!({"created":true,"size_bytes":payload.len()}))
         .map_err(|_| ReadError::Io)
+}
+/// Create exactly one directory under the separately qualified private write root.
+fn create_directory(root: &File, path: &str, expires: u64) -> Result<Vec<u8>, ReadError> {
+    let (parent, name) = match path.rsplit_once('/') {
+        Some((p, n)) => (pinned_path(root, p)?, n),
+        None => (root.try_clone().map_err(|_| ReadError::Io)?, path),
+    };
+    let m = parent.metadata().map_err(|_| ReadError::Io)?;
+    if !m.is_dir() || m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o077 != 0 {
+        return Err(ReadError::Denied);
+    }
+    let dir = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC)
+        .open(format!("/proc/self/fd/{}", parent.as_raw_fd()))
+        .map_err(|_| ReadError::Io)?;
+    let a = dir.metadata().map_err(|_| ReadError::Io)?;
+    if a.dev() != m.dev() || a.ino() != m.ino() || a.uid() != m.uid() || a.mode() & 0o077 != 0 {
+        return Err(ReadError::Denied);
+    }
+    let name = CString::new(name).map_err(|_| ReadError::Denied)?;
+    if unix_now()? >= expires {
+        return Err(ReadError::Stale);
+    }
+    // mkdirat never replaces an existing entry. Uncertain fsync is not retried.
+    if unsafe { libc::mkdirat(dir.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
+        return Err(ReadError::Io);
+    }
+    dir.sync_all().map_err(|_| ReadError::Io)?;
+    Ok(br#"{"created":true}"#.to_vec())
 }
 fn proc_text(path: &str) -> Result<String, ReadError> {
     let mut s = String::new();
@@ -458,7 +502,7 @@ pub fn execute_operation(
         | ReadRequest::ServerMetrics
         | ReadRequest::ServerDescribe { .. }
         | ReadRequest::ServiceStatus { .. } => None,
-        ReadRequest::FileCreate { .. } => {
+        ReadRequest::FileCreate { .. } | ReadRequest::DirectoryCreate { .. } => {
             let path = write_root.ok_or(ReadError::Denied)?;
             if path.starts_with(journal) || journal.starts_with(path) {
                 return Err(ReadError::Denied);
@@ -493,6 +537,15 @@ pub fn execute_operation(
             crate::server::describe(pin, *revision, unix_now()?)?
         }
         ReadRequest::ServiceStatus { unit } => crate::server::service_status(unit)?,
+        ReadRequest::DirectoryCreate { path } => create_directory(
+            root.as_ref().ok_or(ReadError::Denied)?,
+            path,
+            dispatch
+                .lease
+                .expires_at
+                .min(pin.dispatch_key_expires)
+                .min(pin.authority.valid_until),
+        )?,
         ReadRequest::FileCreate { path, .. } => create_file(
             root.as_ref().ok_or(ReadError::Denied)?,
             path,
@@ -537,4 +590,53 @@ pub fn execute_operation(
         bytes: output,
         digest,
     })
+}
+
+#[cfg(test)]
+mod file_operation_tests {
+    use super::*;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    #[test]
+    fn actual_directory_and_file_operations() {
+        let path = std::env::temp_dir().join(format!("arcum-file-test-{}", Uuid::new_v4()));
+        std::fs::create_dir(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(path.clone());
+        let dir = root_dir(&path, true).unwrap();
+        let expires = unix_now().unwrap() + 30;
+        create_directory(&dir, "docs", expires).unwrap();
+        assert!(create_directory(&dir, "docs", expires).is_err());
+        let data = b"real filesystem fixture\n";
+        create_file(&dir, "docs/report.txt", data, expires).unwrap();
+        assert!(create_file(&dir, "docs/report.txt", b"replace", expires).is_err());
+        assert_eq!(
+            bounded_file(&dir, "docs/report.txt", 0, 1024).unwrap(),
+            data
+        );
+        let stat: serde_json::Value =
+            serde_json::from_slice(&file_stat(&dir, "docs/report.txt").unwrap()).unwrap();
+        assert_eq!(stat["size_bytes"], data.len());
+        symlink("docs/report.txt", path.join("link")).unwrap();
+        assert!(bounded_file(&dir, "link", 0, 10).is_err());
+        assert!(create_directory(&dir, "link/child", expires).is_err());
+        assert!(create_directory(&dir, "late", 0).is_err());
+        let v: serde_json::Value =
+            serde_json::from_slice(&directory_list(&dir, None, 32).unwrap()).unwrap();
+        assert_eq!(
+            v["entries"],
+            serde_json::json!([{"name":"docs","kind":"directory"},{"name":"link","kind":"symlink"}])
+        );
+        let v: serde_json::Value =
+            serde_json::from_slice(&directory_list(&dir, Some("docs"), 32).unwrap()).unwrap();
+        assert_eq!(
+            v["entries"],
+            serde_json::json!([{"name":"report.txt","kind":"file"}])
+        );
+    }
 }

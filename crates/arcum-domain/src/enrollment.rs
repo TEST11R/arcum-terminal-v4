@@ -44,6 +44,8 @@ pub struct Generation {
     pub active: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_token: Option<Uuid>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -259,6 +261,7 @@ pub fn claim(
         ceiling: receipt.ceiling.clone(),
         active: true,
         expires_at: None,
+        install_token: None,
     };
     let mut spent_ticket = ticket.clone();
     spent_ticket.revision = ticket.revision.checked_add(1).ok_or(Error::Overflow)?;

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add tested graphical Server File Manager, typed directory creation and entry metadata, native file operation admission coordinator, real Linux PTY primitive, pinned xterm.js 6.0.0 renderer and deterministic asset staging. Atomically revoke linked predecessor enrollment tokens on rotation. Runtime qualification remains required.
+
 - Replace manual Server enrollment with authenticated read/write/expiry tokens, automatic atomic Inventory registration, signed passive observations, and a single managed installer command. Remove inactive Server operation tabs.
 
 - Correct server enrollment to the owner-requested full capability ceiling, add exact-generation replacement and signed one-command installer update+claim.

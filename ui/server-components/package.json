@@ -1,0 +1,19 @@
+{
+  "name": "arcum-server-components",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0"
+  },
+  "devDependencies": {
+    "@sparticuz/chromium": "158.0.0",
+    "puppeteer-core": "26.0.0"
+  },
+  "scripts": {
+    "test": "node test.mjs",
+    "test:browser": "node browser-test.mjs",
+    "stage": "node stage-assets.mjs"
+  }
+}

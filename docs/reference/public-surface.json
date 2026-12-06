@@ -525,7 +525,32 @@
     "service_status": "exact systemd service, read only; 2-second bound",
     "execution_http": false,
     "deployed": true,
-    "passive_observations": "signed current generation; volatile, 120 second freshness; no command dispatch"
+    "passive_observations": "signed current generation; volatile, 120 second freshness; no command dispatch",
+    "file_manager_candidate": {
+      "route": "POST /v4/ship/files",
+      "asset": "GET /v4/server-files.js",
+      "workspace_field": "file_manager: bool; true only with qualified runtime and candidate tools",
+      "operations": [
+        "directory_list",
+        "file_stat",
+        "file_read",
+        "file_create",
+        "directory_create"
+      ],
+      "max_entries": 32,
+      "max_read_bytes": 32768,
+      "max_create_bytes": 2048,
+      "managed_root": "qualified connector private root",
+      "overwrite": false,
+      "runtime_mounted": false
+    },
+    "terminal_candidate": {
+      "xterm": "6.0.0",
+      "fit": "0.11.0",
+      "assets": "ui/server-components/stage-assets.mjs",
+      "native_pty_tested": true,
+      "live_transport_mounted": false
+    }
   },
   "native_server_enrollment_candidate": {
     "production": false,
@@ -549,6 +574,8 @@
     "package": "https://github.com/TEST11R/arc-installers/tree/f343b9c04926a1edb9a9825f9188199c8375d738/arcum-terminal-v4/enrollment-v3",
     "execution_daemon": false,
     "v3_end_to_end_confirmed": false,
-    "legacy_generation_retained": true
+    "legacy_generation_retained": true,
+    "linked_predecessor_revocation": "new linked tokens transition to REVOKED atomically with generation replacement; legacy replay rejected by generation fence",
+    "disposable_native_rotation_test_passed": true
   }
 }

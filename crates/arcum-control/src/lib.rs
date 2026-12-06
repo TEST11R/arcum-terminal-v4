@@ -343,3 +343,5 @@ pub mod native_admin;
 pub mod native_enrollment;
 
 mod native_observation;
+
+pub mod native_files;

@@ -815,9 +815,9 @@ impl ShipEnrollmentStore {
         }
         let latest = self.latest(&snap, t.resource)?;
         let digest = operation_digest(&bytes);
-        // Spent tokens are reconciliation credentials only for their original
-        // active generation. Rotation retires that generation in the same
-        // native transaction, so a prior token cannot reclaim authority.
+        if state == "REVOKED" {
+            return Err(StoreError::Denied);
+        }
         if let Some(receipt) = t.spent {
             if state != "SPENT"
                 || rev != 2
@@ -904,6 +904,7 @@ impl ShipEnrollmentStore {
             ceiling: t.ceiling.clone(),
             active: true,
             expires_at: Some(t.expires_at),
+            install_token: Some(id),
         };
         let receipt = InstallReceipt {
             ship: scope.tenant,
@@ -924,6 +925,47 @@ impl ShipEnrollmentStore {
                 return Err(StoreError::Conflict);
             }
             if old.value.active {
+                // Retire authority and its issuing token in the same commit.
+                // Older generations without a token link are invalidated by
+                // retirement and cannot reconcile against the new generation.
+                if let Some(prior_id) = old.value.install_token {
+                    if prior_id == id {
+                        return Err(StoreError::Conflict);
+                    }
+                    let (prior, prior_rev, prior_state) = rows
+                        .read::<InstallToken>(
+                            &snap,
+                            &format!("@install-token/{prior_id}"),
+                            &format!("@install-token/{}", scope.tenant),
+                            "INSTALL_TOKEN_V1",
+                        )?
+                        .ok_or(StoreError::Conflict)?;
+                    if prior_state != "SPENT"
+                        || prior_rev != 2
+                        || prior.value.id != prior_id
+                        || prior.value.ship != scope.tenant
+                        || prior.value.resource != resource
+                        || !prior
+                            .value
+                            .spent
+                            .as_ref()
+                            .is_some_and(|r| r.receipt.generation_id == old.value.id)
+                    {
+                        return Err(StoreError::Conflict);
+                    }
+                    updates.push((
+                        prior.row,
+                        prior.version,
+                        typed_row(
+                            format!("@install-token/{prior_id}"),
+                            format!("@install-token/{}", scope.tenant),
+                            "INSTALL_TOKEN_V1",
+                            "REVOKED",
+                            3,
+                            &prior.value,
+                        )?,
+                    ));
+                }
                 let mut retired = old.value;
                 retired.active = false;
                 retired.revision = retired.revision.checked_add(1).ok_or(StoreError::Limit)?;

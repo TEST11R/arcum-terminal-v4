@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import vm from 'node:vm';
+const code=await readFile(new URL('../../crates/arcum-control/src/native_bridge_assets/server-files.js',import.meta.url),'utf8');
+const ctx={TextEncoder,TextDecoder,Uint8Array};vm.createContext(ctx);vm.runInContext(code,ctx);
+const f=ctx.ArcumFiles;
+assert.equal(f.join('docs','test.txt'),'docs/test.txt');
+assert.equal(f.parent('docs/test.txt'),'docs');
+for(const p of ['..','.','x/y','x\\y','\u0000bad',''])assert.throws(()=>f.join('',p));
+assert.equal(f.toolFor({tools:[{operation:'FileCreate',availability:'no_grant',grants:['x']}]},'FileCreate'),undefined);
+assert.equal(f.toolFor({tools:[{operation:'FileRead',availability:'candidate',grants:['x']}]},'FileRead').grants[0],'x');
+assert.deepEqual(Array.from(f.decode([0,255,42])),[0,255,42]);assert.throws(()=>f.decode([256]));
+console.log('File Manager helper checks passed.');

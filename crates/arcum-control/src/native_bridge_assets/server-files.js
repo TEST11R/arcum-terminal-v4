@@ -1,0 +1,73 @@
+'use strict';
+// The workspace supplies the exact resource, visibility grant and qualified
+// tool choices. Nothing in this module grants access or invents directory data.
+(function(global){
+  const make=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=String(text);if(cls)e.className=cls;return e;};
+  function join(parent,name){
+    if(typeof name!=='string'||!name||name==='.'||name==='..'||/[\/\\\x00-\x1f\x7f]/.test(name)||new TextEncoder().encode(name).length>255)throw Error('Invalid entry name');
+    const value=parent?parent+'/'+name:name;
+    if(new TextEncoder().encode(value).length>1024)throw Error('Path too long');
+    return value;
+  }
+  const parent=p=>p.split('/').slice(0,-1).join('/');
+  const toolFor=(v,kind)=>v.tools.find(t=>t.operation===kind&&t.availability==='candidate'&&t.grants.length>0);
+  function decode(bytes){if(!Array.isArray(bytes)||bytes.some(b=>!Number.isInteger(b)||b<0||b>255))throw Error('Invalid file response');return Uint8Array.from(bytes);}
+  const json=bytes=>JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+  function mount(host,view,visibility){
+    host.replaceChildren();
+    let path='',active=true,busy=false,serial=0,selected=null;
+    const abort=new AbortController(), buttons=[];
+    const title=make('h2','File Manager'),crumb=make('div','/','fm-path'),message=make('p','','fm-status');
+    message.setAttribute('role','status');
+    const bar=make('div',undefined,'fm-toolbar'),list=make('div',undefined,'fm-list'),preview=make('div',undefined,'fm-preview');
+    const button=(label,fn)=>{const b=make('button',label);b.type='button';b.addEventListener('click',fn);buttons.push(b);return b;};
+    const up=button('↑ Parent',()=>load(parent(path))),reload=button('Refresh',()=>load(path));
+    const newDir=button('+ Folder',()=>create('directory')),newFile=button('+ File',()=>create('file'));
+    const upload=make('input');upload.type='file';upload.hidden=true;
+    const pick=button('Upload',()=>upload.click());upload.addEventListener('change',async()=>{const f=upload.files[0];upload.value='';if(!f||!active)return;if(f.size>2048){message.textContent='This adapter accepts new files up to 2 KiB.';return;}try{await createBytes(join(path,f.name),new Uint8Array(await f.arrayBuffer()));}catch(e){message.textContent=e.message;}});
+    const download=button('Download',()=>{if(!selected)return;readFile(selected,true);});
+    bar.append(up,reload,newDir,newFile,pick,download,upload);
+    host.append(title,bar,crumb,message,list,preview);
+    function update(){
+      up.disabled=busy||!path;reload.disabled=busy||!toolFor(view,'DirectoryList');
+      newDir.disabled=busy||!toolFor(view,'DirectoryCreate')||!toolFor(view,'DirectoryList');newFile.disabled=pick.disabled=busy||!toolFor(view,'FileCreate')||!toolFor(view,'DirectoryList');
+      download.disabled=busy||!selected||!toolFor(view,'FileRead')||!toolFor(view,'FileStat');
+    }
+    async function request(kind,operation,payload=[]){
+      const t=toolFor(view,kind);if(!t)throw Error('Operation is not currently authorized.');
+      const res=await fetch('/v4/ship/files',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',signal:abort.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({resource:view.resource.id,visibility,tool:t.id,grant:t.grants[0],operation,payload:Array.from(payload)})});
+      if(!res.ok)throw Error(res.status===401?'Session expired':res.status===403?'Access denied':res.status===409?'Authority changed; reselect server':'Server operation unavailable or unconfirmed. No automatic retry.');
+      return decode((await res.json()).bytes);
+    }
+    async function run(fn){if(busy||!active)return;busy=true;update();message.textContent='Working…';const seq=++serial;try{await fn(seq);}catch(e){if(active&&seq===serial)message.textContent=e.message;}finally{if(active){busy=false;update();}}}
+    function render(data){
+      list.replaceChildren();preview.replaceChildren();selected=null;
+      if(!Array.isArray(data.entries))throw Error('Server returned no typed directory entries');
+      for(const e of data.entries){if(!e||!['directory','file','symlink','other'].includes(e.kind))throw Error('Invalid directory entry');const p=join(path,e.name);const row=make('button',undefined,'fm-entry');row.type='button';
+        row.append(make('span',e.kind==='directory'?'▣':e.kind==='file'?'▤':'↗','fm-icon'),make('span',e.name),make('span',e.kind,'meta'));
+        row.disabled=!['directory','file'].includes(e.kind);row.addEventListener('click',()=>{if(busy)return;if(e.kind==='directory')load(p);else{selected=p;update();readFile(p,false);}});list.append(row);}
+      if(!data.entries.length)list.append(make('p','This directory is empty.','meta'));
+      message.textContent=data.truncated?'Directory preview limited to 32 entries.':data.omitted_names?'Some unsupported names were omitted.':data.entries.length+' entries';
+    }
+    async function load(p){return run(async seq=>{const data=json(await request('DirectoryList',{operation:'directory_list',path:p||null,max_entries:32}));if(!active||seq!==serial)return;path=p;crumb.textContent='/'+path;render(data);});}
+    async function readFile(p,save){return run(async seq=>{
+      const stat=json(await request('FileStat',{operation:'file_stat',path:p}));
+      if(!Number.isSafeInteger(stat.size_bytes)||stat.size_bytes<0)throw Error('Invalid file size');
+      if(save&&stat.size_bytes>32768)throw Error('This adapter downloads files up to 32 KiB.');
+      const bytes=stat.size_bytes===0?new Uint8Array():await request('FileRead',{operation:'file_read',path:p,offset:0,length:Math.min(stat.size_bytes,32768)});
+      if(!active||seq!==serial)return;
+      if(save){if(bytes.length!==stat.size_bytes)throw Error('File changed during download');const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));const a=make('a');a.href=url;a.download=p.split('/').pop();a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);message.textContent='Download prepared';return;}
+      preview.replaceChildren(make('h3',p),make('p',stat.size_bytes+' bytes'+(stat.size_bytes>bytes.length?' · partial preview':''),'meta'));
+      try{const s=new TextDecoder('utf-8',{fatal:true}).decode(bytes);if(s.includes('\0'))throw Error();preview.append(make('pre',s));}catch{preview.append(make('p','Binary file. Use Download for supported file sizes.'));}
+      message.textContent='File preview';
+    });}
+    async function createBytes(p,bytes){return run(async seq=>{if(bytes.length>2048)throw Error('New files are limited to 2 KiB.');const prefix=new TextEncoder().encode('arcum-v4/operation/v1\0');const canonical=new Uint8Array(prefix.length+bytes.length);canonical.set(prefix);canonical.set(bytes,prefix.length);const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',canonical)));await request('FileCreate',{operation:'file_create',path:p,length:bytes.length,content_digest:hash},bytes);if(active&&seq===serial){message.textContent='File created. Refreshing…';const data=json(await request('DirectoryList',{operation:'directory_list',path:path||null,max_entries:32}));if(active)render(data);}});}
+    function create(kind){
+      if(busy)return;preview.replaceChildren();const form=make('form',undefined,'fm-create'),name=make('input'),text=make('textarea'),submit=make('button','Create'),cancel=button('Cancel',()=>preview.replaceChildren());name.required=true;name.maxLength=255;name.placeholder=kind==='directory'?'Folder name':'File name';name.setAttribute('aria-label',name.placeholder);text.placeholder='Initial file content';text.setAttribute('aria-label','Initial file content');submit.type='submit';form.append(name);if(kind==='file')form.append(text);form.append(submit,cancel);preview.append(form);name.focus();
+      form.addEventListener('submit',async e=>{e.preventDefault();try{const p=join(path,name.value);if(kind==='file')await createBytes(p,new TextEncoder().encode(text.value));else await run(async seq=>{await request('DirectoryCreate',{operation:'directory_create',path:p});if(active&&seq===serial){message.textContent='Directory created. Refreshing…';const data=json(await request('DirectoryList',{operation:'directory_list',path:path||null,max_entries:32}));if(active)render(data);}});}catch(err){message.textContent=err.message;}});
+    }
+    update();if(toolFor(view,'DirectoryList'))load('');else message.textContent='Directory browsing is not authorized.';
+    return ()=>{active=false;serial++;abort.abort();host.replaceChildren();};
+  }
+  global.ArcumFiles={mount,join,parent,toolFor,decode};
+})(globalThis);
