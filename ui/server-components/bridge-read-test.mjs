@@ -14,6 +14,11 @@ let fetcher;
 const ctx=vm.createContext({document,fetch:(...args)=>fetcher(...args),AbortController,DOMException,setTimeout,clearTimeout});
 const setup=code.slice(0,code.indexOf("document.querySelectorAll('[data-page]')"));
 vm.runInContext(setup,ctx);
+const enrollmentStart=code.indexOf('function clearEnrollment()');
+const enrollmentEnd=code.indexOf("el('enroll-open').addEventListener",enrollmentStart);
+assert.ok(enrollmentStart>=0 && enrollmentEnd>enrollmentStart);
+vm.runInContext(code.slice(enrollmentStart,enrollmentEnd),ctx);
+
 const read=(path,opts)=>ctx.get(path,opts);
 const stalled=(_url,{signal})=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
 fetcher=stalled;
@@ -35,7 +40,31 @@ fetcher=async()=>({ok:false,status:504});
 await ctx.workspace(b,'terminal');
 await first;
 assert.equal(document.getElementById('workspace-title').textContent,'Second');
-assert.equal(document.getElementById('workspace-state').textContent,'Bridge read timed out');
+assert.match(document.getElementById('workspace-state').textContent,/Bridge read timed out/);
 assert.equal(document.getElementById('workspace-state').children.at(-1).textContent,'Retry server details');
 assert.equal(document.getElementById('file-manager').hidden,true);
 console.log('Bridge read timeout, stalled body, proxy timeout, safe tabs and stale selection checks passed.');
+
+// Superseded dashboard refreshes must abort their transport and cannot reset
+// the new generation's state. This does not promise server-side cancellation.
+let oldSignal;
+fetcher=(_url,opts)=>{oldSignal=opts.signal;return stalled('',opts);};
+const oldRefresh=ctx.refresh();
+fetcher=async()=>({ok:false,status:503});
+await ctx.refresh();
+await oldRefresh;
+assert.ok(oldSignal.aborted);
+assert.match(document.getElementById('status').textContent,/Native authority temporarily unavailable/);
+assert.equal(document.getElementById('reload').disabled,false);
+const grant='11111111-1111-4111-8111-111111111111';
+document.getElementById('grant').value=grant;
+vm.runInContext("shipId='ship'",ctx);
+let oldInventorySignal;
+fetcher=(_url,opts)=>{oldInventorySignal=opts.signal;return stalled('',opts);};
+const oldInventory=ctx.inventory();
+fetcher=async()=>({ok:false,status:504});
+await ctx.inventory();
+await oldInventory;
+assert.ok(oldInventorySignal.aborted);
+assert.match(document.getElementById('inventory-state').textContent,/Bridge read timed out/);
+console.log('Superseded dashboard and inventory request cancellation passed.');

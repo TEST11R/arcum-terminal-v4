@@ -553,6 +553,7 @@
       "assets": "ui/server-components/stage-assets.mjs",
       "native_pty_tested": true,
       "idle_lease_expiry_watchdog": true,
+      "explicit_close_releases_master": true,
       "live_transport_mounted": false
     }
   },
