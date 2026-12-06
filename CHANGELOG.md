@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify signed monitoring samples under a single native Ship snapshot and final fence check, rather than separate membership, resource and enrollment reads. Passive monitoring does not grant execution.
+
 - Server Inspector no longer expands the Inventory relationship graph twice to resolve one resource. It opens navigation immediately, disables operations until a current scoped response arrives, and gives a bounded timeout with a manual retry instead of an indefinite loading message.
 
 - Add tested graphical Server File Manager, typed directory creation and entry metadata, native file operation admission coordinator, real Linux PTY primitive, pinned xterm.js 6.0.0 renderer and deterministic asset staging. Atomically revoke linked predecessor enrollment tokens on rotation. Runtime qualification remains required.

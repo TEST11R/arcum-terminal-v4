@@ -3,13 +3,9 @@ use crate::native_runtime::now;
 use arcum_domain::{
     inventory::{InventoryResource, ResourceType},
     server::Observation,
-    ship::ShipRole,
 };
 use arcum_store::{
-    ship_authority::{
-        enrollment::ShipEnrollmentStore,
-        runtime_registry::{Catalog, ShipRuntimeRegistry},
-    },
+    ship_authority::runtime_registry::{Catalog, ShipRuntimeRegistry},
     StoreError,
 };
 use axum::{
@@ -36,7 +32,6 @@ pub struct Sample {
 }
 pub struct Hub {
     registry: ShipRuntimeRegistry,
-    enrollment: ShipEnrollmentStore,
     master: Uuid,
     types: HashSet<ResourceType>,
     rows: Mutex<HashMap<Uuid, (Observation, Option<f64>)>>,
@@ -45,13 +40,11 @@ pub struct Hub {
 impl Hub {
     pub fn new(
         registry: ShipRuntimeRegistry,
-        enrollment: ShipEnrollmentStore,
         master: Uuid,
         types: HashSet<ResourceType>,
     ) -> Arc<Self> {
         Arc::new(Self {
             registry,
-            enrollment,
             master,
             types,
             rows: Mutex::new(HashMap::new()),
@@ -75,10 +68,6 @@ impl Hub {
                 return Err(StoreError::Conflict);
             }
         }
-        let ctx = self.registry.select_member(self.master)?;
-        if ctx.role() != ShipRole::Master || ctx.ship_id() != o.ship {
-            return Err(StoreError::Denied);
-        }
         let rel = HashSet::new();
         let catalog = Catalog {
             types: &self.types,
@@ -86,17 +75,8 @@ impl Hub {
             tools: &[],
             issuers: &[],
         };
-        let (rs, f) = self.registry.inventory_snapshot(&ctx, &catalog)?;
-        if !rs
-            .iter()
-            .any(|r| r.active && r.record.id == o.resource && r.record.resource_type.id == "server")
-        {
-            return Err(StoreError::Denied);
-        }
-        let (g, gf) = self.enrollment.current_generation(&ctx, o.resource)?;
-        if gf != f || !g.as_ref().is_some_and(|g| o.verifies(g, n)) {
-            return Err(StoreError::Denied);
-        }
+        self.registry
+            .verify_server_observation(self.master, &catalog, &o, n)?;
         let mut rows = self.rows.lock().map_err(|_| StoreError::Conflict)?;
         rows.retain(|_, (v, _)| n.saturating_sub(v.observed_at) <= 120);
         if rows.len() >= 128 && !rows.contains_key(&o.resource) {

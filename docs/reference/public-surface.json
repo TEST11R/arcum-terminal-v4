@@ -526,7 +526,7 @@
     "service_status": "exact systemd service, read only; 2-second bound",
     "execution_http": false,
     "deployed": true,
-    "passive_observations": "signed current generation; volatile, 120 second freshness; no command dispatch",
+    "passive_observations": "signed current generation verified under one native Ship fence; volatile, 120 second freshness; no command dispatch",
     "file_manager_candidate": {
       "route": "POST /v4/ship/files",
       "asset": "GET /v4/server-files.js",

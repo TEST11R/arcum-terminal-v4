@@ -518,6 +518,47 @@ impl ShipRuntimeRegistry {
         edges.sort_by_key(|e| e.id);
         Ok((visible, edges, snap.fence_version))
     }
+    /// Verify a passive sample on one native snapshot. This never grants
+    /// execution, even to an enrolled device in a READY Ship.
+    pub fn verify_server_observation(
+        &self,
+        master: Uuid,
+        catalog: &Catalog<'_>,
+        observation: &arcum_domain::server::Observation,
+        now: u64,
+    ) -> Result<(), StoreError> {
+        let reader = self.reader();
+        if observation.ship != reader.scope.tenant
+            || observation.signing_bytes().is_none()
+            || observation.observed_at > now.saturating_add(5)
+            || now.saturating_sub(observation.observed_at) > 120
+        {
+            return Err(StoreError::Denied);
+        }
+        let snap = reader.snapshot(reader.scope)?;
+        let ctx = snap.domain.select(master).map_err(|_| StoreError::Denied)?;
+        snap.domain
+            .require_master(&ctx)
+            .map_err(|_| StoreError::Denied)?;
+        if ctx.ship_id() != observation.ship
+            || !self.resources(&snap, catalog)?.iter().any(|r| {
+                r.value.active
+                    && r.value.record.id == observation.resource
+                    && r.value.record.resource_type.id == "server"
+            })
+        {
+            return Err(StoreError::Denied);
+        }
+        let generation = super::enrollment::ShipEnrollmentStore(reader.clone())
+            .active_generation(&snap, observation.resource)?;
+        if !generation
+            .as_ref()
+            .is_some_and(|g| observation.verifies(g, now))
+        {
+            return Err(StoreError::Denied);
+        }
+        self.rows().recheck(&snap)
+    }
     pub fn inventory_snapshot(
         &self,
         ctx: &ShipContext,

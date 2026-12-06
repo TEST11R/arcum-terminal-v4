@@ -517,6 +517,20 @@ impl ShipEnrollmentStore {
         }
     }
     /// Current generation is internal authority, not a client-provided claim.
+    pub(super) fn active_generation(
+        &self,
+        snap: &Snapshot,
+        resource: Uuid,
+    ) -> Result<Option<Generation>, StoreError> {
+        Ok(self.latest(snap, resource)?.map(|g| g.value).filter(|g| {
+            g.active
+                && g.expires_at.is_none_or(|e| {
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .is_ok_and(|n| n.as_secs() < e)
+                })
+        }))
+    }
     pub fn current_generation(
         &self,
         context: &ShipContext,
@@ -526,14 +540,7 @@ impl ShipEnrollmentStore {
         snap.domain
             .revalidate(context)
             .map_err(|_| StoreError::Denied)?;
-        let result = self.latest(&snap, resource)?.map(|g| g.value).filter(|g| {
-            g.active
-                && g.expires_at.is_none_or(|e| {
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .is_ok_and(|n| n.as_secs() < e)
-                })
-        });
+        let result = self.active_generation(&snap, resource)?;
         self.recheck(&snap)?;
         Ok((result, snap.fence_version))
     }

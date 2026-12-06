@@ -890,6 +890,55 @@ fn native_install_token_rotation_and_replay() {
         tools: &[],
         issuers: &[],
     };
+    let mut sample = arcum_domain::server::Observation {
+        ship,
+        resource: a.resource,
+        connector: b.receipt.connector,
+        generation: b.receipt.generation,
+        observed_at: now,
+        kernel: "test-kernel".into(),
+        architecture: "x86_64".into(),
+        metrics: arcum_domain::server::ServerMetrics {
+            uptime_seconds: 42,
+            logical_cpu_count: 2,
+            memory_total_bytes: 100,
+            memory_available_bytes: 50,
+            cpu_total_ticks: 100,
+            cpu_idle_ticks: 60,
+            load_milli: [0, 0, 0],
+        },
+        signature: vec![],
+    };
+    sample.signature =
+        arcum_domain::sign_connector(&key, &sample.signing_bytes().unwrap()).to_vec();
+    runtime
+        .verify_server_observation(user, &cat, &sample, now)
+        .unwrap();
+    assert!(runtime
+        .verify_server_observation(Uuid::new_v4(), &cat, &sample, now)
+        .is_err());
+    assert!(runtime
+        .verify_server_observation(user, &cat, &sample, now + 121)
+        .is_err());
+    for (bad_ship, bad_resource, bad_generation) in [
+        (Uuid::new_v4(), a.resource, 2),
+        (ship, Uuid::new_v4(), 2),
+        (ship, a.resource, 1),
+    ] {
+        let mut invalid = sample.clone();
+        invalid.ship = bad_ship;
+        invalid.resource = bad_resource;
+        invalid.generation = bad_generation;
+        invalid.signature =
+            arcum_domain::sign_connector(&key, &invalid.signing_bytes().unwrap()).to_vec();
+        assert!(runtime
+            .verify_server_observation(user, &cat, &invalid, now)
+            .is_err());
+    }
+    sample.signature[0] ^= 1;
+    assert!(runtime
+        .verify_server_observation(user, &cat, &sample, now)
+        .is_err());
     let (inventory, _) = runtime.inventory_snapshot(&ctx, &cat).unwrap();
     assert_eq!(inventory.len(), 1);
     assert_eq!(inventory[0].record.id, a.resource);

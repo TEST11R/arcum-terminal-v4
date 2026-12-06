@@ -429,15 +429,8 @@ pub async fn serve_native(path: &Path) -> io::Result<()> {
             if master.is_nil() {
                 return Err(bad());
             }
-            let enrollment = arcum_store::ship_authority::enrollment::ShipEnrollmentStore::open(
-                &routes,
-                scope,
-                &cfg.connection,
-            )
-            .map_err(|_| bad())?;
             Ok::<_, io::Error>(crate::native_observation::Hub::new(
                 registry.clone(),
-                enrollment,
                 master,
                 types.clone(),
             ))

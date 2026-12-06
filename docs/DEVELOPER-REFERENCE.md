@@ -397,3 +397,10 @@ pending. At 5 seconds it reports a slow read; at 70 seconds it aborts the browse
 read and offers a manual retry for transient failure. Selection changes cancel
 the previous browser read, and stale responses cannot replace the new view.
 A browser abort is not a claim that an in-flight native operation was canceled.
+
+### Passive observation admission
+
+`POST /v4/observe` uses one native Ship snapshot and a final fence reread
+to verify the configured Master, Server record, active device generation,
+signature and sample freshness. No execution lease, longer timeout,
+additional cache, or public response schema is introduced.
