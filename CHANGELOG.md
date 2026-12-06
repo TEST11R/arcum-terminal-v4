@@ -135,3 +135,7 @@ Bridge availability correction: Server quick actions and inspector retain File M
   Tenant Authority handles in one process share conservative, bounded
   client-side proof pacing for the pin's independent replay windows.
   Admission checks and the existing 60-second cap remain; no request is replayed.
+
+- Linux connector lab transport: add a bounded, operator-configured Unix
+  channel with socket ownership, directory access and peer UID checks.
+  This building block is not mounted in Bridge and adds no execution grant.
