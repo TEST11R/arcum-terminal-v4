@@ -26,3 +26,35 @@ const server=codec('bridge',nonce);const reply=server.encode({type:'output',byte
 receive(reply);assert.equal(reason,'Invalid terminal output');assert.equal(closed,1);assert.equal(unsubscribed,1);
 await assert.rejects(transport.send(Uint8Array.of(1)));disconnect();assert.equal(closed,1);
 console.log('ATV4 browser codec and packet transport tests passed');
+
+// A transport that never settles must not prevent local disconnect.
+let stalledClosed=0,stalledUnsubscribed=0;
+const never=new Promise(()=>{});
+const stalled={send(){return never;},close(){stalledClosed++;},subscribe(){return ()=>stalledUnsubscribed++;}};
+const idleClose=bindTerminalPackets(stalled,nonce,{onBytes(){},onClose(){}});
+await idleClose.close();
+assert.equal(stalledClosed,1);assert.equal(stalledUnsubscribed,1);
+const duringSend=bindTerminalPackets(stalled,nonce,{onBytes(){},onClose(){}});
+const inFlight=duringSend.send(Uint8Array.of(7));
+const rejected=assert.rejects(inFlight);
+await duringSend.close();await rejected;
+assert.equal(stalledClosed,2);assert.equal(stalledUnsubscribed,2);
+await assert.rejects(duringSend.resize(80,24));
+// Bounded send deadline, exercised without wall-clock delays.
+const originalTimeout=globalThis.setTimeout,originalClear=globalThis.clearTimeout;
+try{
+ let expire;
+ globalThis.setTimeout=(fn,ms)=>{assert.equal(ms,5000);expire=fn;return 123;};
+ globalThis.clearTimeout=id=>assert.equal(id,123);
+ let message;
+ const timeout=bindTerminalPackets(stalled,nonce,{onBytes(){},onClose:r=>message=r});
+ const pending=assert.rejects(timeout.send(Uint8Array.of(8)));
+ expire();await pending;
+ assert.equal(message,'Terminal transport failed');assert.equal(stalledClosed,3);
+}finally{globalThis.setTimeout=originalTimeout;globalThis.clearTimeout=originalClear;}
+console.log('Stalled-send deadline and immediate disconnect regressions passed');
+
+const throwing={...stalled,send(){throw Error('synchronous failure');}};
+const failed=bindTerminalPackets(throwing,nonce,{onBytes(){},onClose(){}});
+await assert.rejects(failed.send(Uint8Array.of(9)));
+assert.equal(stalledClosed,4);

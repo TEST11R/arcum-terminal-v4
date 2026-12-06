@@ -2,6 +2,7 @@
 // establishment: the owner supplies an already admitted packet channel.
 export const HEADER=33,MAX_INPUT=8192,MAX_OUTPUT=32768;
 const MAX_SEQ=(1n<<64n)-1n;
+const SEND_DEADLINE_MS=5000;
 const invalid=()=>new Error('Invalid terminal packet');
 function shape(direction,kind,n){
  return direction==='connector'
@@ -55,9 +56,10 @@ export function codec(direction,nonce){
 export function bindTerminalPackets(channel,nonce,{onBytes,onClose}){
  if(!channel||typeof channel.send!=='function'||typeof channel.close!=='function'||typeof channel.subscribe!=='function'||typeof onBytes!=='function'||typeof onClose!=='function')throw invalid();
  const tx=codec('connector',nonce),rx=codec('bridge',nonce);
- let closed=false,unsubscribe,sending=false;
+ let closed=false,unsubscribe,sending=false,cancelSend;
  function shutdown(reason,notify=true){
   if(closed)return;closed=true;
+  cancelSend?.();
   try{unsubscribe?.();}catch{}
   try{Promise.resolve(channel.close()).catch(()=>{});}catch{}
   if(notify)onClose(reason);
@@ -65,9 +67,15 @@ export function bindTerminalPackets(channel,nonce,{onBytes,onClose}){
  async function send(frame){
   if(closed||sending){shutdown('Terminal transport unavailable');throw invalid();}
   sending=true;
-  try{await channel.send(tx.encode(frame));}
+  let timer;
+  try{
+   const packet=tx.encode(frame);
+   const cancelled=new Promise((_,reject)=>{cancelSend=()=>reject(invalid());timer=setTimeout(cancelSend,SEND_DEADLINE_MS);});
+   // Always release the pending operation if the underlying channel never settles.
+   await Promise.race([cancelled,Promise.resolve().then(()=>{if(closed)throw invalid();return channel.send(packet);})]);
+  }
   catch(e){shutdown('Terminal transport failed');throw e;}
-  finally{sending=false;}
+  finally{clearTimeout(timer);cancelSend=undefined;sending=false;}
  }
  try{
   unsubscribe=channel.subscribe(packet=>{
@@ -86,8 +94,11 @@ export function bindTerminalPackets(channel,nonce,{onBytes,onClose}){
   resize:(cols,rows)=>send({type:'resize',cols,rows}),
   async close(){
    if(closed)return;
-   try{if(!sending)await send({type:'close'});}
-   finally{shutdown('Disconnected',false);}
+   // Best-effort close frame; never wait for a stalled network write.
+   if(!sending){
+    try{Promise.resolve(channel.send(tx.encode({type:'close'}))).catch(()=>{});}catch{}
+   }
+   shutdown('Disconnected',false);
   }
  };
 }

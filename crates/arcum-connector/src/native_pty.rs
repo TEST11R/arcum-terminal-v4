@@ -441,6 +441,30 @@ mod tests {
         assert!(session.poll_packet(&c, n).is_err());
         assert!(session.receive_packet(&packet, &c, n).is_err());
         c.active = true;
+        // An explicit close discards pending work, terminates the PTY and
+        // emits exactly one local close notice (not independent job evidence).
+        let close_lease = Lease {
+            binding: c.binding.clone(),
+            nonce: id(),
+            issued_at: n,
+            expires_at: n + 10,
+        };
+        let nonce = *close_lease.nonce.as_bytes();
+        let sig = k.sign(&close_lease.signing_bytes()).to_bytes();
+        let mut closing = TerminalSession::new(
+            Pty::open(Command::new("/bin/cat"), close_lease, sig, &c, n, 80, 24).unwrap(),
+        )
+        .unwrap();
+        let mut tx = Codec::new(Direction::ToConnector, nonce).unwrap();
+        let mut rx = Codec::new(Direction::ToBridge, nonce).unwrap();
+        let mut packet = Vec::new();
+        tx.write(&mut packet, &Frame::Close).unwrap();
+        closing.receive_packet(&packet, &c, n).unwrap();
+        let notice = closing.poll_packet(&c, n).unwrap().unwrap();
+        assert_eq!(rx.read(&mut notice.as_slice()).unwrap(), Frame::Closed);
+        assert!(closing.poll_packet(&c, n).is_err());
+        assert!(closing.receive_packet(&packet, &c, n).is_err());
+
         // A new PTY must close on the first duplicated packet, not execute it.
         let replay_lease = Lease {
             binding: c.binding.clone(),

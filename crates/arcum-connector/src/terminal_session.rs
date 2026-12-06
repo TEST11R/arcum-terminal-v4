@@ -27,6 +27,7 @@ pub struct TerminalSession {
     events: VecDeque<Frame>,
     pending: usize,
     closed: bool,
+    close_notice: bool,
 }
 impl TerminalSession {
     pub(crate) fn new(pty: Pty) -> io::Result<Self> {
@@ -38,6 +39,7 @@ impl TerminalSession {
             events: VecDeque::new(),
             pending: 0,
             closed: false,
+            close_notice: false,
         })
     }
 
@@ -77,7 +79,14 @@ impl TerminalSession {
         now: u64,
     ) -> io::Result<Option<Vec<u8>>> {
         let result = (|| {
-            let Some(frame) = self.poll(current, now)? else {
+            // A valid explicit peer close may produce one local notice only.
+            // This is not signed closure evidence and cannot release a job.
+            let frame = if std::mem::take(&mut self.close_notice) {
+                Some(Frame::Closed)
+            } else {
+                self.poll(current, now)?
+            };
+            let Some(frame) = frame else {
                 return Ok(None);
             };
             let mut packet = Vec::new();
@@ -91,6 +100,7 @@ impl TerminalSession {
     }
     pub fn close(&mut self) {
         self.closed = true;
+        self.close_notice = false;
         self.events.clear();
         self.pending = 0;
         self.pty.close();
@@ -103,6 +113,7 @@ impl TerminalSession {
         }
         if matches!(frame, Frame::Close) {
             self.close();
+            self.close_notice = true;
             return Ok(());
         }
         let result = self.enqueue(frame, current, now);
