@@ -144,3 +144,8 @@ Bridge availability correction: Server quick actions and inspector retain File M
   a lab-only FileRuntime adapter; no Bridge route or credential provisioning
   is enabled. An unprivileged worker fixture exercises signed directory
   listing, rejection of a forged dispatch, and replay denial.
+
+- Add connector verification of short-lived exact authority attestations from
+  a provisioned independent key. The unprivileged signed-file fixture rejects
+  tampered authority material before accepting a valid lease and dispatch.
+  No attestation service or Bridge runtime is enabled by this change.

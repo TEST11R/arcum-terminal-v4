@@ -206,9 +206,9 @@ mod signed_file_fixture {
 
     // This operator-provisioned disposable authority never derives permission
     // from the wire. The worker must match the exact independently pinned grant.
-    struct Fixed(Option<LocalAuthority>);
-    impl AuthorityLoader for Fixed {
-        fn load(&mut self, _: &ReadDispatch) -> Result<LocalAuthority, WorkerError> {
+    struct Fixed(Option<AttestedLocalAuthority>);
+    impl AuthorityProofSource for Fixed {
+        fn fetch_proof(&mut self, _: &ReadDispatch) -> Result<AttestedLocalAuthority, WorkerError> {
             self.0.take().ok_or(WorkerError::Authority)
         }
     }
@@ -296,6 +296,7 @@ mod signed_file_fixture {
         };
         let issuer = arcum_domain::generate_connector_key();
         let dispatcher = arcum_domain::generate_connector_key();
+        let attestor = arcum_domain::generate_connector_key();
         let mut keyed = DeviceKey(arcum_domain::generate_connector_key());
         let t = now().unwrap();
         let operation = ReadRequest::DirectoryList {
@@ -392,26 +393,42 @@ mod signed_file_fixture {
         };
 
         let run = |request: &read_wire::SignedDispatch,
-                   keyed: &mut DeviceKey|
+                   keyed: &mut DeviceKey,
+                   tamper: bool|
          -> Result<read_wire::SignedReply, WorkerError> {
             let (mut bridge, mut worker) = UnixStream::pair().unwrap();
             bridge
                 .set_read_timeout(Some(Duration::from_secs(2)))
                 .unwrap();
             read_wire::send_dispatch(&mut bridge, request).unwrap();
-            serve_unix(
-                &mut worker,
-                uid,
-                &device,
-                &mut Fixed(Some(mk_authority())),
-                keyed,
+            let mut p = AttestedLocalAuthority {
+                material: mk_authority(),
+                expires_at: now().unwrap() + 4,
+                signature: [0; 64],
+            };
+            p.signature = attestor
+                .sign(&p.signing_bytes(&dispatch).unwrap())
+                .to_bytes();
+            if tamper {
+                // Change authenticated context without changing the lease.
+                p.material.authority.read_only = false;
+            }
+            let mut loader = AttestedAuthorityLoader::new(
+                Fixed(Some(p)),
+                attestor.verifying_key().to_bytes(),
+                device.public_key,
             )?;
+            serve_unix(&mut worker, uid, &device, &mut loader, keyed)?;
             Ok(read_wire::receive_reply(&mut bridge).unwrap())
         };
         let mut forged = signed.clone();
         forged.dispatch_signature[0] ^= 1;
-        assert!(run(&forged, &mut keyed).is_err());
-        let reply = run(&signed, &mut keyed).unwrap();
+        assert!(run(&forged, &mut keyed, false).is_err());
+        assert!(matches!(
+            run(&signed, &mut keyed, true),
+            Err(WorkerError::Signature)
+        ));
+        let reply = run(&signed, &mut keyed, false).unwrap();
         reply
             .verify(&dispatch, &device.public_key, now().unwrap())
             .unwrap();
@@ -420,6 +437,124 @@ mod signed_file_fixture {
             listing["entries"],
             serde_json::json!([{"name":"sample.txt","kind":"file"}])
         );
-        assert!(run(&signed, &mut keyed).is_err());
+        assert!(run(&signed, &mut keyed, false).is_err());
+    }
+}
+
+/// Short-lived current-authority evidence received through a provisioned
+/// authority service—not a field of an untrusted job or Browser request.
+/// The lease signer, dispatch signer and authority attestor are different keys.
+pub struct AttestedLocalAuthority {
+    pub material: LocalAuthority,
+    pub expires_at: u64,
+    pub signature: [u8; 64],
+}
+
+impl AttestedLocalAuthority {
+    /// Fixed domain and length delimiters cover the exact dispatch (including
+    /// its full binding), plus all independent material the worker consumes.
+    pub fn signing_bytes(&self, d: &ReadDispatch) -> Result<Vec<u8>, WorkerError> {
+        let a = &self.material;
+        if a.authority.binding != d.lease.binding {
+            return Err(WorkerError::Authority);
+        }
+        let frame = d.signing_bytes().map_err(|_| WorkerError::Authority)?;
+        // These deny-unknown-fields records have fixed member order and no
+        // unordered maps. Both provider and worker use this versioned encoder.
+        let pins = serde_json::to_vec(&(
+            &a.resource,
+            &a.tool,
+            &a.qualified_tool,
+            &a.connection,
+            &a.policy,
+        ))
+        .map_err(|_| WorkerError::Authority)?;
+        let mut b = b"arcum-v4/connector-authority-proof/v1\0".to_vec();
+        for piece in [&frame, &pins] {
+            b.extend_from_slice(
+                &u32::try_from(piece.len())
+                    .map_err(|_| WorkerError::Authority)?
+                    .to_be_bytes(),
+            );
+            b.extend_from_slice(piece);
+        }
+        for v in [
+            a.checked_at,
+            self.expires_at,
+            a.authority.valid_until,
+            a.authority.max_lease_seconds,
+            a.dispatch_key_expires,
+        ] {
+            b.extend_from_slice(&v.to_be_bytes());
+        }
+        b.extend_from_slice(&a.authority.issuer_public_key);
+        b.extend_from_slice(&a.dispatch_public_key);
+        use arcum_domain::execution_authority::Mode;
+        b.push(match a.authority.mode {
+            Mode::Ready => 1,
+            Mode::Locked => 2,
+            Mode::Maintenance => 3,
+        });
+        b.push(u8::from(a.authority.active));
+        b.push(u8::from(a.authority.read_only));
+        b.push(u8::from(a.authority.maintenance_allowed));
+        Ok(b)
+    }
+}
+
+pub trait AuthorityProofSource {
+    /// Fetch from a trusted provisioned attestor independently of the job
+    /// transport. Implementations must bound I/O and fail closed on outage.
+    fn fetch_proof(
+        &mut self,
+        dispatch: &ReadDispatch,
+    ) -> Result<AttestedLocalAuthority, WorkerError>;
+}
+
+pub struct AttestedAuthorityLoader<S> {
+    source: S,
+    attestor_key: [u8; 32],
+    device_key: [u8; 32],
+}
+
+impl<S: AuthorityProofSource> AttestedAuthorityLoader<S> {
+    pub fn new(
+        source: S,
+        attestor_key: [u8; 32],
+        device_key: [u8; 32],
+    ) -> Result<Self, WorkerError> {
+        if attestor_key == [0; 32] || device_key == [0; 32] || attestor_key == device_key {
+            return Err(WorkerError::Authority);
+        }
+        Ok(Self {
+            source,
+            attestor_key,
+            device_key,
+        })
+    }
+}
+
+impl<S: AuthorityProofSource> AuthorityLoader for AttestedAuthorityLoader<S> {
+    fn load(&mut self, dispatch: &ReadDispatch) -> Result<LocalAuthority, WorkerError> {
+        let p = self.source.fetch_proof(dispatch)?;
+        let a = &p.material;
+        let t = now()?;
+        if a.checked_at > t
+            || t >= p.expires_at
+            || p.expires_at > a.checked_at.saturating_add(5)
+            || p.expires_at > dispatch.lease.expires_at
+            || p.expires_at > a.authority.valid_until
+            || p.expires_at > a.dispatch_key_expires
+            || a.authority.issuer_public_key == a.dispatch_public_key
+            || [a.authority.issuer_public_key, a.dispatch_public_key]
+                .iter()
+                .any(|k| *k == [0; 32] || *k == self.attestor_key || *k == self.device_key)
+        {
+            return Err(WorkerError::Authority);
+        }
+        let bytes = p.signing_bytes(dispatch)?;
+        arcum_domain::verify_execution_outcome(&self.attestor_key, &bytes, &p.signature)
+            .map_err(|_| WorkerError::Signature)?;
+        Ok(p.material)
     }
 }
