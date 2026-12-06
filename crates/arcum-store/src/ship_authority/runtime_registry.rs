@@ -896,6 +896,22 @@ impl ResolvedRead {
         self.store
             .confirm_read_reply(request, reply, independently_closed, now)
     }
+    /// Exact, still-active read claim for a provisioned attestation provider.
+    /// Requires the authenticated actor and a fresh native registry resolution.
+    /// Never use it to replay a stored dispatch or expose raw authority to UI.
+    pub fn authorize_claimed_member_read(
+        &self,
+        ctx: &ShipContext,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+    ) -> Result<CurrentAuthority, StoreError> {
+        if self.operation != dispatch.operation || !self.operation.capability().read_only() {
+            return Err(StoreError::Denied);
+        }
+        self.store
+            .claimed_read_member_authority(ctx, &self.input()?, dispatch, lease_signature)
+    }
+
     pub fn prepare_member(&self, ctx: &ShipContext) -> Result<CurrentAuthority, StoreError> {
         self.store.prepare_member(ctx, &self.input()?)
     }

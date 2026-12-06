@@ -149,3 +149,7 @@ Bridge availability correction: Server quick actions and inspector retain File M
   a provisioned independent key. The unprivileged signed-file fixture rejects
   tampered authority material before accepting a valid lease and dispatch.
   No attestation service or Bridge runtime is enabled by this change.
+
+- Add a read-only SSDB authority lookup for a provisioned attestor. It requires
+  an exact live member, active slot and durable read dispatch at the current
+  fence, and cannot claim or resend a job. No new routes or live activation.
