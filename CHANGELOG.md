@@ -162,3 +162,7 @@ Bridge availability correction: Server quick actions and inspector retain File M
 - Compose the exact native claimed-file authority with a separately pinned
   attestor signer and an unprivileged worker in the disposable File Runtime
   fixture. No signer service or live Bridge route is activated.
+
+- Add a local one-shot worker closure observer for a trusted supervisor's
+  exact child handle. Only the original dispatch and a clean child exit
+  count as closure. No process launcher, public route or live activation.
