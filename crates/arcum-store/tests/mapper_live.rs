@@ -1376,6 +1376,18 @@ fn native_current_claimed_file_authority() {
         .authorize_claimed_member_read(&ctx, &dispatch, &sig)
         .unwrap();
     assert_eq!(checked.binding, lease.binding);
+    let (snap, record, pin, tool, bound, policy, checked_at) = resolve()
+        .claimed_file_snapshot(&ctx, &dispatch, &sig)
+        .unwrap()
+        .into_parts();
+    assert_eq!(snap.binding, lease.binding);
+    assert_eq!(record.id, rid);
+    assert_eq!(pin, tools[0]);
+    assert_eq!(tool.id, tools[0].id);
+    assert_eq!(bound.connector, connector);
+    assert_eq!(bound.generation, generation);
+    assert_eq!(policy.capability, Capability::FilesRead);
+    assert!(checked_at >= dispatch.claimed_at && checked_at < lease.expires_at);
     let mut substituted = dispatch.clone();
     substituted.request = uid();
     assert!(matches!(
@@ -1415,5 +1427,11 @@ fn native_current_claimed_file_authority() {
         resolve().authorize_claimed_member_read(&ctx, &dispatch, &sig),
         Err(StoreError::Denied)
     ));
-    println!("PASS SSDB current claimed read; substituted dispatch, forged lease and cancelled job denied");
+    assert!(matches!(
+        resolve().claimed_file_snapshot(&ctx, &dispatch, &sig),
+        Err(StoreError::Denied)
+    ));
+    println!(
+        "PASS SSDB claimed snapshot; substituted dispatch, forged lease and cancelled job denied"
+    );
 }

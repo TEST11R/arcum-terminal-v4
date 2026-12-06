@@ -153,3 +153,8 @@ Bridge availability correction: Server quick actions and inspector retain File M
 - Add a read-only SSDB authority lookup for a provisioned attestor. It requires
   an exact live member, active slot and durable read dispatch at the current
   fence, and cannot claim or resend a job. No new routes or live activation.
+
+- Provide a private native attestation projection for exact already-claimed
+  non-rental Server file reads. The qualified tool, resource, connection and
+  policy are returned only after a current native claim and fence check.
+  No signer service, wire route or live activation is included.
