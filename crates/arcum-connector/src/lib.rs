@@ -621,3 +621,5 @@ pub mod read_worker;
 pub mod server;
 
 pub mod native_pty;
+
+pub mod file_attestor;

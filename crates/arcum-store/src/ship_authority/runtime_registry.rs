@@ -977,6 +977,16 @@ impl ResolvedRead {
         let current =
             self.store
                 .claimed_read_member_authority(ctx, &input, dispatch, lease_signature)?;
+        let checked_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| StoreError::Denied)?
+            .as_secs();
+        if checked_at < input.now
+            || checked_at >= current.valid_until
+            || checked_at >= dispatch.lease.expires_at
+        {
+            return Err(StoreError::Denied);
+        }
         Ok(ClaimedFileSnapshot {
             current,
             resource: self.resource.clone(),
@@ -984,7 +994,7 @@ impl ResolvedRead {
             tool: self.tool.clone(),
             connection: self.connection.clone(),
             policy: self.execution.clone(),
-            checked_at: input.now,
+            checked_at,
         })
     }
 

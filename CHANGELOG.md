@@ -158,3 +158,7 @@ Bridge availability correction: Server quick actions and inspector retain File M
   non-rental Server file reads. The qualified tool, resource, connection and
   policy are returned only after a current native claim and fence check.
   No signer service, wire route or live activation is included.
+
+- Compose the exact native claimed-file authority with a separately pinned
+  attestor signer and an unprivileged worker in the disposable File Runtime
+  fixture. No signer service or live Bridge route is activated.
