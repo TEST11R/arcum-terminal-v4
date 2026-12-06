@@ -16,7 +16,8 @@ pub fn set_lab_unit(root: &Path, name: &str, running: bool) -> Result<(), Enroll
 
 pub fn lab_unit_running(root: &Path, name: &str) -> Result<bool, EnrollError> {
     check_name(name)?;
-    let text = fs::read_to_string(root.join("units").join(name)).map_err(|_| EnrollError::Exec("unit"))?;
+    let text =
+        fs::read_to_string(root.join("units").join(name)).map_err(|_| EnrollError::Exec("unit"))?;
     Ok(text == "running\n")
 }
 
@@ -40,7 +41,8 @@ pub fn lab_package_installed(root: &Path, name: &str) -> Result<bool, EnrollErro
 
 pub fn set_lab_container(root: &Path, name: &str, running: bool) -> Result<(), EnrollError> {
     check_name(name)?;
-    let marker = fs::read_to_string(root.join("runtime")).map_err(|_| EnrollError::Exec("container"))?;
+    let marker =
+        fs::read_to_string(root.join("runtime")).map_err(|_| EnrollError::Exec("container"))?;
     if marker != "lab\n" {
         return Err(EnrollError::Exec("container"));
     }
@@ -52,9 +54,9 @@ pub fn set_lab_container(root: &Path, name: &str, running: bool) -> Result<(), E
 
 fn check_name(name: &str) -> Result<(), EnrollError> {
     if (1..=64).contains(&name.len())
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'))
+        && name.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+        })
     {
         Ok(())
     } else {
@@ -83,7 +85,10 @@ mod tests {
         assert!(set_lab_container(&root, "web", true).is_err());
         fs::write(root.join("runtime"), "lab\n").unwrap();
         set_lab_container(&root, "web", true).unwrap();
-        assert_eq!(fs::read_to_string(root.join("containers").join("web")).unwrap(), "running\n");
+        assert_eq!(
+            fs::read_to_string(root.join("containers").join("web")).unwrap(),
+            "running\n"
+        );
         let _ = fs::remove_dir_all(root);
     }
 }

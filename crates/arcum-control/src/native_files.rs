@@ -50,6 +50,10 @@ impl DispatchSigner for Signer<'_> {
 }
 struct Observer<'a>(&'a mut (dyn TerminalObserver + Send));
 impl TerminalObserver for Observer<'_> {
+    fn bind_dispatch(&mut self, dispatch: &arcum_domain::typed_read::ReadDispatch) -> bool {
+        self.0.bind_dispatch(dispatch)
+    }
+
     fn independently_closed(
         &mut self,
         d: &arcum_domain::typed_read::ReadDispatch,
@@ -170,4 +174,125 @@ pub fn execute(
         return Err(DeliveryError::Clock);
     }
     Ok(result.reply.output)
+}
+
+/// Independently supplied authority for one exact, already provisioned channel.
+/// The provider is trusted deployment code, never a browser or connector payload.
+#[cfg(target_os = "linux")]
+pub mod unix_runtime {
+    use super::*;
+    use crate::native_peer_channel::UnixPeerRoute;
+    use arcum_store::ship_authority::runtime_registry::observation_bytes;
+    use std::{collections::HashMap, sync::Arc};
+
+    pub struct AuthorityMaterial {
+        pub observation: HostObservation,
+        pub signature: [u8; 64],
+        pub issuer: Box<dyn DispatchSigner + Send>,
+        pub dispatch: Box<dyn DispatchSigner + Send>,
+        pub observer: Box<dyn TerminalObserver + Send>,
+    }
+
+    pub trait FileAuthorityProvider: Send + Sync {
+        /// Ask provisioned independent host, lease, dispatch and closure
+        /// providers for current evidence. Must not trust client input.
+        fn fresh(&self, resource: &InventoryResource) -> Result<AuthorityMaterial, DeliveryError>;
+    }
+
+    /// Local non-rental lab connector pin. No wildcard paths or grants.
+    pub struct RoutePin {
+        pub resource: InventoryResource,
+        pub connector: Uuid,
+        pub generation: u64,
+        pub independent_host: [u8; 32],
+        pub observation_key: [u8; 32],
+        pub issuer_key: [u8; 32],
+        pub dispatch_key: [u8; 32],
+        pub channel: UnixPeerRoute,
+    }
+
+    pub struct ScopedUnixFileRuntime {
+        routes: HashMap<Uuid, RoutePin>,
+        trust: Arc<dyn FileAuthorityProvider>,
+    }
+
+    impl ScopedUnixFileRuntime {
+        pub fn new(
+            pins: impl IntoIterator<Item = RoutePin>,
+            trust: Arc<dyn FileAuthorityProvider>,
+        ) -> Result<Self, DeliveryError> {
+            let mut routes = HashMap::new();
+            for p in pins {
+                let keys = [p.observation_key, p.issuer_key, p.dispatch_key];
+                if p.resource.id.is_nil()
+                    || p.resource.ship_id.is_nil()
+                    || p.resource.revision == 0
+                    || p.resource.resource_type.id != "server"
+                    || p.resource.resource_type.version == 0
+                    || p.connector.is_nil()
+                    || p.generation == 0
+                    || p.independent_host == [0; 32]
+                    || keys.contains(&[0; 32])
+                    || keys[0] == keys[1]
+                    || keys[0] == keys[2]
+                    || keys[1] == keys[2]
+                    || routes.len() >= 64
+                    || routes.insert(p.resource.id, p).is_some()
+                {
+                    return Err(DeliveryError::Transport);
+                }
+            }
+            if routes.is_empty() {
+                return Err(DeliveryError::Transport);
+            }
+            Ok(Self { routes, trust })
+        }
+
+        fn pin(&self, r: &InventoryResource) -> Option<&RoutePin> {
+            self.routes.get(&r.id).filter(|p| p.resource == *r)
+        }
+    }
+
+    impl FileRuntime for ScopedUnixFileRuntime {
+        fn available(&self, resource: &InventoryResource) -> bool {
+            self.pin(resource).is_some()
+        }
+
+        fn open(&self, resource: &InventoryResource) -> Result<Channel, DeliveryError> {
+            let p = self.pin(resource).ok_or(DeliveryError::Transport)?;
+            let a = self.trust.fresh(resource)?;
+            let observed = &a.observation;
+            let time = now()?;
+            if observed.id.is_nil()
+                || observed.ship != resource.ship_id
+                || observed.resource != resource.id
+                || observed.connector != p.connector
+                || observed.generation != p.generation
+                || observed.host_identity != p.independent_host
+                || observed.observed_at > time
+                || time - observed.observed_at > 5
+                || time >= observed.expires
+                || a.issuer.public_key() != p.issuer_key
+                || a.dispatch.public_key() != p.dispatch_key
+            {
+                return Err(DeliveryError::Signer);
+            }
+            arcum_domain::verify_execution_outcome(
+                &p.observation_key,
+                &observation_bytes(observed),
+                &a.signature,
+            )
+            .map_err(|_| DeliveryError::Signer)?;
+            Ok(Channel {
+                observation: a.observation,
+                signature: a.signature,
+                independent_host: p.independent_host,
+                allocation: None,
+                issuer: a.issuer,
+                dispatch: a.dispatch,
+                observer: a.observer,
+                stream: Box::new(p.channel.deferred(None)),
+            })
+        }
+    }
 }

@@ -345,3 +345,6 @@ pub mod native_enrollment;
 mod native_observation;
 
 pub mod native_files;
+
+#[cfg(target_os = "linux")]
+pub mod native_peer_channel;

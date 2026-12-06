@@ -545,7 +545,10 @@
       "managed_root": "qualified connector private root",
       "overwrite": false,
       "move": "regular single-link connector-owned file; exclusive private roots; no overwrite",
-      "runtime_mounted": false
+      "runtime_mounted": false,
+      "scoped_linux_unix_runtime": "opt-in trusted composition; exact resource/generation, independent signer/host pins, deferred peer exchange",
+      "browser_read_only_fixture": "passed directory list, preview and byte-exact download; same-host non-root; writes disabled",
+      "preview": "single bounded read; complete download checks fresh metadata and exact length"
     },
     "terminal_candidate": {
       "xterm": "6.0.0",

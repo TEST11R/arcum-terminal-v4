@@ -25,6 +25,13 @@ pub trait DispatchSigner {
     fn sign(&mut self, bytes: &[u8]) -> Result<[u8; 64], DeliveryError>;
 }
 pub trait TerminalObserver {
+    /// A trusted supervisor can bind its exact process handle to the signed,
+    /// committed dispatch before the first transport write. Failure leaves
+    /// the claim unresolved; no bytes are sent or lease retried.
+    fn bind_dispatch(&mut self, _dispatch: &ReadDispatch) -> bool {
+        true
+    }
+
     /// Independent evidence, not simply verification of the device signature.
     /// Return false if closure is uncertain. No slot may be released then.
     fn independently_closed(&mut self, dispatch: &ReadDispatch, reply: &SignedReply) -> bool;
@@ -75,6 +82,9 @@ fn deliver(
         dispatch_signature: signature.to_vec(),
         payload: payload.to_vec(),
     };
+    if !observer.bind_dispatch(&dispatch) {
+        return Err(DeliveryError::Unconfirmed);
+    }
     // Exactly one send attempt. Any I/O error leaves the native job claimed.
     read_wire::send_dispatch(stream, &request).map_err(|_| DeliveryError::Transport)?;
     let reply = read_wire::receive_reply(stream).map_err(|_| DeliveryError::Transport)?;
@@ -203,4 +213,162 @@ pub fn deliver_mcp(
         stream,
         &[],
     )
+}
+
+/// Local lab observer for a dedicated, already spawned one-shot worker owned
+/// by a trusted supervisor. Never accept a browser-provided PID or a shared
+/// daemon handle. The supervisor must bind this exact child to the one
+/// authenticated dispatch; this type does not launch a command or create a
+/// new operation permit.
+#[cfg(unix)]
+pub struct LocalWorkerClosure {
+    child: std::process::Child,
+    dispatch_digest: [u8; 32],
+    wait: std::time::Duration,
+    observed: bool,
+}
+
+#[cfg(unix)]
+impl LocalWorkerClosure {
+    pub fn new(
+        child: std::process::Child,
+        dispatch: &ReadDispatch,
+        wait: std::time::Duration,
+    ) -> Result<Self, (DeliveryError, std::process::Child)> {
+        let Ok(frame) = dispatch.signing_bytes() else {
+            return Err((DeliveryError::Unconfirmed, child));
+        };
+        if wait.is_zero() || wait > std::time::Duration::from_secs(5) {
+            return Err((DeliveryError::Unconfirmed, child));
+        }
+        Ok(Self {
+            child,
+            dispatch_digest: arcum_domain::execution_authority::operation_digest(&frame),
+            wait,
+            observed: false,
+        })
+    }
+
+    /// A supervisor can retain/reap a child after an uncertain verdict.
+    /// No timeout here is treated as completion, and no process is killed.
+    pub fn into_child(self) -> std::process::Child {
+        self.child
+    }
+}
+
+#[cfg(unix)]
+impl TerminalObserver for LocalWorkerClosure {
+    fn independently_closed(&mut self, d: &ReadDispatch, reply: &SignedReply) -> bool {
+        let (Ok(frame), Ok(time)) = (d.signing_bytes(), now()) else {
+            return false;
+        };
+        if self.observed
+            || self.dispatch_digest != arcum_domain::execution_authority::operation_digest(&frame)
+            || reply.receipt.matches(d, &reply.output, time).is_err()
+        {
+            return false;
+        }
+        self.observed = true;
+        let deadline = std::time::Instant::now() + self.wait;
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) => return status.success(),
+                Ok(None) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Ok(None) | Err(_) => return false,
+            }
+        }
+    }
+}
+
+#[cfg(all(unix, test))]
+mod closure_tests {
+    use super::*;
+    use arcum_domain::{
+        execution_authority::{Actor, Binding, Capability, Lease},
+        read_wire::{Receipt, ResultState},
+        typed_read::ReadRequest,
+    };
+    use std::{process::Command, time::Duration};
+
+    fn fixture() -> (ReadDispatch, SignedReply) {
+        let id = Uuid::new_v4;
+        let time = now().unwrap();
+        let lease = Lease {
+            binding: Binding {
+                ship: id(),
+                actor_kind: Actor::Member,
+                actor: id(),
+                membership_or_delegation: id(),
+                authority_revision: 1,
+                grant: id(),
+                grant_revision: 1,
+                policy_revision: 1,
+                resource: id(),
+                resource_revision: 1,
+                connector: id(),
+                connector_generation: 1,
+                issuer: id(),
+                issuer_generation: 1,
+                tool: id(),
+                tool_version: 1,
+                adapter: id(),
+                adapter_version: 1,
+                capability: Capability::FilesRead,
+                operation_digest: [20; 32],
+                job: id(),
+            },
+            nonce: id(),
+            issued_at: time,
+            expires_at: time + 15,
+        };
+        let d = ReadDispatch {
+            lease,
+            operation: ReadRequest::DirectoryList {
+                path: None,
+                max_entries: 1,
+            },
+            request: id(),
+            job_revision: 2,
+            claimed_at: time,
+        };
+        let output = b"{}".to_vec();
+        let receipt = Receipt::new(&d, ResultState::Succeeded, &output, time).unwrap();
+        // Only the worker-exit observer is under test. Production delivery
+        // validates both real connector signatures before calling it.
+        let reply = SignedReply {
+            receipt,
+            output,
+            receipt_signature: vec![],
+            outcome_signature: vec![],
+        };
+        (d, reply)
+    }
+
+    #[test]
+    fn worker_closure_requires_exact_dispatch_and_clean_child_exit() {
+        let (d, r) = fixture();
+        let child = Command::new("/bin/true").spawn().unwrap();
+        let mut check = LocalWorkerClosure::new(child, &d, Duration::from_secs(1)).unwrap();
+        let mut mismatched = d.clone();
+        mismatched.request = Uuid::new_v4();
+        assert!(!check.independently_closed(&mismatched, &r));
+        assert!(check.independently_closed(&d, &r));
+        assert!(!check.independently_closed(&d, &r));
+        let child = Command::new("/bin/false").spawn().unwrap();
+        let mut check = LocalWorkerClosure::new(child, &d, Duration::from_secs(1)).unwrap();
+        assert!(!check.independently_closed(&d, &r));
+    }
+
+    #[test]
+    fn running_child_is_not_a_verified_closure() {
+        let (d, r) = fixture();
+        let child = Command::new("/bin/sleep").arg("5").spawn().unwrap();
+        let mut check = LocalWorkerClosure::new(child, &d, Duration::from_millis(10)).unwrap();
+        assert!(!check.independently_closed(&d, &r));
+        let mut child = check.into_child();
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
 }

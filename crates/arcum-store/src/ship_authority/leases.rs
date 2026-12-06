@@ -672,6 +672,59 @@ impl ShipLeaseStore {
             Some(operation),
         )
     }
+    /// Read-only attestation input for a worker's already claimed operation.
+    /// This cannot claim a job or authorize a second dispatch; the worker
+    /// still consumes the lease nonce in its own exact scoped journal.
+    pub(super) fn claimed_read_member_authority(
+        &self,
+        ctx: &ShipContext,
+        input: &ExecutionInput<'_>,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+    ) -> Result<CurrentAuthority, StoreError> {
+        let b = &dispatch.lease.binding;
+        if b.actor_kind != Actor::Member
+            || b.actor != ctx.user_id()
+            || b.membership_or_delegation != ctx.membership_id()
+            || b.job != input.job
+            || b.grant != input.grant
+            || !b.capability.read_only()
+            || dispatch
+                .operation
+                .canonical_bytes()
+                .map_err(|_| StoreError::Denied)?
+                != input.canonical_parameters
+        {
+            return Err(StoreError::Denied);
+        }
+        let snap = self.snap(input.expected_fence)?;
+        let job = self.job(&snap, input.job)?.value;
+        if !is_current_claim(&job, dispatch) {
+            return Err(StoreError::Denied);
+        }
+        let (record, rev, state) = self
+            .rows()
+            .read::<ReadDispatch>(
+                &snap,
+                &format!("@read-dispatch/{}", input.job),
+                &format!("@read-dispatch/{}", self.reader().scope.tenant),
+                "READ_DISPATCH_V1",
+            )?
+            .ok_or(StoreError::Denied)?;
+        if state != "CLAIMED" || rev != job.revision || record.value != *dispatch {
+            return Err(StoreError::Denied);
+        }
+        let resolved = self.resolve_member(&snap, ctx, input, Some(input.job))?;
+        if resolved.generation.public_key != job.connector_key {
+            return Err(StoreError::Denied);
+        }
+        self.slot(&snap, &job.lease)?;
+        ea::verify_exact_lease(&job.lease, lease_signature, &resolved.current, input.now)
+            .map_err(|_| StoreError::Denied)?;
+        self.rows().recheck(&snap)?;
+        Ok(resolved.current)
+    }
+
     /// Reconciliation only. A stored dispatch is evidence, never a resend permit.
     pub fn inspect_read_dispatch(
         &self,
@@ -1172,4 +1225,84 @@ pub struct JobSummary {
     pub dispatched_at: Option<u64>,
     pub ended_at: Option<u64>,
     pub expires_at: u64,
+}
+
+fn is_current_claim(job: &Job, dispatch: &ReadDispatch) -> bool {
+    job.phase == Phase::DispatchClaimed
+        && job.lease == dispatch.lease
+        && job.revision == dispatch.job_revision
+        && job.dispatched_at == Some(dispatch.claimed_at)
+        && job.ended_at.is_none()
+        && job.outcome_digest.is_none()
+        && dispatch.signing_bytes().is_ok()
+}
+
+#[cfg(test)]
+#[test]
+fn claimed_read_rejects_closed_stale_and_substituted_dispatches() {
+    let id = Uuid::new_v4;
+    let operation = ReadRequest::DirectoryList {
+        path: None,
+        max_entries: 8,
+    };
+    let lease = Lease {
+        binding: ea::Binding {
+            ship: id(),
+            actor_kind: Actor::Member,
+            actor: id(),
+            membership_or_delegation: id(),
+            authority_revision: 1,
+            grant: id(),
+            grant_revision: 1,
+            policy_revision: 1,
+            resource: id(),
+            resource_revision: 1,
+            connector: id(),
+            connector_generation: 1,
+            issuer: id(),
+            issuer_generation: 1,
+            tool: id(),
+            tool_version: 1,
+            adapter: id(),
+            adapter_version: 1,
+            capability: operation.capability(),
+            operation_digest: [6; 32],
+            job: id(),
+        },
+        nonce: id(),
+        issued_at: 100,
+        expires_at: 110,
+    };
+    let d = ReadDispatch {
+        lease: lease.clone(),
+        operation,
+        request: id(),
+        job_revision: 2,
+        claimed_at: 101,
+    };
+    let mut job = Job {
+        lease,
+        phase: Phase::DispatchClaimed,
+        revision: 2,
+        connector_key: [7; 32],
+        admitted_at: 100,
+        dispatched_at: Some(101),
+        ended_at: None,
+        outcome_digest: None,
+    };
+    assert!(is_current_claim(&job, &d));
+    let mut wrong = d.clone();
+    wrong.lease.nonce = id();
+    assert!(!is_current_claim(&job, &wrong));
+    let mut wrong = d.clone();
+    wrong.claimed_at += 1;
+    assert!(!is_current_claim(&job, &wrong));
+    let mut wrong = d.clone();
+    wrong.job_revision += 1;
+    assert!(!is_current_claim(&job, &wrong));
+    job.phase = Phase::CancelRequested;
+    assert!(!is_current_claim(&job, &d));
+    job.phase = Phase::DispatchClaimed;
+    job.ended_at = Some(103);
+    assert!(!is_current_claim(&job, &d));
 }

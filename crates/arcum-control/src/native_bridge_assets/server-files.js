@@ -53,13 +53,21 @@
     }
     async function load(p){return run(async seq=>{const data=json(await request('DirectoryList',{operation:'directory_list',path:p||null,max_entries:32}));if(!active||seq!==serial)return;path=p;crumb.textContent='/'+path;render(data);});}
     async function readFile(p,save){return run(async seq=>{
-      const stat=json(await request('FileStat',{operation:'file_stat',path:p}));
-      if(!Number.isSafeInteger(stat.size_bytes)||stat.size_bytes<0)throw Error('Invalid file size');
-      if(save&&stat.size_bytes>32768)throw Error('This adapter downloads files up to 32 KiB.');
-      const bytes=stat.size_bytes===0?new Uint8Array():await request('FileRead',{operation:'file_read',path:p,offset:0,length:Math.min(stat.size_bytes,32768)});
+      const read=length=>request('FileRead',{operation:'file_read',path:p,offset:0,length});
+      if(save){
+        const stat=json(await request('FileStat',{operation:'file_stat',path:p}));
+        if(!Number.isSafeInteger(stat.size_bytes)||stat.size_bytes<0)throw Error('Invalid file size');
+        if(stat.size_bytes>32768)throw Error('This adapter downloads files up to 32 KiB.');
+        const bytes=stat.size_bytes===0?new Uint8Array():await read(stat.size_bytes);
+        if(!active||seq!==serial)return;
+        if(bytes.length!==stat.size_bytes)throw Error('File changed during download');
+        const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));const a=make('a');a.href=url;a.download=p.split('/').pop();a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);message.textContent='Download prepared';return;
+      }
+      // Preview needs one fresh, capability-checked read. Only a complete
+      // download needs an exact stat before reading.
+      const bytes=await read(32768);
       if(!active||seq!==serial)return;
-      if(save){if(bytes.length!==stat.size_bytes)throw Error('File changed during download');const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));const a=make('a');a.href=url;a.download=p.split('/').pop();a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);message.textContent='Download prepared';return;}
-      preview.replaceChildren(make('h3',p),make('p',stat.size_bytes+' bytes'+(stat.size_bytes>bytes.length?' · partial preview':''),'meta'));
+      preview.replaceChildren(make('h3',p),make('p',bytes.length===32768?'32 KiB preview · larger files are truncated':bytes.length+' preview bytes','meta'));
       try{const s=new TextDecoder('utf-8',{fatal:true}).decode(bytes);if(s.includes('\0'))throw Error();preview.append(make('pre',s));}catch{preview.append(make('p','Binary file. Use Download for supported file sizes.'));}
       message.textContent='File preview';
     });}

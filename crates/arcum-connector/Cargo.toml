@@ -30,6 +30,9 @@ path = "tests/live.rs"
 required-features = ["live"]
 
 [dev-dependencies]
+arcum-control = { path = "../arcum-control" }
+tokio = { workspace = true }
+libssdb = { workspace = true }
 arcum-domain = { path = "../arcum-domain" }
 arcum-store = { path = "../arcum-store" }
 hex = { workspace = true }

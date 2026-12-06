@@ -1,0 +1,5 @@
+# Separate local process file delivery
+
+On srv22075, native pinned SSDB-GRID c2715349e4b3 and the actual Bridge loopback HTTP listener ran with an unprivileged one-shot connector child (UID 994). The parent validated the kernel Unix peer UID and exact child PID, held the durable claim and signed dispatcher bytes before opening the channel, verified the reply and recorded successful completion only once the supervised child exited. The first test returned HTTP 503 / WorkerError::Wire when the worker's short timeout began before the durable claim. Opening the socket only at the first dispatch write produced 401 without a session, 403 for a different authenticated Origin, and 200 with the gated directory listing (34.96 s for the complete fixture). The child was a real separate process but shared the lab operator and UID. No distinct custody, external TLS, live browser or deployment claim.
+
+Working directory: /mnt/arcum-lab/arcum-terminal-v4/file-http-child.fEhk0GwK/source. Logs: ../actions/first-run/qualification-http.log and ../actions/qualification-http.log; final ../actions/{status,composed.status} exit 0. No live changes.

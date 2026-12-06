@@ -394,6 +394,23 @@ async fn liveness() -> Response {
         .into_response()
 }
 pub async fn serve_native(path: &Path) -> io::Result<()> {
+    serve_native_inner(path, None).await
+}
+
+/// Entry point for a trusted deployment composition to mount a previously
+/// qualified FileRuntime. The ordinary binary still fails closed on Files;
+/// configuration JSON cannot construct channel or signer implementations.
+pub async fn serve_native_with_file_runtime(
+    path: &Path,
+    runtime: Arc<dyn crate::native_files::FileRuntime>,
+) -> io::Result<()> {
+    serve_native_inner(path, Some(runtime)).await
+}
+
+async fn serve_native_inner(
+    path: &Path,
+    file_runtime: Option<Arc<dyn crate::native_files::FileRuntime>>,
+) -> io::Result<()> {
     let cfg: Config = read_private(path, 262144)?;
     if !valid_origin(&cfg.https_origin)
         || !cfg.bind.ip().is_loopback()
@@ -518,6 +535,10 @@ pub async fn serve_native(path: &Path) -> io::Result<()> {
     );
     let bridge = match commercial {
         Some(c) => bridge.with_commercial(c),
+        None => bridge,
+    };
+    let bridge = match file_runtime {
+        Some(runtime) => bridge.with_file_runtime(runtime, install_origin.clone())?,
         None => bridge,
     };
     let bridge = bridge

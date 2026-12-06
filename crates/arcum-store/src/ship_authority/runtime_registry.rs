@@ -785,6 +785,7 @@ impl ShipRuntimeRegistry {
             connection,
             issuer: b.issuer,
             parameters,
+            qualified_tool: tool.clone(),
             operation: query.operation.clone(),
             grant: query.grant,
             job: query.job,
@@ -823,11 +824,51 @@ pub struct ResolvedRead {
     connection: Connection,
     issuer: Issuer,
     parameters: Vec<u8>,
+    qualified_tool: ReadTool,
     operation: ReadRequest,
     grant: Uuid,
     job: Uuid,
     now: u64,
 }
+/// Inputs produced only by the native, already-claimed file read check.
+/// Keeping the field constructor private prevents browser or wire JSON from
+/// being deserialized as independent authority. Never serialize to Bridge.
+pub struct ClaimedFileSnapshot {
+    current: CurrentAuthority,
+    resource: InventoryResource,
+    qualified_tool: ReadTool,
+    tool: Tool,
+    connection: Connection,
+    policy: ExecutionPolicy,
+    checked_at: u64,
+}
+
+impl ClaimedFileSnapshot {
+    /// Consume verified material inside a provisioned attestor. The attestor
+    /// separately supplies the pinned dispatcher key and signed proof lifetime.
+    pub fn into_parts(
+        self,
+    ) -> (
+        CurrentAuthority,
+        InventoryResource,
+        ReadTool,
+        Tool,
+        Connection,
+        ExecutionPolicy,
+        u64,
+    ) {
+        (
+            self.current,
+            self.resource,
+            self.qualified_tool,
+            self.tool,
+            self.connection,
+            self.policy,
+            self.checked_at,
+        )
+    }
+}
+
 impl ResolvedRead {
     pub fn operation(&self) -> &ReadRequest {
         &self.operation
@@ -896,6 +937,67 @@ impl ResolvedRead {
         self.store
             .confirm_read_reply(request, reply, independently_closed, now)
     }
+    /// Exact, still-active read claim for a provisioned attestation provider.
+    /// Requires the authenticated actor and a fresh native registry resolution.
+    /// Never use it to replay a stored dispatch or expose raw authority to UI.
+    pub fn authorize_claimed_member_read(
+        &self,
+        ctx: &ShipContext,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+    ) -> Result<CurrentAuthority, StoreError> {
+        if self.operation != dispatch.operation || !self.operation.capability().read_only() {
+            return Err(StoreError::Denied);
+        }
+        self.store
+            .claimed_read_member_authority(ctx, &self.input()?, dispatch, lease_signature)
+    }
+
+    /// Exact native snapshot for a provisioned file attestation service.
+    /// Never authorize a stored dispatch to run again. Limited to member file
+    /// reads; no writes, terminal, service mutation, MCP or rental operations.
+    pub fn claimed_file_snapshot(
+        &self,
+        ctx: &ShipContext,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+    ) -> Result<ClaimedFileSnapshot, StoreError> {
+        use arcum_domain::typed_read::OperationKind;
+        if self.connection.allocation.is_some()
+            || self.resource.resource_type.id != "server"
+            || self.operation != dispatch.operation
+            || !matches!(
+                self.operation.kind(),
+                OperationKind::DirectoryList | OperationKind::FileRead | OperationKind::FileStat
+            )
+        {
+            return Err(StoreError::Denied);
+        }
+        let input = self.input()?;
+        let current =
+            self.store
+                .claimed_read_member_authority(ctx, &input, dispatch, lease_signature)?;
+        let checked_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| StoreError::Denied)?
+            .as_secs();
+        if checked_at < input.now
+            || checked_at >= current.valid_until
+            || checked_at >= dispatch.lease.expires_at
+        {
+            return Err(StoreError::Denied);
+        }
+        Ok(ClaimedFileSnapshot {
+            current,
+            resource: self.resource.clone(),
+            qualified_tool: self.qualified_tool.clone(),
+            tool: self.tool.clone(),
+            connection: self.connection.clone(),
+            policy: self.execution.clone(),
+            checked_at,
+        })
+    }
+
     pub fn prepare_member(&self, ctx: &ShipContext) -> Result<CurrentAuthority, StoreError> {
         self.store.prepare_member(ctx, &self.input()?)
     }

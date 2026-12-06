@@ -42,7 +42,12 @@ pub struct Device<'a> {
 pub trait AuthorityLoader {
     /// Return fresh scoped authority for this exact dispatch; fail closed if
     /// the control authority cannot be reached or a grant has changed.
-    fn load(&mut self, dispatch: &ReadDispatch) -> Result<LocalAuthority, WorkerError>;
+    fn load(
+        &mut self,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+        dispatch_signature: &[u8; 64],
+    ) -> Result<LocalAuthority, WorkerError>;
 }
 pub trait DeviceSigner {
     fn sign(&mut self, message: &[u8]) -> Result<[u8; 64], WorkerError>;
@@ -82,7 +87,7 @@ pub fn serve_one(
     {
         return Err(WorkerError::Authority);
     }
-    let local = loader.load(d)?;
+    let local = loader.load(d, &lease_sig, &dispatch_sig)?;
     let pin = ReadPin {
         authority: &local.authority,
         resource: &local.resource,
@@ -186,4 +191,389 @@ pub fn serve_unix(
         .set_write_timeout(timeout)
         .map_err(|_| WorkerError::Wire)?;
     serve_one(stream, device, loader, signer)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod signed_file_fixture {
+    use super::*;
+    use arcum_domain::{
+        common_authority::request_digest,
+        execution_authority::{Actor, Binding, Capability, Lease, Mode},
+        inventory::ResourceType,
+        typed_read::{OperationKind, ReadRequest},
+    };
+    use ed25519_dalek::{Signer, SigningKey};
+    use std::{
+        fs,
+        os::unix::{fs::DirBuilderExt, net::UnixStream},
+        time::Duration,
+    };
+
+    // This operator-provisioned disposable authority never derives permission
+    // from the wire. The worker must match the exact independently pinned grant.
+    struct Fixed(Option<AttestedLocalAuthority>);
+    impl AuthorityProofSource for Fixed {
+        fn fetch_proof(
+            &mut self,
+            _: &ReadDispatch,
+            _: &[u8; 64],
+            _: &[u8; 64],
+        ) -> Result<AttestedLocalAuthority, WorkerError> {
+            self.0.take().ok_or(WorkerError::Authority)
+        }
+    }
+    struct DeviceKey(SigningKey);
+    impl DeviceSigner for DeviceKey {
+        fn sign(&mut self, input: &[u8]) -> Result<[u8; 64], WorkerError> {
+            Ok(self.0.sign(input).to_bytes())
+        }
+    }
+
+    #[test]
+    #[ignore = "run with the unprivileged connector account and a disposable RAM root"]
+    fn lists_actual_private_directory_with_exact_signed_dispatch() {
+        let uid = unsafe { libc::geteuid() };
+        assert_ne!(uid, 0);
+        let path = std::env::temp_dir().join(format!("arcum-read-worker-{}", Uuid::new_v4()));
+        fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(path.clone());
+        let root = path.join("files");
+        let journal = path.join("journal");
+        for d in [&root, &journal] {
+            fs::DirBuilder::new().mode(0o700).create(d).unwrap();
+        }
+        fs::write(root.join("sample.txt"), b"actual lab file").unwrap();
+        let id = Uuid::new_v4;
+        let ship = id();
+        let connector = id();
+        let resource = InventoryResource {
+            id: id(),
+            ship_id: ship,
+            revision: 2,
+            name: "lab connector".into(),
+            resource_type: ResourceType {
+                id: "server".into(),
+                version: 1,
+            },
+        };
+        let host = [18; 32];
+        let tool = Tool {
+            id: id(),
+            resource_type: resource.resource_type.clone(),
+            version: 1,
+            adapter: id(),
+            adapter_version: 1,
+            capability: Capability::FilesRead,
+            active: true,
+        };
+        let qualified_tool = ReadTool {
+            id: tool.id,
+            resource_type: tool.resource_type.clone(),
+            version: tool.version,
+            adapter: tool.adapter,
+            adapter_version: tool.adapter_version,
+            kind: OperationKind::DirectoryList,
+            active: true,
+        };
+        let connection = Connection {
+            id: id(),
+            ship,
+            resource: resource.id,
+            connector,
+            generation: 1,
+            host_identity: host,
+            observed_host_identity: host,
+            allocation: None,
+            revision: 1,
+            active: true,
+        };
+        let policy = ExecutionPolicy {
+            ship,
+            resource: resource.id,
+            capability: Capability::FilesRead,
+            revision: 1,
+            policy_revision: 1,
+            max_lease_seconds: 20,
+            concurrency_limit: 1,
+            maintenance_allowed: false,
+            active: true,
+        };
+        let issuer = arcum_domain::generate_connector_key();
+        let dispatcher = arcum_domain::generate_connector_key();
+        let attestor = arcum_domain::generate_connector_key();
+        let mut keyed = DeviceKey(arcum_domain::generate_connector_key());
+        let t = now().unwrap();
+        let operation = ReadRequest::DirectoryList {
+            path: None,
+            max_entries: 8,
+        };
+        let (grant, job) = (id(), id());
+        let binding = Binding {
+            ship,
+            actor_kind: Actor::Member,
+            actor: id(),
+            membership_or_delegation: id(),
+            authority_revision: 1,
+            grant,
+            grant_revision: 1,
+            policy_revision: 1,
+            resource: resource.id,
+            resource_revision: resource.revision,
+            connector,
+            connector_generation: 1,
+            issuer: id(),
+            issuer_generation: 1,
+            tool: tool.id,
+            tool_version: 1,
+            adapter: tool.adapter,
+            adapter_version: 1,
+            capability: Capability::FilesRead,
+            operation_digest: request_digest(
+                &resource,
+                &tool,
+                &connection,
+                &policy,
+                grant,
+                job,
+                &operation.canonical_bytes().unwrap(),
+            ),
+            job,
+        };
+        let lease = Lease {
+            binding: binding.clone(),
+            nonce: id(),
+            issued_at: t,
+            expires_at: t + 15,
+        };
+        let dispatch = ReadDispatch {
+            lease,
+            operation,
+            request: id(),
+            job_revision: 2,
+            claimed_at: t,
+        };
+        let signed = read_wire::SignedDispatch {
+            lease_signature: issuer
+                .sign(&dispatch.lease.signing_bytes())
+                .to_bytes()
+                .to_vec(),
+            dispatch_signature: dispatcher
+                .sign(&dispatch.signing_bytes().unwrap())
+                .to_bytes()
+                .to_vec(),
+            dispatch: dispatch.clone(),
+            payload: Vec::new(),
+        };
+        let device = Device {
+            ship,
+            resource: resource.id,
+            connector,
+            generation: 1,
+            host_identity: host,
+            public_key: keyed.0.verifying_key().to_bytes(),
+            journal: &journal,
+            file_root: Some(&root),
+            write_root: None,
+        };
+        let mk_authority = || LocalAuthority {
+            authority: CurrentAuthority {
+                binding: binding.clone(),
+                issuer_public_key: issuer.verifying_key().to_bytes(),
+                active: true,
+                mode: Mode::Ready,
+                read_only: true,
+                maintenance_allowed: false,
+                valid_until: t + 20,
+                max_lease_seconds: 20,
+            },
+            resource: resource.clone(),
+            tool: tool.clone(),
+            qualified_tool: qualified_tool.clone(),
+            connection: connection.clone(),
+            policy: policy.clone(),
+            dispatch_public_key: dispatcher.verifying_key().to_bytes(),
+            dispatch_key_expires: t + 20,
+            checked_at: now().unwrap(),
+        };
+
+        let run = |request: &read_wire::SignedDispatch,
+                   keyed: &mut DeviceKey,
+                   tamper: bool|
+         -> Result<read_wire::SignedReply, WorkerError> {
+            let (mut bridge, mut worker) = UnixStream::pair().unwrap();
+            bridge
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            read_wire::send_dispatch(&mut bridge, request).unwrap();
+            let mut p = AttestedLocalAuthority {
+                material: mk_authority(),
+                expires_at: now().unwrap() + 4,
+                signature: [0; 64],
+            };
+            p.signature = attestor
+                .sign(&p.signing_bytes(&dispatch).unwrap())
+                .to_bytes();
+            if tamper {
+                // Change authenticated context without changing the lease.
+                p.material.authority.read_only = false;
+            }
+            let mut loader = AttestedAuthorityLoader::new(
+                Fixed(Some(p)),
+                attestor.verifying_key().to_bytes(),
+                device.public_key,
+            )?;
+            serve_unix(&mut worker, uid, &device, &mut loader, keyed)?;
+            Ok(read_wire::receive_reply(&mut bridge).unwrap())
+        };
+        let mut forged = signed.clone();
+        forged.dispatch_signature[0] ^= 1;
+        assert!(run(&forged, &mut keyed, false).is_err());
+        assert!(matches!(
+            run(&signed, &mut keyed, true),
+            Err(WorkerError::Signature)
+        ));
+        let reply = run(&signed, &mut keyed, false).unwrap();
+        reply
+            .verify(&dispatch, &device.public_key, now().unwrap())
+            .unwrap();
+        let listing: serde_json::Value = serde_json::from_slice(&reply.output).unwrap();
+        assert_eq!(
+            listing["entries"],
+            serde_json::json!([{"name":"sample.txt","kind":"file"}])
+        );
+        assert!(run(&signed, &mut keyed, false).is_err());
+    }
+}
+
+/// Short-lived current-authority evidence received through a provisioned
+/// authority service—not a field of an untrusted job or Browser request.
+/// The lease signer, dispatch signer and authority attestor are different keys.
+pub struct AttestedLocalAuthority {
+    pub material: LocalAuthority,
+    pub expires_at: u64,
+    pub signature: [u8; 64],
+}
+
+impl AttestedLocalAuthority {
+    /// Fixed domain and length delimiters cover the exact dispatch (including
+    /// its full binding), plus all independent material the worker consumes.
+    pub fn signing_bytes(&self, d: &ReadDispatch) -> Result<Vec<u8>, WorkerError> {
+        let a = &self.material;
+        if a.authority.binding != d.lease.binding {
+            return Err(WorkerError::Authority);
+        }
+        let frame = d.signing_bytes().map_err(|_| WorkerError::Authority)?;
+        // These deny-unknown-fields records have fixed member order and no
+        // unordered maps. Both provider and worker use this versioned encoder.
+        let pins = serde_json::to_vec(&(
+            &a.resource,
+            &a.tool,
+            &a.qualified_tool,
+            &a.connection,
+            &a.policy,
+        ))
+        .map_err(|_| WorkerError::Authority)?;
+        let mut b = b"arcum-v4/connector-authority-proof/v1\0".to_vec();
+        for piece in [&frame, &pins] {
+            b.extend_from_slice(
+                &u32::try_from(piece.len())
+                    .map_err(|_| WorkerError::Authority)?
+                    .to_be_bytes(),
+            );
+            b.extend_from_slice(piece);
+        }
+        for v in [
+            a.checked_at,
+            self.expires_at,
+            a.authority.valid_until,
+            a.authority.max_lease_seconds,
+            a.dispatch_key_expires,
+        ] {
+            b.extend_from_slice(&v.to_be_bytes());
+        }
+        b.extend_from_slice(&a.authority.issuer_public_key);
+        b.extend_from_slice(&a.dispatch_public_key);
+        use arcum_domain::execution_authority::Mode;
+        b.push(match a.authority.mode {
+            Mode::Ready => 1,
+            Mode::Locked => 2,
+            Mode::Maintenance => 3,
+        });
+        b.push(u8::from(a.authority.active));
+        b.push(u8::from(a.authority.read_only));
+        b.push(u8::from(a.authority.maintenance_allowed));
+        Ok(b)
+    }
+}
+
+pub trait AuthorityProofSource {
+    /// Fetch from a trusted provisioned attestor independently of the job
+    /// transport. Implementations must bound I/O and fail closed on outage.
+    fn fetch_proof(
+        &mut self,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+        dispatch_signature: &[u8; 64],
+    ) -> Result<AttestedLocalAuthority, WorkerError>;
+}
+
+pub struct AttestedAuthorityLoader<S> {
+    source: S,
+    attestor_key: [u8; 32],
+    device_key: [u8; 32],
+}
+
+impl<S: AuthorityProofSource> AttestedAuthorityLoader<S> {
+    pub fn new(
+        source: S,
+        attestor_key: [u8; 32],
+        device_key: [u8; 32],
+    ) -> Result<Self, WorkerError> {
+        if attestor_key == [0; 32] || device_key == [0; 32] || attestor_key == device_key {
+            return Err(WorkerError::Authority);
+        }
+        Ok(Self {
+            source,
+            attestor_key,
+            device_key,
+        })
+    }
+}
+
+impl<S: AuthorityProofSource> AuthorityLoader for AttestedAuthorityLoader<S> {
+    fn load(
+        &mut self,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+        dispatch_signature: &[u8; 64],
+    ) -> Result<LocalAuthority, WorkerError> {
+        let p = self
+            .source
+            .fetch_proof(dispatch, lease_signature, dispatch_signature)?;
+        let a = &p.material;
+        let t = now()?;
+        if a.checked_at > t
+            || t >= p.expires_at
+            || p.expires_at > a.checked_at.saturating_add(5)
+            || p.expires_at > dispatch.lease.expires_at
+            || p.expires_at > a.authority.valid_until
+            || p.expires_at > a.dispatch_key_expires
+            || a.authority.issuer_public_key == a.dispatch_public_key
+            || [a.authority.issuer_public_key, a.dispatch_public_key]
+                .iter()
+                .any(|k| *k == [0; 32] || *k == self.attestor_key || *k == self.device_key)
+        {
+            return Err(WorkerError::Authority);
+        }
+        let bytes = p.signing_bytes(dispatch)?;
+        arcum_domain::verify_execution_outcome(&self.attestor_key, &bytes, &p.signature)
+            .map_err(|_| WorkerError::Signature)?;
+        Ok(p.material)
+    }
 }
