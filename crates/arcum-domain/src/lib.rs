@@ -414,3 +414,5 @@ pub mod read_wire;
 pub mod administration;
 
 pub mod server;
+
+pub mod terminal_wire;

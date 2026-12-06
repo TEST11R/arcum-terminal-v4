@@ -20,3 +20,7 @@ The browser test uses real headless Chromium and a disposable loopback-only file
 Rename / move uses separately granted FileMove with both paths bound to the request; destination is relative to the qualified private root and never overwritten. Regular files only. The Linux PTY primitive now has a monotonic idle-expiry watchdog; remote transport is still gated.
 
 Terminal transport methods may return promises; input and resize calls are serialized. Input is split into at most 8192-byte frames, output is nonempty Uint8Array at most 32768 bytes, pending bytes are bounded (64 KiB input / 256 KiB output) and at most 128 events are queued. Excess, rejection, remount and disconnect close the session; the transport must independently enforce actual authority, cancellation and durable worker closure.
+
+The Rust ATV4 packet codec and lease-bound connector session enforce frame direction, nonce, sequence and bounded input/output. The xterm renderer still requires a qualified browser transport; the codec alone does not activate a remote shell.
+
+The browser-side ATV4 codec and packet-channel binding use the identical header/nonce/sequence rules and reject malformed or replayed output. The adapter exposes xterm's asynchronous send/resize/close contract without selecting a network endpoint or creating authorization. Asset staging includes terminal-wire.mjs in the reproducible manifest.

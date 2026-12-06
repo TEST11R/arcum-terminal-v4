@@ -147,6 +147,9 @@ impl Pty {
             closed: false,
         })
     }
+    pub(crate) fn lease_nonce(&self) -> [u8; 16] {
+        *self.lease.nonce.as_bytes()
+    }
     fn authorize(&mut self, current: &CurrentAuthority, now: u64) -> io::Result<()> {
         if self.closed
             || self
@@ -380,6 +383,84 @@ mod tests {
         assert!(p.master.lock().unwrap().is_none());
         p.close();
         assert!(p.read(&c, n, &mut buf).is_err());
+
+        // Connector adapter: ordered frames, actual non-root PTY output,
+        // bounded resize and current-authority rejection on idle poll.
+        use crate::terminal_session::TerminalSession;
+        use arcum_domain::terminal_wire::{Codec, Direction, Frame};
+        c.active = true;
+        let session_lease = Lease {
+            binding: c.binding.clone(),
+            nonce: id(),
+            issued_at: n,
+            expires_at: n + 10,
+        };
+        let nonce = *session_lease.nonce.as_bytes();
+        let signature = k.sign(&session_lease.signing_bytes()).to_bytes();
+        let mut session = TerminalSession::new(
+            Pty::open(
+                Command::new("/bin/cat"),
+                session_lease,
+                signature,
+                &c,
+                n,
+                80,
+                24,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let mut tx = Codec::new(Direction::ToConnector, nonce).unwrap();
+        let mut rx = Codec::new(Direction::ToBridge, nonce).unwrap();
+        let mut packet = Vec::new();
+        tx.write(
+            &mut packet,
+            &Frame::Resize {
+                cols: 100,
+                rows: 30,
+            },
+        )
+        .unwrap();
+        session.receive_packet(&packet, &c, n).unwrap();
+        packet.clear();
+        tx.write(&mut packet, &Frame::Input(b"framed-fixture\n".to_vec()))
+            .unwrap();
+        session.receive_packet(&packet, &c, n).unwrap();
+        let started = Instant::now();
+        let mut output = Vec::new();
+        while !output.windows(14).any(|w| w == b"framed-fixture") {
+            assert!(started.elapsed() < Duration::from_secs(3));
+            if let Some(bytes) = session.poll_packet(&c, n).unwrap() {
+                if let Frame::Output(chunk) = rx.read(&mut bytes.as_slice()).unwrap() {
+                    output.extend(chunk);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        c.active = false;
+        assert!(session.poll_packet(&c, n).is_err());
+        assert!(session.receive_packet(&packet, &c, n).is_err());
+        c.active = true;
+        // A new PTY must close on the first duplicated packet, not execute it.
+        let replay_lease = Lease {
+            binding: c.binding.clone(),
+            nonce: id(),
+            issued_at: n,
+            expires_at: n + 10,
+        };
+        let nonce = *replay_lease.nonce.as_bytes();
+        let sig = k.sign(&replay_lease.signing_bytes()).to_bytes();
+        let mut replay = TerminalSession::new(
+            Pty::open(Command::new("/bin/cat"), replay_lease, sig, &c, n, 80, 24).unwrap(),
+        )
+        .unwrap();
+        let mut tx = Codec::new(Direction::ToConnector, nonce).unwrap();
+        let mut packet = Vec::new();
+        tx.write(&mut packet, &Frame::Input(b"once\n".to_vec()))
+            .unwrap();
+        replay.receive_packet(&packet, &c, n).unwrap();
+        assert!(replay.receive_packet(&packet, &c, n).is_err());
+        assert!(replay.poll_packet(&c, n).is_err());
 
         // Idle expiry must kill a real child without an I/O or close call.
         c.active = true;

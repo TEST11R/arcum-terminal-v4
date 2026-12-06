@@ -27,6 +27,7 @@ const source=await readFile(join(base,'terminal.mjs'),'utf8');
 const browser=source.replace("from '@xterm/xterm'","from './xterm.mjs'").replace("from '@xterm/addon-fit'","from './addon-fit.mjs'").replace("import '@xterm/xterm/css/xterm.css';","");
 if(browser===source||browser.includes("from '@xterm/")||browser.includes("import '@xterm/"))throw Error('Unexpected terminal import');
 await writeFile(join(out,'terminal.mjs'),browser);
+await copyFile(join(base,'terminal-wire.mjs'),join(out,'terminal-wire.mjs'));
 const assets={};
 for(const name of (await readdir(out)).sort()){
  const bytes=await readFile(join(out,name));assets[name]={bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};
