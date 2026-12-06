@@ -50,6 +50,10 @@ impl DispatchSigner for Signer<'_> {
 }
 struct Observer<'a>(&'a mut (dyn TerminalObserver + Send));
 impl TerminalObserver for Observer<'_> {
+    fn bind_dispatch(&mut self, dispatch: &arcum_domain::typed_read::ReadDispatch) -> bool {
+        self.0.bind_dispatch(dispatch)
+    }
+
     fn independently_closed(
         &mut self,
         d: &arcum_domain::typed_read::ReadDispatch,

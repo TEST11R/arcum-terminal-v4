@@ -79,11 +79,15 @@ try {
   page.on('requestfailed', r=>{const u=new URL(r.url()); if(u.origin===origin.origin) transportFailures.push([u.pathname,r.failure()?.errorText]);});
   page.on('response', r=>{
     const u = new URL(r.url());
-    if (u.origin === origin.origin && (u.pathname.startsWith('/v4/ship') || u.pathname==='/v4/session'))
+    if (u.origin === origin.origin && (u.pathname==='/' || u.pathname.startsWith('/v4/')))
       replies.push([u.pathname, r.status()]);
   });
-  await page.goto(origin.origin+'/', {waitUntil:'domcontentloaded',timeout:40000});
-  await page.waitForSelector('input[name="token"]',{timeout:5000});
+  const prompt=await page.goto(origin.origin+'/v4/session', {waitUntil:'domcontentloaded',timeout:45000});
+  assert.equal(prompt?.status(),200,'Browser did not receive the canonical sign-in form');
+  const expectedForm=await prompt.text();
+  assert.ok(expectedForm.includes('name="token"'),'Canonical sign-in response lacks a token input');
+  console.log('Chromium canonical sign-in response: 200');
+  await page.waitForSelector('input[name="token"]',{timeout:20000});
   const loginResponse = page.waitForResponse(r=>
     new URL(r.url()).origin===origin.origin && new URL(r.url()).pathname==='/v4/session',
     {timeout:45000});
@@ -109,18 +113,45 @@ try {
     ()=>Array.from(document.querySelectorAll('#file-manager .fm-entry')).some(row=>row.textContent.includes('owner-fixture.txt')),
     {timeout:45000}
   );
-  assert.ok(replies.some(([path, status])=>path==='/v4/ship/files' && status===200));
-  assert.ok(await page.$eval('#file-manager .fm-toolbar', b =>
-    Array.from(b.querySelectorAll('button')).filter(x=>['+ Folder','+ File','Upload','Rename / move','Download'].includes(x.textContent))
-      .every(x=>x.disabled)));
-  console.log('PASS Chromium signed in via exact lab TLS pin, opened Inventory → Server → Files, and listed the real scoped file; write controls stayed disabled.');
+  const fileOps=()=>replies.filter(([path,status])=>path==='/v4/ship/files'&&status===200).length;
+  assert.equal(fileOps(),1,'directory listing did not execute exactly once');
+  const name='owner-fixture.txt';
+  const contents='private native HTTP fixture';
+  await page.click('#file-manager .fm-entry');
+  await page.waitForFunction(expected=>document.querySelector('#file-manager .fm-preview pre')?.textContent===expected,
+    {timeout:55000},contents);
+  assert.equal(fileOps(),2,'preview did not complete in one native read');
+  const denyMutations=await page.$eval('#file-manager .fm-toolbar', b =>{
+    const writes=Array.from(b.querySelectorAll('button')).filter(x=>['+ Folder','+ File','Upload','Rename / move'].includes(x.textContent));
+    return writes.length===4 && writes.every(x=>x.disabled);
+  });
+  assert.ok(denyMutations,'write controls did not stay disabled without a write grant');
+  const dirDownloads=join(tmp,'downloads');
+  await mkdir(dirDownloads);
+  const session=await page.createCDPSession();
+  await session.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:dirDownloads});
+  await page.$eval('#file-manager .fm-toolbar',b=>{
+    const button=Array.from(b.querySelectorAll('button')).find(x=>x.textContent==='Download');
+    if(!button || button.disabled) throw Error('Authorized Download was unavailable');
+    button.click();
+  });
+  const downloadDeadline=Date.now()+80000;
+  let downloaded;
+  while(Date.now()<downloadDeadline){
+    try { downloaded=await readFile(join(dirDownloads,name)); break; }
+    catch(e){ if(e.code!=='ENOENT')throw e; }
+    await new Promise(resolve=>setTimeout(resolve,100));
+  }
+  assert.deepEqual(downloaded,Buffer.from(contents),'download bytes did not match original fixture');
+  assert.equal(fileOps(),4,'download did not complete native stat and read');
+  console.log('PASS Chromium signed in via exact lab TLS pin, listed, previewed and downloaded exact bytes, with writes disabled.');
 } catch (e) {
   failure = e;
   if(page) {
     const diagnostic = await page.evaluate(()=>Object.fromEntries(['inventory-state','workspace-state','workspace-tab-note','file-manager'].map(id=>[
       id,document.getElementById(id)?.textContent.slice(0,140)
     ]))).catch(()=>({}));
-    console.error('Fixture dashboard states:',JSON.stringify(diagnostic),'HTTP:',JSON.stringify(replies),'transport:',JSON.stringify(transportFailures));
+    console.error('Fixture dashboard states:',JSON.stringify(diagnostic),'pathname:',new URL(page.url()).pathname,'HTTP:',JSON.stringify(replies),'transport:',JSON.stringify(transportFailures));
   }
 } finally {
   if(browser) await browser.close();

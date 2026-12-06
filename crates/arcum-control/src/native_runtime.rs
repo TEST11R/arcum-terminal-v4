@@ -13,6 +13,7 @@ use arcum_store::{
     mapper::{Purpose, RackRoute},
     route_registry::RouteRegistry,
     ship_authority::runtime_registry::ShipRuntimeRegistry,
+    StoreError,
 };
 use axum::{
     extract::{DefaultBodyLimit, Request, State},
@@ -31,7 +32,7 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
 
@@ -83,6 +84,7 @@ struct Auth {
     origin: String,
     registry: ShipRuntimeRegistry,
     slots: Arc<tokio::sync::Semaphore>,
+    login_slots: Arc<tokio::sync::Semaphore>,
 }
 fn bad() -> io::Error {
     io::Error::new(
@@ -219,7 +221,7 @@ fn origin_matches(headers: &HeaderMap, auth: &Auth) -> bool {
     values.next().and_then(|h| h.to_str().ok()) == Some(auth.origin.as_str())
         && values.next().is_none()
 }
-fn public_response(body: &'static str) -> Response {
+fn public_response(body: impl IntoResponse) -> Response {
     (
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
@@ -235,11 +237,62 @@ fn public_response(body: &'static str) -> Response {
     )
         .into_response()
 }
-async fn login_page() -> Response {
-    public_response(
-        r#"<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Arcum Terminal — Bridge</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;font:15px/1.6 system-ui,sans-serif;background:radial-gradient(ellipse at 70% 15%,#222665,#090c20 65%);color:#b9f3fa}main{width:min(90vw,440px);border:1px solid #365c9f;border-radius:16px;padding:32px;background:linear-gradient(140deg,#111d44,#20194d);box-shadow:0 0 60px #22367466}.brand{color:#4af2df;letter-spacing:.14em;font-size:12px;font-weight:800}h1{font-size:32px;margin:12px 0}p,label{color:#abc2ed}input{width:100%;display:block;margin:8px 0 18px;padding:12px;border:1px solid #5375b9;border-radius:8px;background:#0d1738;color:#b9f3fa;font:inherit}button{width:100%;border:0;border-radius:8px;padding:12px;background:#4af2df;color:#09243a;font:inherit;font-weight:750;cursor:pointer}small{display:block;margin-top:18px;color:#cca0ff}input:focus-visible,button:focus-visible{outline:2px solid #cca0ff;outline-offset:3px}</style><main><div class="brand">△ ARCUM TERMINAL / V4</div><h1>Enter your Bridge</h1><p>Sign in to your real Ship account using the access token issued by your operator.</p><form method="post" action="/v4/session"><label>Account access token<input name="token" type="password" minlength="64" maxlength="64" required autocomplete="off"></label><button type="submit">Open Bridge ↗</button></form><small>Native account authentication · Private Ship workspace</small></main></html>"#,
-    )
+fn login_document() -> &'static str {
+    r#"<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Arcum Terminal — Bridge</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;font:15px/1.6 system-ui,sans-serif;background:radial-gradient(ellipse at 70% 15%,#222665,#090c20 65%);color:#b9f3fa}main{width:min(90vw,440px);border:1px solid #365c9f;border-radius:16px;padding:32px;background:linear-gradient(140deg,#111d44,#20194d);box-shadow:0 0 60px #22367466}.brand{color:#4af2df;letter-spacing:.14em;font-size:12px;font-weight:800}h1{font-size:32px;margin:12px 0}p,label{color:#abc2ed}input{width:100%;display:block;margin:8px 0 18px;padding:12px;border:1px solid #5375b9;border-radius:8px;background:#0d1738;color:#b9f3fa;font:inherit}button{width:100%;border:0;border-radius:8px;padding:12px;background:#4af2df;color:#09243a;font:inherit;font-weight:750;cursor:pointer}small{display:block;margin-top:18px;color:#cca0ff}input:focus-visible,button:focus-visible{outline:2px solid #cca0ff;outline-offset:3px}</style><main><div class="brand">△ ARCUM TERMINAL / V4</div><h1>Enter your Bridge</h1><p>Sign in to your real Ship account using the access token issued by your operator.</p><form method="post" action="/v4/session"><label>Account access token<input name="token" type="password" minlength="64" maxlength="64" required autocomplete="off"></label><button type="submit">Open Bridge ↗</button></form><small>Native account authentication · Private Ship workspace</small></main></html>"#
 }
+async fn login_page() -> Response {
+    public_response(login_document())
+}
+
+/// Generic messages only: never display credential values, native identities
+/// or internal engine diagnostics to an unauthenticated browser.
+fn login_failure(status: StatusCode) -> Response {
+    let message = match status {
+        StatusCode::FORBIDDEN => "This sign-in is not authorized for the current Ship.",
+        StatusCode::SERVICE_UNAVAILABLE => "The native authority service is temporarily unavailable. Your access token was not reset. Try signing in again.",
+        _ => "Sign-in was not accepted. Check your account access token and try again.",
+    };
+    let html = login_document().replace(
+        "<form method=\"post\"",
+        &format!("<p role=\"alert\">{message}</p><form method=\"post\""),
+    );
+    let mut response = public_response(html);
+    *response.status_mut() = status;
+    if status == StatusCode::SERVICE_UNAVAILABLE {
+        response
+            .headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("3"));
+    }
+    response
+}
+
+fn membership_login_status(error: &StoreError) -> StatusCode {
+    match error {
+        StoreError::Missing | StoreError::Denied => StatusCode::FORBIDDEN,
+        _ => StatusCode::SERVICE_UNAVAILABLE,
+    }
+}
+
+// Only the read-only member selection can be repeated, once, under the same
+// bounded login permit. Every attempt performs a fresh native read and fence
+// check; explicit membership denial is never retried. No mutating operation
+// is retried and no cached membership can authorize a login.
+fn select_login_member(
+    mut check: impl FnMut() -> Result<(), StoreError>,
+    pause: impl FnOnce(),
+) -> Result<(), StoreError> {
+    let start = Instant::now();
+    match check() {
+        Err(StoreError::Engine(_)) | Err(StoreError::Conflict)
+            if start.elapsed() < Duration::from_secs(6) =>
+        {
+            pause();
+            check()
+        }
+        result => result,
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Login {
@@ -251,34 +304,51 @@ async fn login(
     Form(login): Form<Login>,
 ) -> Response {
     if !origin_matches(&headers, &auth) || login.token.len() != 64 {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return login_failure(StatusCode::UNAUTHORIZED);
     }
     let Ok(raw) = hex::decode(&login.token) else {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return login_failure(StatusCode::UNAUTHORIZED);
     };
     if raw.len() != 32 || raw.iter().all(|b| *b == 0) {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return login_failure(StatusCode::UNAUTHORIZED);
     }
     let Ok(permit) = auth.slots.clone().try_acquire_owned() else {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        return login_failure(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let Ok(login_permit) = auth.login_slots.clone().try_acquire_owned() else {
+        return login_failure(StatusCode::SERVICE_UNAVAILABLE);
     };
     let result = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        let Some(a) = verify(&auth, &raw)? else {
-            return Ok::<_, io::Error>(None);
-        };
-        auth.registry.select_member(a.user()).map_err(|_| bad())?;
-        Ok(Some(a))
+        let (_permit, _login_permit) = (permit, login_permit);
+        let a = verify(&auth, &raw)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            .ok_or(StatusCode::UNAUTHORIZED)?;
+        select_login_member(
+            || auth.registry.select_member(a.user()).map(|_| ()),
+            || std::thread::sleep(Duration::from_millis(500)),
+        )
+        .map_err(|e| membership_login_status(&e))?;
+        // Re-read the private session after the native fence check; a token
+        // revoked or replaced while that check ran cannot acquire a cookie.
+        let current = verify(&auth, &raw)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            .ok_or(StatusCode::UNAUTHORIZED)?;
+        if current.user() != a.user() || current.expires() != a.expires() {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        Ok(current)
     })
     .await;
-    let Ok(Ok(Some(a))) = result else {
-        return StatusCode::UNAUTHORIZED.into_response();
+    let a = match result {
+        Ok(Ok(account)) => account,
+        Ok(Err(status)) => return login_failure(status),
+        Err(_) => return login_failure(StatusCode::SERVICE_UNAVAILABLE),
     };
     let Some(n) = now() else {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        return login_failure(StatusCode::SERVICE_UNAVAILABLE);
     };
     if n >= a.expires() {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return login_failure(StatusCode::UNAUTHORIZED);
     }
     let cookie = format!(
         "__Host-arcum-v4={}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age={}",
@@ -286,7 +356,7 @@ async fn login(
         (a.expires() - n).min(30 * 24 * 60 * 60)
     );
     let Ok(value) = HeaderValue::from_str(&cookie) else {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return login_failure(StatusCode::UNAUTHORIZED);
     };
     let mut response = (
         StatusCode::SEE_OTHER,
@@ -437,6 +507,7 @@ async fn serve_native_inner(
         origin: cfg.https_origin,
         registry: registry.clone(),
         slots: Arc::new(tokio::sync::Semaphore::new(16)),
+        login_slots: Arc::new(tokio::sync::Semaphore::new(1)),
     });
     // Validate the protected session store before opening the listener.
     verify(&auth, &[0; 32])?;
@@ -479,7 +550,12 @@ async fn serve_native_inner(
     let public = Router::new()
         .route("/", get(login_page))
         .route("/health", get(liveness))
-        .route("/v4/session", post(login).layer(DefaultBodyLimit::max(512)))
+        .route(
+            "/v4/session",
+            get(login_page)
+                .post(login)
+                .layer(DefaultBodyLimit::max(512)),
+        )
         .route("/v4/signout", post(signout))
         .with_state(auth);
     let app = app
@@ -491,4 +567,82 @@ async fn serve_native_inner(
     };
     let listener = tokio::net::TcpListener::bind(cfg.bind).await?;
     axum::serve(listener, app).await
+}
+
+#[cfg(test)]
+mod login_reliability_tests {
+    use super::*;
+    #[test]
+    fn explicit_denial_is_not_a_service_outage_or_retried() {
+        let mut attempts = 0;
+        let result = select_login_member(
+            || {
+                attempts += 1;
+                Err(StoreError::Denied)
+            },
+            || panic!("must not retry explicit denial"),
+        );
+        assert!(matches!(result, Err(StoreError::Denied)));
+        assert_eq!(attempts, 1);
+        assert_eq!(
+            membership_login_status(&StoreError::Denied),
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    #[test]
+    fn transient_read_failure_has_one_fresh_attempt_and_still_fails_closed() {
+        let mut attempts = 0;
+        let result = select_login_member(
+            || {
+                attempts += 1;
+                if attempts == 1 {
+                    Err(StoreError::Engine("unavailable".into()))
+                } else {
+                    Ok(())
+                }
+            },
+            || {},
+        );
+        assert!(result.is_ok());
+        assert_eq!(attempts, 2);
+        let mut attempts = 0;
+        let result = select_login_member(
+            || {
+                attempts += 1;
+                Err(StoreError::Engine("unavailable".into()))
+            },
+            || {},
+        );
+        assert!(matches!(result, Err(StoreError::Engine(_))));
+        assert_eq!(attempts, 2);
+    }
+
+    #[tokio::test]
+    async fn login_error_has_private_accessible_html_and_retry_hint() {
+        for (status, message) in [
+            (StatusCode::UNAUTHORIZED, "Sign-in was not accepted"),
+            (StatusCode::FORBIDDEN, "not authorized for the current Ship"),
+            (StatusCode::SERVICE_UNAVAILABLE, "temporarily unavailable"),
+        ] {
+            let response = login_failure(status);
+            assert_eq!(response.status(), status);
+            assert_eq!(
+                response.headers()[header::CACHE_CONTROL],
+                "private, no-store"
+            );
+            assert!(response.headers().get(header::SET_COOKIE).is_none());
+            assert_eq!(
+                response.headers().get(header::RETRY_AFTER).is_some(),
+                status == StatusCode::SERVICE_UNAVAILABLE
+            );
+            let body = axum::body::to_bytes(response.into_body(), 16384)
+                .await
+                .unwrap();
+            let html = std::str::from_utf8(&body).unwrap();
+            assert!(html.contains(message));
+            assert!(html.contains("role=\"alert\""));
+            assert!(html.contains("action=\"/v4/session\""));
+        }
+    }
 }

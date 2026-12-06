@@ -25,6 +25,13 @@ pub trait DispatchSigner {
     fn sign(&mut self, bytes: &[u8]) -> Result<[u8; 64], DeliveryError>;
 }
 pub trait TerminalObserver {
+    /// A trusted supervisor can bind its exact process handle to the signed,
+    /// committed dispatch before the first transport write. Failure leaves
+    /// the claim unresolved; no bytes are sent or lease retried.
+    fn bind_dispatch(&mut self, _dispatch: &ReadDispatch) -> bool {
+        true
+    }
+
     /// Independent evidence, not simply verification of the device signature.
     /// Return false if closure is uncertain. No slot may be released then.
     fn independently_closed(&mut self, dispatch: &ReadDispatch, reply: &SignedReply) -> bool;
@@ -75,6 +82,9 @@ fn deliver(
         dispatch_signature: signature.to_vec(),
         payload: payload.to_vec(),
     };
+    if !observer.bind_dispatch(&dispatch) {
+        return Err(DeliveryError::Unconfirmed);
+    }
     // Exactly one send attempt. Any I/O error leaves the native job claimed.
     read_wire::send_dispatch(stream, &request).map_err(|_| DeliveryError::Transport)?;
     let reply = read_wire::receive_reply(stream).map_err(|_| DeliveryError::Transport)?;

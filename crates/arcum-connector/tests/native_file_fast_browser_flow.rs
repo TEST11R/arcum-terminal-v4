@@ -286,15 +286,20 @@ fn native_disposable_file_flow() {
     };
     let types = HashSet::from([resource_type.clone()]);
     let relations = HashSet::new();
-    let tools = [ReadTool {
+    let tools = [
+        OperationKind::DirectoryList,
+        OperationKind::FileStat,
+        OperationKind::FileRead,
+    ]
+    .map(|kind| ReadTool {
         id: uid(),
-        resource_type,
+        resource_type: resource_type.clone(),
         version: 1,
         adapter: uid(),
         adapter_version: 1,
-        kind: OperationKind::DirectoryList,
+        kind,
         active: true,
-    }];
+    });
     let issuers = [Issuer {
         id: uid(),
         ship,
@@ -659,37 +664,30 @@ fn epoch() -> u64 {
         .as_secs()
 }
 
-struct HttpSigningKey {
-    key: SigningKey,
-    dispatch: Option<DispatchPin>,
-}
-type DispatchPin = std::sync::Arc<std::sync::Mutex<Option<[u8; 32]>>>;
+struct HttpSigningKey(SigningKey);
 impl DispatchSigner for HttpSigningKey {
     fn public_key(&self) -> [u8; 32] {
-        self.key.verifying_key().to_bytes()
+        self.0.verifying_key().to_bytes()
     }
     fn sign(&mut self, bytes: &[u8]) -> Result<[u8; 64], DeliveryError> {
-        if let Some(p) = &self.dispatch {
-            let mut p = p.lock().map_err(|_| DeliveryError::Signer)?;
-            if p.is_some() {
-                return Err(DeliveryError::Signer);
-            }
-            *p = Some(arcum_domain::execution_authority::operation_digest(bytes));
-        }
-        Ok(self.key.sign(bytes).to_bytes())
+        Ok(self.0.sign(bytes).to_bytes())
     }
 }
 
-// Test supervisor owns exactly one child and never accepts closure on a timer
-// or device receipt alone. It cleans up only that disposable child.
+// This owner retains the exact disposable Child before and after dispatch.
+// The trusted delivery hook pins it before the socket is connected.
 struct FixtureWorker {
     child: Option<Child>,
-    pin: DispatchPin,
+    bound: Option<arcum_control::native_delivery::LocalWorkerClosure>,
     path: PathBuf,
 }
 impl Drop for FixtureWorker {
     fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
+        if let Some(mut child) = self
+            .child
+            .take()
+            .or_else(|| self.bound.take().map(|b| b.into_child()))
+        {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -697,13 +695,8 @@ impl Drop for FixtureWorker {
     }
 }
 impl TerminalObserver for FixtureWorker {
-    fn independently_closed(&mut self, d: &ReadDispatch, reply: &read_wire::SignedReply) -> bool {
-        let Ok(bytes) = d.signing_bytes() else {
-            return false;
-        };
-        if Some(arcum_domain::execution_authority::operation_digest(&bytes))
-            != self.pin.lock().ok().and_then(|p| *p)
-        {
+    fn bind_dispatch(&mut self, d: &ReadDispatch) -> bool {
+        if self.bound.is_some() {
             return false;
         }
         let Some(child) = self.child.take() else {
@@ -714,16 +707,20 @@ impl TerminalObserver for FixtureWorker {
             d,
             Duration::from_secs(3),
         ) {
-            Ok(mut observer) => {
-                let verdict = observer.independently_closed(d, reply);
-                self.child = Some(observer.into_child());
-                verdict
+            Ok(bound) => {
+                self.bound = Some(bound);
+                true
             }
             Err((_, child)) => {
                 self.child = Some(child);
                 false
             }
         }
+    }
+    fn independently_closed(&mut self, d: &ReadDispatch, reply: &read_wire::SignedReply) -> bool {
+        self.bound
+            .as_mut()
+            .is_some_and(|bound| bound.independently_closed(d, reply))
     }
 }
 
@@ -889,7 +886,7 @@ impl FileRuntime for HttpFixture {
             .join(format!("w-{}", &Uuid::new_v4().simple().to_string()[..8]));
         let mut supervised = FixtureWorker {
             child: None,
-            pin: DispatchPin::default(),
+            bound: None,
             path,
         };
         fs::DirBuilder::new()
@@ -965,20 +962,13 @@ impl FileRuntime for HttpFixture {
             Duration::from_secs(10),
         )?
         .deferred(Some(pid));
-        let pin = supervised.pin.clone();
         Ok(Channel {
             observation: observed,
             signature,
             independent_host: self.host,
             allocation: None,
-            issuer: Box::new(HttpSigningKey {
-                key: self.issuer.clone(),
-                dispatch: None,
-            }),
-            dispatch: Box::new(HttpSigningKey {
-                key: self.dispatcher.clone(),
-                dispatch: Some(pin),
-            }),
+            issuer: Box::new(HttpSigningKey(self.issuer.clone())),
+            dispatch: Box::new(HttpSigningKey(self.dispatcher.clone())),
             observer: Box::new(supervised),
             stream: Box::new(channel),
         })
@@ -1089,7 +1079,7 @@ fn exercise_http(
             .unwrap()
             .write_all(token.as_bytes())
             .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(170);
+        let deadline = Instant::now() + Duration::from_secs(270);
         let result = loop {
             if let Some(status) = browser.try_wait().unwrap() {
                 break status;

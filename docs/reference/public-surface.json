@@ -553,6 +553,7 @@
       "assets": "ui/server-components/stage-assets.mjs",
       "native_pty_tested": true,
       "idle_lease_expiry_watchdog": true,
+      "explicit_close_releases_master": true,
       "live_transport_mounted": false
     }
   },
@@ -581,5 +582,17 @@
     "legacy_generation_retained": true,
     "linked_predecessor_revocation": "new linked tokens transition to REVOKED atomically with generation replacement; legacy replay rejected by generation fence",
     "disposable_native_rotation_test_passed": true
+  },
+  "native_login_reliability": {
+    "get": "/v4/session",
+    "post": "/v4/session",
+    "invalid_session": 401,
+    "denied_membership": 403,
+    "native_unavailable": 503,
+    "fresh_read_retry_max": 1,
+    "concurrent_logins": 1,
+    "reverify_session_after_membership": true,
+    "cache": "private, no-store",
+    "credential_or_grant_changes": false
   }
 }

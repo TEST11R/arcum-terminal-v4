@@ -28,7 +28,7 @@ fn check(lease: &Lease, sig: &[u8; 64], current: &CurrentAuthority, now: u64) ->
     verify_exact_lease(lease, sig, current, now).map_err(|_| denied())
 }
 pub struct Pty {
-    master: File,
+    master: Option<File>,
     stop: Option<mpsc::Sender<()>>,
     watchdog: Option<JoinHandle<()>>,
     lease: Lease,
@@ -134,7 +134,7 @@ impl Pty {
             return Err(denied());
         }
         Ok(Self {
-            master,
+            master: Some(master),
             stop: Some(stop),
             watchdog: Some(watchdog),
             lease,
@@ -163,7 +163,11 @@ impl Pty {
         if buffer.is_empty() || buffer.len() > 32768 {
             return Err(denied());
         }
-        match self.master.read(buffer) {
+        match self.master.as_mut().ok_or_else(denied)?.read(buffer) {
+            Ok(0) => {
+                self.close();
+                Ok(0)
+            }
             Err(e) if e.raw_os_error() == Some(libc::EIO) => {
                 self.close();
                 Ok(0)
@@ -181,7 +185,7 @@ impl Pty {
         if bytes.is_empty() || bytes.len() > 8192 {
             return Err(denied());
         }
-        self.master.write(bytes)
+        self.master.as_mut().ok_or_else(denied)?.write(bytes)
     }
     pub fn resize(
         &mut self,
@@ -200,7 +204,14 @@ impl Pty {
             ws_xpixel: 0,
             ws_ypixel: 0,
         };
-        if unsafe { libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ, &size) } < 0 {
+        if unsafe {
+            libc::ioctl(
+                self.master.as_ref().ok_or_else(denied)?.as_raw_fd(),
+                libc::TIOCSWINSZ,
+                &size,
+            )
+        } < 0
+        {
             return Err(io::Error::last_os_error());
         }
         Ok(())
@@ -210,6 +221,8 @@ impl Pty {
             return;
         }
         self.closed = true;
+        // Release the master immediately, even if the session object is retained.
+        drop(self.master.take());
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
@@ -296,7 +309,13 @@ mod tests {
         p.resize(&c, n, 123, 45).unwrap();
         let mut size: libc::winsize = unsafe { std::mem::zeroed() };
         assert_eq!(
-            unsafe { libc::ioctl(p.master.as_raw_fd(), libc::TIOCGWINSZ, &mut size) },
+            unsafe {
+                libc::ioctl(
+                    p.master.as_ref().unwrap().as_raw_fd(),
+                    libc::TIOCGWINSZ,
+                    &mut size,
+                )
+            },
             0
         );
         assert_eq!((size.ws_col, size.ws_row), (123, 45));
@@ -321,6 +340,9 @@ mod tests {
         assert!(p.write(&c, n, b"blocked").is_err());
         assert!(p.closed);
         assert!(p.watchdog.is_none());
+        assert!(p.master.is_none());
+        p.close();
+        assert!(p.read(&c, n, &mut buf).is_err());
 
         // Idle expiry must kill a real child without an I/O or close call.
         c.active = true;
@@ -343,5 +365,6 @@ mod tests {
         }
         assert!(idle.write(&c, n, b"expired").is_err());
         assert!(idle.closed);
+        assert!(idle.master.is_none());
     }
 }

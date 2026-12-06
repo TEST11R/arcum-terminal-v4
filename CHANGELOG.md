@@ -136,43 +136,13 @@ Bridge availability correction: Server quick actions and inspector retain File M
   client-side proof pacing for the pin's independent replay windows.
   Admission checks and the existing 60-second cap remain; no request is replayed.
 
-- Linux connector lab transport: add a bounded, operator-configured Unix
-  channel with socket ownership, directory access and peer UID checks.
-  This building block is not mounted in Bridge and adds no execution grant.
+Native Bridge sign-in reliability: invalid/inactive sessions return 401, explicit membership denial 403, and unavailable or opaque rejected native reads 503. A bounded fresh read-only membership retry is permitted once after a short delay for an engine error or fence conflict; no denial, mutation or cached authority can authorize access. Account session is reverified after successful native membership validation. One concurrent login is allowed; GET /v4/session presents the sign-in form and errors retain the form with no-store and no cookie. No credential, Ship mode, grant, schema or engine pin changes.
 
-- Compose pinned local Unix channels with independent, exact file authority in
-  a lab-only FileRuntime adapter; no Bridge route or credential provisioning
-  is enabled. An unprivileged worker fixture exercises signed directory
-  listing, rejection of a forged dispatch, and replay denial.
+Bridge request and PTY lifecycle hardening: superseding a dashboard refresh or inventory selection aborts the browser's old HTTP read, discards stale results, and does not retry mutations or imply server-side cancellation. The Linux PTY primitive releases its master descriptor on explicit closure, EOF or authority failure even if the object remains retained; repeated closure is idempotent. No remote transport, execution binding, lease extension or native audit-capacity change.
 
-- Add connector verification of short-lived exact authority attestations from
-  a provisioned independent key. The unprivileged signed-file fixture rejects
-  tampered authority material before accepting a valid lease and dispatch.
-  No attestation service or Bridge runtime is enabled by this change.
+File Manager staging uses a scope-pinned native listener and a deferred Unix
+channel to an unprivileged worker. The supervisor binds the committed exact
+dispatch before any worker I/O, verifies a signed reply, and requires the
+tracked child to exit before releasing output. No new public grant or deployment.
 
-- Add a read-only SSDB authority lookup for a provisioned attestor. It requires
-  an exact live member, active slot and durable read dispatch at the current
-  fence, and cannot claim or resend a job. No new routes or live activation.
-
-- Provide a private native attestation projection for exact already-claimed
-  non-rental Server file reads. The qualified tool, resource, connection and
-  policy are returned only after a current native claim and fence check.
-  No signer service, wire route or live activation is included.
-
-- Compose the exact native claimed-file authority with a separately pinned
-  attestor signer and an unprivileged worker in the disposable File Runtime
-  fixture. No signer service or live Bridge route is activated.
-
-- Add a local one-shot worker closure observer for a trusted supervisor's
-  exact child handle. Only the original dispatch and a clean child exit
-  count as closure. No process launcher, public route or live activation.
-
-- Native Bridge can mount an externally provisioned FileRuntime through its
-  authenticated listener at an exact HTTPS origin, independently of install
-  token issuance. The default binary mounts nothing. No live activation.
-
-- Forward the received lease and dispatch signatures to the provisioned
-  attestor. The pinned native fixture now obtains authority at worker receipt
-  time from the exact signed envelope, without a precomputed response.
-
-- Verify the native File Manager with the scoped deferred connector and an isolated browser regression.
+File preview now uses one scoped read capped at 32 KiB. Download still requires fresh file metadata and a separately authorized read; mismatched length prevents handing out an incomplete file.
