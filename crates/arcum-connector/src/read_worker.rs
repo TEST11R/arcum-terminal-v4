@@ -42,7 +42,12 @@ pub struct Device<'a> {
 pub trait AuthorityLoader {
     /// Return fresh scoped authority for this exact dispatch; fail closed if
     /// the control authority cannot be reached or a grant has changed.
-    fn load(&mut self, dispatch: &ReadDispatch) -> Result<LocalAuthority, WorkerError>;
+    fn load(
+        &mut self,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+        dispatch_signature: &[u8; 64],
+    ) -> Result<LocalAuthority, WorkerError>;
 }
 pub trait DeviceSigner {
     fn sign(&mut self, message: &[u8]) -> Result<[u8; 64], WorkerError>;
@@ -82,7 +87,7 @@ pub fn serve_one(
     {
         return Err(WorkerError::Authority);
     }
-    let local = loader.load(d)?;
+    let local = loader.load(d, &lease_sig, &dispatch_sig)?;
     let pin = ReadPin {
         authority: &local.authority,
         resource: &local.resource,
@@ -208,7 +213,12 @@ mod signed_file_fixture {
     // from the wire. The worker must match the exact independently pinned grant.
     struct Fixed(Option<AttestedLocalAuthority>);
     impl AuthorityProofSource for Fixed {
-        fn fetch_proof(&mut self, _: &ReadDispatch) -> Result<AttestedLocalAuthority, WorkerError> {
+        fn fetch_proof(
+            &mut self,
+            _: &ReadDispatch,
+            _: &[u8; 64],
+            _: &[u8; 64],
+        ) -> Result<AttestedLocalAuthority, WorkerError> {
             self.0.take().ok_or(WorkerError::Authority)
         }
     }
@@ -508,6 +518,8 @@ pub trait AuthorityProofSource {
     fn fetch_proof(
         &mut self,
         dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+        dispatch_signature: &[u8; 64],
     ) -> Result<AttestedLocalAuthority, WorkerError>;
 }
 
@@ -535,8 +547,15 @@ impl<S: AuthorityProofSource> AttestedAuthorityLoader<S> {
 }
 
 impl<S: AuthorityProofSource> AuthorityLoader for AttestedAuthorityLoader<S> {
-    fn load(&mut self, dispatch: &ReadDispatch) -> Result<LocalAuthority, WorkerError> {
-        let p = self.source.fetch_proof(dispatch)?;
+    fn load(
+        &mut self,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+        dispatch_signature: &[u8; 64],
+    ) -> Result<LocalAuthority, WorkerError> {
+        let p = self
+            .source
+            .fetch_proof(dispatch, lease_signature, dispatch_signature)?;
         let a = &p.material;
         let t = now()?;
         if a.checked_at > t

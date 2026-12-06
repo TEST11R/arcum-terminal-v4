@@ -34,10 +34,18 @@ impl DeviceSigner for WorkerKey {
         Ok(self.0.sign(bytes).to_bytes())
     }
 }
-struct OneProof(Option<AttestedLocalAuthority>);
-impl AuthorityProofSource for OneProof {
-    fn fetch_proof(&mut self, _: &ReadDispatch) -> Result<AttestedLocalAuthority, WorkerError> {
-        self.0.take().ok_or(WorkerError::Authority)
+struct NativeProof<F>(F);
+impl<F> AuthorityProofSource for NativeProof<F>
+where
+    F: FnMut(&ReadDispatch, &[u8; 64], &[u8; 64]) -> Result<AttestedLocalAuthority, WorkerError>,
+{
+    fn fetch_proof(
+        &mut self,
+        d: &ReadDispatch,
+        lease: &[u8; 64],
+        dispatch: &[u8; 64],
+    ) -> Result<AttestedLocalAuthority, WorkerError> {
+        self.0(d, lease, dispatch)
     }
 }
 
@@ -489,19 +497,23 @@ fn native_disposable_file_flow() {
     control
         .set_read_timeout(Some(Duration::from_secs(8)))
         .unwrap();
-    let proof = issue_claimed_file_authority(
-        &resolve(),
-        &ctx,
-        &dispatch,
-        &sig,
-        &dispatch_signature,
-        &pins,
-        &mut attestor,
-    )
-    .unwrap();
+    let mut attestations = 0;
+    let proof_source = NativeProof(
+        |received: &ReadDispatch, received_lease: &[u8; 64], received_dispatch: &[u8; 64]| {
+            attestations += 1;
+            issue_claimed_file_authority(
+                &resolve(),
+                &ctx,
+                received,
+                received_lease,
+                received_dispatch,
+                &pins,
+                &mut attestor,
+            )
+        },
+    );
     let mut loader =
-        AttestedAuthorityLoader::new(OneProof(Some(proof)), attestor_public, pins.worker_key)
-            .unwrap();
+        AttestedAuthorityLoader::new(proof_source, attestor_public, pins.worker_key).unwrap();
     let mut signer = WorkerKey(device.clone());
     read_wire::send_dispatch(&mut control, &envelope).unwrap();
     serve_unix(
@@ -512,6 +524,8 @@ fn native_disposable_file_flow() {
         &mut signer,
     )
     .unwrap();
+    drop(loader);
+    assert_eq!(attestations, 1);
     let reply = read_wire::receive_reply(&mut control).unwrap();
     resolve().verify_reply(&reply, now()).unwrap();
     let json: serde_json::Value = serde_json::from_slice(&reply.output).unwrap();
@@ -562,5 +576,5 @@ fn native_disposable_file_flow() {
         ),
         Err(WorkerError::Authority)
     ));
-    println!("PASS native SSDB attestation, non-root signed directory listing and verified reply; cancellation denied");
+    println!("PASS received signatures drove native SSDB attestation; non-root signed directory listing, verified reply and cancel denial");
 }

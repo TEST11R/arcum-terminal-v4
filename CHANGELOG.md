@@ -166,3 +166,7 @@ Bridge availability correction: Server quick actions and inspector retain File M
 - Add a local one-shot worker closure observer for a trusted supervisor's
   exact child handle. Only the original dispatch and a clean child exit
   count as closure. No process launcher, public route or live activation.
+
+- Forward the received lease and dispatch signatures to the provisioned
+  attestor. The pinned native fixture now obtains authority at worker receipt
+  time from the exact signed envelope, without a precomputed response.
