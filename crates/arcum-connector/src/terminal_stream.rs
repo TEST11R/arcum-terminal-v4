@@ -27,7 +27,7 @@ fn retryable(e: &io::Error) -> bool {
 
 pub struct TerminalStream {
     session: TerminalSession,
-    stream: UnixStream,
+    stream: Option<UnixStream>,
     input: Vec<u8>,
     output: Vec<u8>,
     written: usize,
@@ -66,7 +66,7 @@ impl TerminalStream {
         stream.set_nonblocking(true)?;
         Ok(Self {
             session,
-            stream,
+            stream: Some(stream),
             input: Vec::with_capacity(HEADER + MAX_INPUT),
             output: Vec::new(),
             written: 0,
@@ -91,6 +91,27 @@ impl TerminalStream {
         r
     }
 
+    /// Supervise one scheduled step using a trusted authority/clock loader.
+    /// A failed lookup (including timeout or unavailable native store) closes
+    /// the PTY and socket rather than retaining the previous authority.
+    /// The loader must itself be bounded; lease expiry has its own watchdog.
+    /// No automatic retry, admission or job completion is performed here.
+    pub fn step_with_authority(
+        &mut self,
+        load: impl FnOnce() -> io::Result<(CurrentAuthority, u64)>,
+    ) -> io::Result<bool> {
+        if self.closed {
+            return Ok(false);
+        }
+        match load() {
+            Ok((current, now)) => self.step(&current, now),
+            Err(error) => {
+                self.close();
+                Err(error)
+            }
+        }
+    }
+
     fn step_inner(&mut self, current: &CurrentAuthority, now: u64) -> io::Result<bool> {
         if [self.reading_since, self.writing_since]
             .into_iter()
@@ -108,7 +129,12 @@ impl TerminalStream {
         // At most one output frame buffered. Never send retained output after
         // authority loss; even backpressure must revalidate each call.
         if self.written < self.output.len() {
-            match self.stream.write(&self.output[self.written..]) {
+            match self
+                .stream
+                .as_mut()
+                .ok_or_else(invalid)?
+                .write(&self.output[self.written..])
+            {
                 Ok(0) => return Err(invalid()),
                 Ok(n) => self.written += n,
                 Err(e) if retryable(&e) => return Ok(true),
@@ -140,7 +166,12 @@ impl TerminalStream {
         if self.input.len() < wanted {
             let mut buf = [0u8; 8192];
             let take = (wanted - self.input.len()).min(buf.len());
-            match self.stream.read(&mut buf[..take]) {
+            match self
+                .stream
+                .as_mut()
+                .ok_or_else(invalid)?
+                .read(&mut buf[..take])
+            {
                 Ok(0) => return Ok(false),
                 Ok(n) => {
                     if self.input.is_empty() {
@@ -179,7 +210,13 @@ impl TerminalStream {
         self.input.clear();
         self.output.clear();
         self.session.close();
-        let _ = self.stream.shutdown(Shutdown::Both);
+        self.written = 0;
+        self.reading_since = None;
+        self.writing_since = None;
+        if let Some(stream) = self.stream.take() {
+            let _ = stream.shutdown(Shutdown::Both);
+            // Drop the descriptor now, not when a retained driver is dropped.
+        }
     }
 }
 impl Drop for TerminalStream {

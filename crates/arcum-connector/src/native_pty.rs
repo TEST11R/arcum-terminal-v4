@@ -530,6 +530,40 @@ mod tests {
         assert!(!driver.step(&c, n).unwrap());
         c.active = true;
 
+        // A failed fresh authority lookup must close the real channel; it
+        // must never fall back to a previous successful authority snapshot.
+        let lease = Lease {
+            binding: c.binding.clone(),
+            nonce: id(),
+            issued_at: n,
+            expires_at: n + 10,
+        };
+        let sig = k.sign(&lease.signing_bytes()).to_bytes();
+        let local = TerminalSession::new(
+            Pty::open(Command::new("/bin/cat"), lease, sig, &c, n, 80, 24).unwrap(),
+        )
+        .unwrap();
+        let (a, mut peer) = UnixStream::pair().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut supervised = TerminalStream::new(local, a, unsafe { libc::geteuid() }).unwrap();
+        assert!(supervised
+            .step_with_authority(|| Ok((c.clone(), n)))
+            .unwrap());
+        let err = supervised
+            .step_with_authority(|| {
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "fixture authority unavailable",
+                ))
+            })
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(peer.read(&mut tmp).unwrap(), 0);
+        assert!(!supervised
+            .step_with_authority(|| panic!("closed session queried authority"))
+            .unwrap());
+        supervised.close();
+
         // Idle expiry must kill a real child without an I/O or close call.
         c.active = true;
         c.valid_until = n + 1;
