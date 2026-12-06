@@ -623,3 +623,6 @@ pub mod server;
 pub mod native_pty;
 
 pub mod file_attestor;
+
+/// Private, bounded transport for the separately provisioned read-only file attestor.
+pub mod file_authority_channel;

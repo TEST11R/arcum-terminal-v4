@@ -1,0 +1,7 @@
+# Separate File Manager attestor and worker
+
+On srv22075, Dec 6 2026, a fresh disposable authorized SSDB-GRID RACK (pin c2715349e4b3) served the real Native Bridge. A dedicated attestor process held its signing key and freshly verified the exact native claim; the distinct worker process received only the attestor's public key and peer pin, not its signing seed or SSDB connection credential. Both local ends checked expected kernel UID/PID and used the AFP1 bounded read-only protocol. The Bridge verified the signed listing and exact tracked process closure. Anonymous 401, incorrect Origin 403, and authorized request 200 all passed. The two child processes exited cleanly in 13.11 s each, total HTTP integration 35.85 s. AFP1 framing tests also passed 2/2 in the isolated codec checkout.
+
+Working directory: /mnt/arcum-lab/arcum-terminal-v4/file-attestor-process.urG2BWwS/source. Raw evidence: ../actions/{capacity-gate.tsv,qualification.log,qualification-http.log,http-fixture-result.log,composed.status,qualified-binary.sha256}. Final integration exit 0 at 18:32:32 UTC. Prior capacity delay preserved in ../actions/initial-unit-wait-expired.log. Unit logs: /mnt/arcum-lab/arcum-terminal-v4/file-attestor-channel.b6TsUJL0/actions/qualification.log.
+
+Scope: separate processes but same test UID/operator on one host. This is not distinct administrative or OS-user custody, not Chromium qualification of the new composition, and not deployed on the owner's Dashboard. No live services or grants changed.

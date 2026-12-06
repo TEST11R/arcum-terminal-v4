@@ -146,3 +146,5 @@ dispatch before any worker I/O, verifies a signed reply, and requires the
 tracked child to exit before releasing output. No new public grant or deployment.
 
 File preview now uses one scoped read capped at 32 KiB. Download still requires fresh file metadata and a separately authorized read; mismatched length prevents handing out an incomplete file.
+
+File attestor staging: a one-shot, bounded read-only proof channel can keep the attestor signer out of the connector. No listener or deployment is activated by this codec.
