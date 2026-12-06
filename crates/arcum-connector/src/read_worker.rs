@@ -187,3 +187,239 @@ pub fn serve_unix(
         .map_err(|_| WorkerError::Wire)?;
     serve_one(stream, device, loader, signer)
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod signed_file_fixture {
+    use super::*;
+    use arcum_domain::{
+        common_authority::request_digest,
+        execution_authority::{Actor, Binding, Capability, Lease, Mode},
+        inventory::ResourceType,
+        typed_read::{OperationKind, ReadRequest},
+    };
+    use ed25519_dalek::{Signer, SigningKey};
+    use std::{
+        fs,
+        os::unix::{fs::DirBuilderExt, net::UnixStream},
+        time::Duration,
+    };
+
+    // This operator-provisioned disposable authority never derives permission
+    // from the wire. The worker must match the exact independently pinned grant.
+    struct Fixed(Option<LocalAuthority>);
+    impl AuthorityLoader for Fixed {
+        fn load(&mut self, _: &ReadDispatch) -> Result<LocalAuthority, WorkerError> {
+            self.0.take().ok_or(WorkerError::Authority)
+        }
+    }
+    struct DeviceKey(SigningKey);
+    impl DeviceSigner for DeviceKey {
+        fn sign(&mut self, input: &[u8]) -> Result<[u8; 64], WorkerError> {
+            Ok(self.0.sign(input).to_bytes())
+        }
+    }
+
+    #[test]
+    #[ignore = "run with the unprivileged connector account and a disposable RAM root"]
+    fn lists_actual_private_directory_with_exact_signed_dispatch() {
+        let uid = unsafe { libc::geteuid() };
+        assert_ne!(uid, 0);
+        let path = std::env::temp_dir().join(format!("arcum-read-worker-{}", Uuid::new_v4()));
+        fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(path.clone());
+        let root = path.join("files");
+        let journal = path.join("journal");
+        for d in [&root, &journal] {
+            fs::DirBuilder::new().mode(0o700).create(d).unwrap();
+        }
+        fs::write(root.join("sample.txt"), b"actual lab file").unwrap();
+        let id = Uuid::new_v4;
+        let ship = id();
+        let connector = id();
+        let resource = InventoryResource {
+            id: id(),
+            ship_id: ship,
+            revision: 2,
+            name: "lab connector".into(),
+            resource_type: ResourceType {
+                id: "server".into(),
+                version: 1,
+            },
+        };
+        let host = [18; 32];
+        let tool = Tool {
+            id: id(),
+            resource_type: resource.resource_type.clone(),
+            version: 1,
+            adapter: id(),
+            adapter_version: 1,
+            capability: Capability::FilesRead,
+            active: true,
+        };
+        let qualified_tool = ReadTool {
+            id: tool.id,
+            resource_type: tool.resource_type.clone(),
+            version: tool.version,
+            adapter: tool.adapter,
+            adapter_version: tool.adapter_version,
+            kind: OperationKind::DirectoryList,
+            active: true,
+        };
+        let connection = Connection {
+            id: id(),
+            ship,
+            resource: resource.id,
+            connector,
+            generation: 1,
+            host_identity: host,
+            observed_host_identity: host,
+            allocation: None,
+            revision: 1,
+            active: true,
+        };
+        let policy = ExecutionPolicy {
+            ship,
+            resource: resource.id,
+            capability: Capability::FilesRead,
+            revision: 1,
+            policy_revision: 1,
+            max_lease_seconds: 20,
+            concurrency_limit: 1,
+            maintenance_allowed: false,
+            active: true,
+        };
+        let issuer = arcum_domain::generate_connector_key();
+        let dispatcher = arcum_domain::generate_connector_key();
+        let mut keyed = DeviceKey(arcum_domain::generate_connector_key());
+        let t = now().unwrap();
+        let operation = ReadRequest::DirectoryList {
+            path: None,
+            max_entries: 8,
+        };
+        let (grant, job) = (id(), id());
+        let binding = Binding {
+            ship,
+            actor_kind: Actor::Member,
+            actor: id(),
+            membership_or_delegation: id(),
+            authority_revision: 1,
+            grant,
+            grant_revision: 1,
+            policy_revision: 1,
+            resource: resource.id,
+            resource_revision: resource.revision,
+            connector,
+            connector_generation: 1,
+            issuer: id(),
+            issuer_generation: 1,
+            tool: tool.id,
+            tool_version: 1,
+            adapter: tool.adapter,
+            adapter_version: 1,
+            capability: Capability::FilesRead,
+            operation_digest: request_digest(
+                &resource,
+                &tool,
+                &connection,
+                &policy,
+                grant,
+                job,
+                &operation.canonical_bytes().unwrap(),
+            ),
+            job,
+        };
+        let lease = Lease {
+            binding: binding.clone(),
+            nonce: id(),
+            issued_at: t,
+            expires_at: t + 15,
+        };
+        let dispatch = ReadDispatch {
+            lease,
+            operation,
+            request: id(),
+            job_revision: 2,
+            claimed_at: t,
+        };
+        let signed = read_wire::SignedDispatch {
+            lease_signature: issuer
+                .sign(&dispatch.lease.signing_bytes())
+                .to_bytes()
+                .to_vec(),
+            dispatch_signature: dispatcher
+                .sign(&dispatch.signing_bytes().unwrap())
+                .to_bytes()
+                .to_vec(),
+            dispatch: dispatch.clone(),
+            payload: Vec::new(),
+        };
+        let device = Device {
+            ship,
+            resource: resource.id,
+            connector,
+            generation: 1,
+            host_identity: host,
+            public_key: keyed.0.verifying_key().to_bytes(),
+            journal: &journal,
+            file_root: Some(&root),
+            write_root: None,
+        };
+        let mk_authority = || LocalAuthority {
+            authority: CurrentAuthority {
+                binding: binding.clone(),
+                issuer_public_key: issuer.verifying_key().to_bytes(),
+                active: true,
+                mode: Mode::Ready,
+                read_only: true,
+                maintenance_allowed: false,
+                valid_until: t + 20,
+                max_lease_seconds: 20,
+            },
+            resource: resource.clone(),
+            tool: tool.clone(),
+            qualified_tool: qualified_tool.clone(),
+            connection: connection.clone(),
+            policy: policy.clone(),
+            dispatch_public_key: dispatcher.verifying_key().to_bytes(),
+            dispatch_key_expires: t + 20,
+            checked_at: now().unwrap(),
+        };
+
+        let run = |request: &read_wire::SignedDispatch,
+                   keyed: &mut DeviceKey|
+         -> Result<read_wire::SignedReply, WorkerError> {
+            let (mut bridge, mut worker) = UnixStream::pair().unwrap();
+            bridge
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            read_wire::send_dispatch(&mut bridge, request).unwrap();
+            serve_unix(
+                &mut worker,
+                uid,
+                &device,
+                &mut Fixed(Some(mk_authority())),
+                keyed,
+            )?;
+            Ok(read_wire::receive_reply(&mut bridge).unwrap())
+        };
+        let mut forged = signed.clone();
+        forged.dispatch_signature[0] ^= 1;
+        assert!(run(&forged, &mut keyed).is_err());
+        let reply = run(&signed, &mut keyed).unwrap();
+        reply
+            .verify(&dispatch, &device.public_key, now().unwrap())
+            .unwrap();
+        let listing: serde_json::Value = serde_json::from_slice(&reply.output).unwrap();
+        assert_eq!(
+            listing["entries"],
+            serde_json::json!([{"name":"sample.txt","kind":"file"}])
+        );
+        assert!(run(&signed, &mut keyed).is_err());
+    }
+}

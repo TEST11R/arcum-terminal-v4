@@ -139,3 +139,8 @@ Bridge availability correction: Server quick actions and inspector retain File M
 - Linux connector lab transport: add a bounded, operator-configured Unix
   channel with socket ownership, directory access and peer UID checks.
   This building block is not mounted in Bridge and adds no execution grant.
+
+- Compose pinned local Unix channels with independent, exact file authority in
+  a lab-only FileRuntime adapter; no Bridge route or credential provisioning
+  is enabled. An unprivileged worker fixture exercises signed directory
+  listing, rejection of a forged dispatch, and replay denial.
