@@ -110,8 +110,8 @@ def init(path):
 def issue(path, ship, user, ttl):
     path = trusted_parent(path)
     ship, user = canonical_uuid(ship), canonical_uuid(user)
-    if not 60 <= ttl <= 3600:
-        raise ValueError("session TTL must be 60..3600 seconds")
+    if not 60 <= ttl <= 30 * 24 * 60 * 60:
+        raise ValueError("session TTL must be 60..2592000 seconds")
     now = int(time.time())
     with locked_parent(path, ".session-lock") as parent_fd:
         rows = session_rows(path, ship)

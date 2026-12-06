@@ -283,7 +283,7 @@ async fn login(
     let cookie = format!(
         "__Host-arcum-v4={}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age={}",
         login.token,
-        (a.expires() - n).min(3600)
+        (a.expires() - n).min(30 * 24 * 60 * 60)
     );
     let Ok(value) = HeaderValue::from_str(&cookie) else {
         return StatusCode::UNAUTHORIZED.into_response();
