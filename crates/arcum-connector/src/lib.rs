@@ -625,3 +625,6 @@ pub mod native_pty;
 pub mod file_attestor;
 
 pub mod terminal_session;
+
+#[cfg(target_os = "linux")]
+pub mod terminal_stream;

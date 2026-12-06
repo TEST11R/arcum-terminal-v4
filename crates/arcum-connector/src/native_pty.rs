@@ -486,6 +486,50 @@ mod tests {
         assert!(replay.receive_packet(&packet, &c, n).is_err());
         assert!(replay.poll_packet(&c, n).is_err());
 
+        // Nonblocking Unix stream: fragmented ATV4 header and payload,
+        // actual PTY bytes, peer Close, and loss of authority on idle step.
+        use crate::terminal_stream::TerminalStream;
+        use std::os::unix::net::UnixStream;
+        let lease = Lease {
+            binding: c.binding.clone(),
+            nonce: id(),
+            issued_at: n,
+            expires_at: n + 10,
+        };
+        let nonce = *lease.nonce.as_bytes();
+        let sig = k.sign(&lease.signing_bytes()).to_bytes();
+        let local = TerminalSession::new(
+            Pty::open(Command::new("/bin/cat"), lease, sig, &c, n, 80, 24).unwrap(),
+        )
+        .unwrap();
+        let (a, mut peer) = UnixStream::pair().unwrap();
+        peer.set_nonblocking(true).unwrap();
+        let mut driver = TerminalStream::new(local, a, unsafe { libc::geteuid() }).unwrap();
+        let mut tx = Codec::new(Direction::ToConnector, nonce).unwrap();
+        let mut packet = Vec::new();
+        tx.write(&mut packet, &Frame::Input(b"stream-fixture\n".to_vec()))
+            .unwrap();
+        peer.write_all(&packet[..7]).unwrap();
+        assert!(driver.step(&c, n).unwrap());
+        peer.write_all(&packet[7..]).unwrap();
+        let started = Instant::now();
+        let mut out = Vec::new();
+        let mut tmp = [0; 4096];
+        while !out.windows(14).any(|w| w == b"stream-fixture") {
+            assert!(started.elapsed() < Duration::from_secs(3));
+            assert!(driver.step(&c, n).unwrap());
+            match peer.read(&mut tmp) {
+                Ok(i) => out.extend_from_slice(&tmp[..i]),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => (),
+                Err(e) => panic!("{e}"),
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        c.active = false;
+        assert!(driver.step(&c, n).is_err());
+        assert!(!driver.step(&c, n).unwrap());
+        c.active = true;
+
         // Idle expiry must kill a real child without an I/O or close call.
         c.active = true;
         c.valid_until = n + 1;

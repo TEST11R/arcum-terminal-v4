@@ -562,6 +562,7 @@
       "browser_frame_limits": {"input_bytes":8192,"output_bytes":32768,"pending_input_bytes":65536,"pending_output_bytes":262144,"pending_events":128},
       "async_transport_lifecycle": "serialized sends/resizes; fail-closed on rejection, invalid output or queue overflow; late connections closed",
       "session_wire": {"magic":"ATV4","header_bytes":33,"nonce_bytes":16,"sequence":"zero-based per direction","input_bytes":8192,"output_bytes":32768,"pending_input_bytes":65536,"pending_events":128,"send_deadline_ms":5000,"explicit_close_notice":"one empty local notice; not independent job closure","transport":"qualified authenticated packet channel required"},
+      "local_unix_stream_candidate": {"peer":"trusted non-root kernel UID","io":"nonblocking fragmented ATV4 frames","frame_deadline_ms":5000,"buffer":"one input and one output frame","idle_and_backpressure":"fresh trusted authority required each step","closure":"local only; independent evidence still required"},
       "live_transport_mounted": false
     }
   },

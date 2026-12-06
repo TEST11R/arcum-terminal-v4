@@ -98,6 +98,18 @@ impl TerminalSession {
         }
         result
     }
+    /// Check freshly loaded authority even when a transport is backpressured.
+    pub(crate) fn revalidate(&mut self, current: &CurrentAuthority, now: u64) -> io::Result<()> {
+        if self.closed {
+            return Err(refused());
+        }
+        let result = self.pty.revalidate(current, now);
+        if result.is_err() {
+            self.close();
+        }
+        result
+    }
+
     pub fn close(&mut self) {
         self.closed = true;
         self.close_notice = false;
