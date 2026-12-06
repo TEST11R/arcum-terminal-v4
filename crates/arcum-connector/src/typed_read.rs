@@ -348,6 +348,58 @@ fn create_directory(root: &File, path: &str, expires: u64) -> Result<Vec<u8>, Re
     dir.sync_all().map_err(|_| ReadError::Io)?;
     Ok(br#"{"created":true}"#.to_vec())
 }
+// Only private, connector-owned directory parents are writable. The adapter
+// must keep this tree under exclusive mutation custody; no arbitrary host root.
+fn move_parent(root: &File, path: &str) -> Result<(File, CString), ReadError> {
+    let (parent, name) = match path.rsplit_once('/') {
+        Some((p, n)) => (pinned_path(root, p)?, n),
+        None => (root.try_clone().map_err(|_| ReadError::Io)?, path),
+    };
+    let m = parent.metadata().map_err(|_| ReadError::Io)?;
+    if !m.is_dir() || m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o077 != 0 {
+        return Err(ReadError::Denied);
+    }
+    let dir = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC)
+        .open(format!("/proc/self/fd/{}", parent.as_raw_fd()))
+        .map_err(|_| ReadError::Io)?;
+    let a = dir.metadata().map_err(|_| ReadError::Io)?;
+    if a.dev() != m.dev() || a.ino() != m.ino() || a.uid() != m.uid() || a.mode() & 0o077 != 0 {
+        return Err(ReadError::Denied);
+    }
+    Ok((dir, CString::new(name).map_err(|_| ReadError::Denied)?))
+}
+/// Move a regular, single-link file without replacing any destination.
+fn move_file(root: &File, from: &str, to: &str, expires: u64) -> Result<Vec<u8>, ReadError> {
+    let (src, old) = move_parent(root, from)?;
+    let (dst, new) = move_parent(root, to)?;
+    let original = pinned_path(&src, old.to_str().map_err(|_| ReadError::Denied)?)?;
+    let m = original.metadata().map_err(|_| ReadError::Io)?;
+    if !m.is_file() || m.nlink() != 1 || m.uid() != unsafe { libc::geteuid() } {
+        return Err(ReadError::Denied);
+    }
+    if unix_now()? >= expires {
+        return Err(ReadError::Stale);
+    }
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            src.as_raw_fd(),
+            old.as_ptr(),
+            dst.as_raw_fd(),
+            new.as_ptr(),
+            1u32,
+        )
+    }; // RENAME_NOREPLACE
+    if rc != 0 {
+        return Err(ReadError::Io);
+    }
+    // Publication already occurred if fsync fails; do not automatically retry.
+    dst.sync_all().map_err(|_| ReadError::Io)?;
+    src.sync_all().map_err(|_| ReadError::Io)?;
+    Ok(br#"{"moved":true}"#.to_vec())
+}
 fn proc_text(path: &str) -> Result<String, ReadError> {
     let mut s = String::new();
     File::open(path)
@@ -502,7 +554,9 @@ pub fn execute_operation(
         | ReadRequest::ServerMetrics
         | ReadRequest::ServerDescribe { .. }
         | ReadRequest::ServiceStatus { .. } => None,
-        ReadRequest::FileCreate { .. } | ReadRequest::DirectoryCreate { .. } => {
+        ReadRequest::FileCreate { .. }
+        | ReadRequest::DirectoryCreate { .. }
+        | ReadRequest::FileMove { .. } => {
             let path = write_root.ok_or(ReadError::Denied)?;
             if path.starts_with(journal) || journal.starts_with(path) {
                 return Err(ReadError::Denied);
@@ -537,6 +591,16 @@ pub fn execute_operation(
             crate::server::describe(pin, *revision, unix_now()?)?
         }
         ReadRequest::ServiceStatus { unit } => crate::server::service_status(unit)?,
+        ReadRequest::FileMove { from, to } => move_file(
+            root.as_ref().ok_or(ReadError::Denied)?,
+            from,
+            to,
+            dispatch
+                .lease
+                .expires_at
+                .min(pin.dispatch_key_expires)
+                .min(pin.authority.valid_until),
+        )?,
         ReadRequest::DirectoryCreate { path } => create_directory(
             root.as_ref().ok_or(ReadError::Denied)?,
             path,
@@ -622,8 +686,23 @@ mod file_operation_tests {
         let stat: serde_json::Value =
             serde_json::from_slice(&file_stat(&dir, "docs/report.txt").unwrap()).unwrap();
         assert_eq!(stat["size_bytes"], data.len());
+        create_directory(&dir, "other", expires).unwrap();
+        create_file(&dir, "other/existing", b"keep", expires).unwrap();
+        assert!(move_file(&dir, "docs/report.txt", "other/existing", expires).is_err());
+        assert!(move_file(&dir, "docs/report.txt", "other/late", 0).is_err());
+        move_file(&dir, "docs/report.txt", "other/renamed", expires).unwrap();
+        assert_eq!(bounded_file(&dir, "other/renamed", 0, 1024).unwrap(), data);
+        assert!(bounded_file(&dir, "docs/report.txt", 0, 1024).is_err());
+        move_file(&dir, "other/renamed", "docs/report.txt", expires).unwrap();
+        std::fs::hard_link(path.join("docs/report.txt"), path.join("other/hard")).unwrap();
+        assert!(move_file(&dir, "other/hard", "other/nope", expires).is_err());
+        std::fs::remove_file(path.join("other/hard")).unwrap();
+        std::fs::remove_file(path.join("other/existing")).unwrap();
+        std::fs::remove_dir(path.join("other")).unwrap();
         symlink("docs/report.txt", path.join("link")).unwrap();
         assert!(bounded_file(&dir, "link", 0, 10).is_err());
+        assert!(move_file(&dir, "link", "renamed-link", expires).is_err());
+        assert!(move_file(&dir, "docs", "renamed-dir", expires).is_err());
         assert!(create_directory(&dir, "link/child", expires).is_err());
         assert!(create_directory(&dir, "late", 0).is_err());
         let v: serde_json::Value =

@@ -25,12 +25,14 @@
     const newDir=button('+ Folder',()=>create('directory')),newFile=button('+ File',()=>create('file'));
     const upload=make('input');upload.type='file';upload.hidden=true;
     const pick=button('Upload',()=>upload.click());upload.addEventListener('change',async()=>{const f=upload.files[0];upload.value='';if(!f||!active)return;if(f.size>2048){message.textContent='This adapter accepts new files up to 2 KiB.';return;}try{await createBytes(join(path,f.name),new Uint8Array(await f.arrayBuffer()));}catch(e){message.textContent=e.message;}});
+    const move=button('Rename / move',()=>moveSelected());
     const download=button('Download',()=>{if(!selected)return;readFile(selected,true);});
-    bar.append(up,reload,newDir,newFile,pick,download,upload);
+    bar.append(up,reload,newDir,newFile,pick,move,download,upload);
     host.append(title,bar,crumb,message,list,preview);
     function update(){
       up.disabled=busy||!path;reload.disabled=busy||!toolFor(view,'DirectoryList');
       newDir.disabled=busy||!toolFor(view,'DirectoryCreate')||!toolFor(view,'DirectoryList');newFile.disabled=pick.disabled=busy||!toolFor(view,'FileCreate')||!toolFor(view,'DirectoryList');
+      move.disabled=busy||!selected||!toolFor(view,'FileMove')||!toolFor(view,'DirectoryList');
       download.disabled=busy||!selected||!toolFor(view,'FileRead')||!toolFor(view,'FileStat');
     }
     async function request(kind,operation,payload=[]){
@@ -45,7 +47,7 @@
       if(!Array.isArray(data.entries))throw Error('Server returned no typed directory entries');
       for(const e of data.entries){if(!e||!['directory','file','symlink','other'].includes(e.kind))throw Error('Invalid directory entry');const p=join(path,e.name);const row=make('button',undefined,'fm-entry');row.type='button';
         row.append(make('span',e.kind==='directory'?'▣':e.kind==='file'?'▤':'↗','fm-icon'),make('span',e.name),make('span',e.kind,'meta'));
-        row.disabled=!['directory','file'].includes(e.kind);row.addEventListener('click',()=>{if(busy)return;if(e.kind==='directory')load(p);else{selected=p;update();readFile(p,false);}});list.append(row);}
+        row.disabled=!['directory','file'].includes(e.kind);row.addEventListener('click',()=>{if(busy)return;if(e.kind==='directory')load(p);else{selected=p;preview.replaceChildren();for(const r of list.children)r.removeAttribute('aria-current');row.setAttribute('aria-current','true');update();readFile(p,false);}});list.append(row);}
       if(!data.entries.length)list.append(make('p','This directory is empty.','meta'));
       message.textContent=data.truncated?'Directory preview limited to 32 entries.':data.omitted_names?'Some unsupported names were omitted.':data.entries.length+' entries';
     }
@@ -62,6 +64,17 @@
       message.textContent='File preview';
     });}
     async function createBytes(p,bytes){return run(async seq=>{if(bytes.length>2048)throw Error('New files are limited to 2 KiB.');const prefix=new TextEncoder().encode('arcum-v4/operation/v1\0');const canonical=new Uint8Array(prefix.length+bytes.length);canonical.set(prefix);canonical.set(bytes,prefix.length);const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',canonical)));await request('FileCreate',{operation:'file_create',path:p,length:bytes.length,content_digest:hash},bytes);if(active&&seq===serial){message.textContent='File created. Refreshing…';const data=json(await request('DirectoryList',{operation:'directory_list',path:path||null,max_entries:32}));if(active)render(data);}});}
+    function moveSelected(){
+      if(busy||!selected)return;
+      const from=selected;preview.replaceChildren();
+      const form=make('form',undefined,'fm-create'),dest=make('input'),submit=make('button','Move file'),cancel=make('button','Cancel');
+      dest.value=from;dest.required=true;dest.maxLength=1024;dest.setAttribute('aria-label','Destination path relative to file root');submit.type='submit';cancel.type='button';cancel.addEventListener('click',()=>preview.replaceChildren());
+      form.append(make('p','Destination path relative to the file root. Existing files will not be replaced.'),dest,submit,cancel);preview.append(form);dest.focus();
+      form.addEventListener('submit',e=>{e.preventDefault();try{
+        const to=dest.value.split('/').reduce((p,n)=>join(p,n),'');if(to===from)throw Error('Choose a different destination.');
+        run(async seq=>{await request('FileMove',{operation:'file_move',from,to});if(active&&seq===serial){message.textContent='File moved. Refreshing…';const data=json(await request('DirectoryList',{operation:'directory_list',path:path||null,max_entries:32}));if(active)render(data);}});
+      }catch(err){message.textContent=err.message;}});
+    }
     function create(kind){
       if(busy)return;preview.replaceChildren();const form=make('form',undefined,'fm-create'),name=make('input'),text=make('textarea'),submit=make('button','Create'),cancel=button('Cancel',()=>preview.replaceChildren());name.required=true;name.maxLength=255;name.placeholder=kind==='directory'?'Folder name':'File name';name.setAttribute('aria-label',name.placeholder);text.placeholder='Initial file content';text.setAttribute('aria-label','Initial file content');submit.type='submit';form.append(name);if(kind==='file')form.append(text);form.append(submit,cancel);preview.append(form);name.focus();
       form.addEventListener('submit',async e=>{e.preventDefault();try{const p=join(path,name.value);if(kind==='file')await createBytes(p,new TextEncoder().encode(text.value));else await run(async seq=>{await request('DirectoryCreate',{operation:'directory_create',path:p});if(active&&seq===serial){message.textContent='Directory created. Refreshing…';const data=json(await request('DirectoryList',{operation:'directory_list',path:path||null,max_entries:32}));if(active)render(data);}});}catch(err){message.textContent=err.message;}});

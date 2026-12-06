@@ -122,7 +122,8 @@ impl Receipt {
             | ReadRequest::ServiceStatus { .. }
             | ReadRequest::FileStat { .. }
             | ReadRequest::FileCreate { .. }
-            | ReadRequest::DirectoryCreate { .. } => 1024,
+            | ReadRequest::DirectoryCreate { .. }
+            | ReadRequest::FileMove { .. } => 1024,
             ReadRequest::DirectoryList { .. } => MAX_FILE_READ as usize,
             ReadRequest::FileRead { length, .. } => *length as usize,
         };

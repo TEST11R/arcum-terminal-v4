@@ -10,6 +10,8 @@ use std::{
         unix::process::CommandExt,
     },
     process::{Child, Command, Stdio},
+    sync::mpsc,
+    thread::JoinHandle,
     time::{Duration, Instant},
 };
 
@@ -27,7 +29,8 @@ fn check(lease: &Lease, sig: &[u8; 64], current: &CurrentAuthority, now: u64) ->
 }
 pub struct Pty {
     master: File,
-    child: Child,
+    stop: Option<mpsc::Sender<()>>,
+    watchdog: Option<JoinHandle<()>>,
     lease: Lease,
     signature: [u8; 64],
     deadline: Instant,
@@ -50,6 +53,9 @@ impl Pty {
             return Err(denied());
         }
         let ttl = lease.expires_at.checked_sub(now).ok_or_else(denied)?;
+        let deadline = Instant::now()
+            .checked_add(Duration::from_secs(ttl))
+            .ok_or_else(denied)?;
         let mut master = -1;
         let mut slave = -1;
         let size = libc::winsize {
@@ -97,13 +103,43 @@ impl Pty {
                 Ok(())
             });
         }
-        let child = program.spawn()?;
+        // Start the watchdog before spawning a program; inability to
+        // allocate the watchdog must not leave an unmonitored child.
+        let (child_tx, child_rx) = mpsc::sync_channel::<Child>(0);
+        let (stop, cancel) = mpsc::channel();
+        let watchdog = std::thread::Builder::new()
+            .name("arcum-pty-lease".into())
+            .spawn(move || {
+                if let Ok(mut child) = child_rx.recv() {
+                    let _ = cancel.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+                    terminate(&mut child);
+                }
+            })?;
+        let child = match program.spawn() {
+            Ok(child) => child,
+            Err(e) => {
+                drop(child_tx);
+                let _ = watchdog.join();
+                return Err(e);
+            }
+        };
+        if let Err(mut e) = child_tx.send(child) {
+            terminate(&mut e.0);
+            let _ = watchdog.join();
+            return Err(denied());
+        }
+        if Instant::now() >= deadline {
+            let _ = stop.send(());
+            let _ = watchdog.join();
+            return Err(denied());
+        }
         Ok(Self {
             master,
-            child,
+            stop: Some(stop),
+            watchdog: Some(watchdog),
             lease,
             signature,
-            deadline: Instant::now() + Duration::from_secs(ttl),
+            deadline,
             closed: false,
         })
     }
@@ -174,17 +210,23 @@ impl Pty {
             return;
         }
         self.closed = true;
-        // Terminate the process group, then reap the direct child. Qualified
-        // production adapters also need independent containment/closure proof.
-        let pid = self.child.id() as i32;
-        if self.child.try_wait().ok().flatten().is_none() {
-            unsafe {
-                libc::kill(-pid, libc::SIGKILL);
-            }
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(watchdog) = self.watchdog.take() {
+            let _ = watchdog.join();
         }
     }
+}
+// Do not reap the leader before signalling its group: the unreaped PID
+// prevents reuse. This is not proof of closure for escaped process groups.
+fn terminate(child: &mut Child) {
+    let pid = child.id() as i32;
+    unsafe {
+        libc::kill(-pid, libc::SIGKILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 impl Drop for Pty {
     fn drop(&mut self) {
@@ -278,6 +320,28 @@ mod tests {
         c.active = false;
         assert!(p.write(&c, n, b"blocked").is_err());
         assert!(p.closed);
-        assert!(p.child.try_wait().unwrap().is_some());
+        assert!(p.watchdog.is_none());
+
+        // Idle expiry must kill a real child without an I/O or close call.
+        c.active = true;
+        c.valid_until = n + 1;
+        let idle = Lease {
+            binding: c.binding.clone(),
+            nonce: id(),
+            issued_at: n,
+            expires_at: n + 1,
+        };
+        let sig = k.sign(&idle.signing_bytes()).to_bytes();
+        let mut idle = Pty::open(Command::new("/bin/cat"), idle, sig, &c, n, 80, 24).unwrap();
+        let start = Instant::now();
+        while !idle.watchdog.as_ref().unwrap().is_finished() {
+            assert!(
+                start.elapsed() < Duration::from_secs(4),
+                "idle child not reaped"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(idle.write(&c, n, b"expired").is_err());
+        assert!(idle.closed);
     }
 }

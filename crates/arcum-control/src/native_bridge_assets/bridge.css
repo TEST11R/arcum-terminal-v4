@@ -25,3 +25,5 @@
 .fm-create{display:grid;gap:8px}.fm-create input,.fm-create textarea{background:#0b1735;color:#bcf4ff;border:1px solid #355da1;border-radius:6px;padding:10px}.fm-create textarea{min-height:120px}
 .fm-status{color:#b9cbff;min-height:1.5em}
 @media(max-width:850px){.file-workspace .deck{display:block}.file-workspace .rail{display:none}.fm-entry{grid-template-columns:20px minmax(0,1fr) 70px}}
+
+.fm-entry[aria-current=true]{outline:1px solid #4af2df;background:#143654;}

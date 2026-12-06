@@ -535,13 +535,15 @@
         "file_stat",
         "file_read",
         "file_create",
-        "directory_create"
+        "directory_create",
+        "file_move"
       ],
       "max_entries": 32,
       "max_read_bytes": 32768,
       "max_create_bytes": 2048,
       "managed_root": "qualified connector private root",
       "overwrite": false,
+      "move": "regular single-link connector-owned file; exclusive private roots; no overwrite",
       "runtime_mounted": false
     },
     "terminal_candidate": {
@@ -549,6 +551,7 @@
       "fit": "0.11.0",
       "assets": "ui/server-components/stage-assets.mjs",
       "native_pty_tested": true,
+      "idle_lease_expiry_watchdog": true,
       "live_transport_mounted": false
     }
   },

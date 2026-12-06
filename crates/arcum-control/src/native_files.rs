@@ -72,6 +72,7 @@ pub fn is_file_operation(k: OperationKind) -> bool {
             | OperationKind::FileRead
             | OperationKind::FileCreate
             | OperationKind::DirectoryCreate
+            | OperationKind::FileMove
     )
 }
 pub struct Request<'a> {

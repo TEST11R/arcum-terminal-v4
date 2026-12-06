@@ -16,6 +16,7 @@ pub enum OperationKind {
     FileStat,
     DirectoryList,
     DirectoryCreate,
+    FileMove,
     FileCreate,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +32,10 @@ pub enum OperationRequest {
     },
     DirectoryCreate {
         path: String,
+    },
+    FileMove {
+        from: String,
+        to: String,
     },
     FileCreate {
         path: String,
@@ -64,6 +69,7 @@ impl OperationRequest {
             Self::ServiceStatus { .. } => OperationKind::ServiceStatus,
             Self::FileCreate { .. } => OperationKind::FileCreate,
             Self::DirectoryCreate { .. } => OperationKind::DirectoryCreate,
+            Self::FileMove { .. } => OperationKind::FileMove,
             Self::DirectoryList { .. } => OperationKind::DirectoryList,
             Self::FileStat { .. } => OperationKind::FileStat,
             Self::FileRead { .. } => OperationKind::FileRead,
@@ -75,7 +81,9 @@ impl OperationRequest {
             | OperationKind::ServerMetrics
             | OperationKind::ServerDescribe
             | OperationKind::ServiceStatus => Capability::InventoryRead,
-            OperationKind::FileCreate | OperationKind::DirectoryCreate => Capability::FilesWrite,
+            OperationKind::FileCreate
+            | OperationKind::DirectoryCreate
+            | OperationKind::FileMove => Capability::FilesWrite,
             OperationKind::FileRead | OperationKind::FileStat | OperationKind::DirectoryList => {
                 Capability::FilesRead
             }
@@ -126,6 +134,18 @@ impl OperationRequest {
                 b.push(7);
                 b.extend_from_slice(&(unit.len() as u32).to_be_bytes());
                 b.extend_from_slice(unit.as_bytes());
+            }
+            Self::FileMove { from, to } => {
+                validate_path(from)?;
+                validate_path(to)?;
+                if from == to {
+                    return Err(Error::Invalid);
+                }
+                b.push(10);
+                for path in [from, to] {
+                    b.extend_from_slice(&(path.len() as u32).to_be_bytes());
+                    b.extend_from_slice(path.as_bytes());
+                }
             }
             Self::DirectoryCreate { path } => {
                 validate_path(path)?;
@@ -229,7 +249,9 @@ impl OperationTool {
             && self.adapter_version != 0
             && &self.resource_type == resource_type
             && match self.kind {
-                OperationKind::FileCreate | OperationKind::DirectoryCreate => {
+                OperationKind::FileCreate
+                | OperationKind::DirectoryCreate
+                | OperationKind::FileMove => {
                     matches!(resource_type.id.as_str(), "server" | "storage")
                         && capability == Capability::FilesWrite
                 }
@@ -286,3 +308,37 @@ pub type ReadKind = OperationKind;
 pub type ReadRequest = OperationRequest;
 pub type ReadTool = OperationTool;
 pub type ReadDispatch = OperationDispatch;
+
+#[cfg(test)]
+mod move_tests {
+    use super::*;
+    #[test]
+    fn file_move_binds_both_paths_and_refuses_unsafe_paths() {
+        let make = |from: &str, to: &str| OperationRequest::FileMove {
+            from: from.into(),
+            to: to.into(),
+        };
+        let good = make("a/report", "b/report");
+        assert_eq!(good.capability(), Capability::FilesWrite);
+        assert!(good.validate_payload(&[]).is_ok());
+        assert!(good.validate_payload(b"unexpected").is_err());
+        let bytes = good.canonical_bytes().unwrap();
+        assert_ne!(
+            bytes,
+            make("a/report", "b/other").canonical_bytes().unwrap()
+        );
+        assert_ne!(
+            bytes,
+            make("b/report", "a/report").canonical_bytes().unwrap()
+        );
+        for bad in [
+            make("a", "a"),
+            make("../a", "b"),
+            make("a", "/b"),
+            make("a", "b/../c"),
+            make("", "b"),
+        ] {
+            assert_eq!(bad.canonical_bytes(), Err(Error::Invalid));
+        }
+    }
+}

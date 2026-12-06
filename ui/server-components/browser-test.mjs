@@ -2,7 +2,7 @@
 /** Disposable headless UI test. Never run against the live Bridge. */
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
-import {mkdtemp, mkdir, readdir, stat, readFile, writeFile, rm} from 'node:fs/promises';
+import {mkdtemp, mkdir, readdir, stat, readFile, writeFile, rename, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -20,7 +20,7 @@ await mkdir(join(root,'docs'));
 await writeFile(join(root,'docs','report.txt'),'actual disposable file\n');
 const staged=spawnSync(process.execPath,[join(here,'stage-assets.mjs'),assets],{stdio:'inherit'});
 assert.equal(staged.status,0);
-const allowed=new Set(['DirectoryList','FileStat','FileRead','FileCreate','DirectoryCreate']);
+const allowed=new Set(['DirectoryList','FileStat','FileRead','FileCreate','DirectoryCreate','FileMove']);
 const view={resource:{id:'test-resource'},tools:Array.from(allowed,operation=>({id:operation,operation,availability:'candidate',grants:['test-grant']}))};
 const bytes=value=>Array.from(Buffer.isBuffer(value)?value:Buffer.from(JSON.stringify(value)));
 const mime={'mjs':'text/javascript','js':'text/javascript','css':'text/css','html':'text/html'};
@@ -51,6 +51,7 @@ const server=createServer(async(req,res)=>{
    else if(o.operation==='file_read'){assert.equal(q.tool,'FileRead');result=bytes((await readFile(pathFor(o.path))).subarray(o.offset,o.offset+o.length));}
    else if(o.operation==='directory_create'){assert.equal(q.tool,'DirectoryCreate');await mkdir(pathFor(o.path));result=bytes({created:true});}
    else if(o.operation==='file_create'){assert.equal(q.tool,'FileCreate');const b=Buffer.from(q.payload);assert.equal(b.length,o.length);assert.deepEqual(Array.from(createHash('sha256').update('arcum-v4/operation/v1\0').update(b).digest()),o.content_digest);await writeFile(pathFor(o.path),b,{flag:'wx'});result=bytes({created:true});}
+   else if(o.operation==='file_move'){assert.equal(q.tool,'FileMove');await rename(pathFor(o.from),pathFor(o.to));result=bytes({moved:true});}
    else throw Error('Unexpected fixture operation');
    res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({bytes:result}));return;
   }
@@ -79,6 +80,13 @@ try{
  await clickText('.fm-toolbar button','+ File');await page.type('.fm-create input','new.txt');await page.type('.fm-create textarea','from browser');
  await clickText('.fm-create button','Create');await page.waitForFunction(()=>Array.from(document.querySelectorAll('.fm-entry')).some(x=>x.textContent.includes('new.txt')));
  assert.equal(await readFile(join(root,'docs','new.txt'),'utf8'),'from browser');
+ await clickText('.fm-entry','new.txt');
+ await clickText('.fm-toolbar button','Rename / move');
+ await page.waitForSelector('.fm-create input');
+ await page.$eval('.fm-create input',e=>e.value='docs/nested/moved.txt');
+ await clickText('.fm-create button','Move file');
+ await page.waitForFunction(()=>!Array.from(document.querySelectorAll('.fm-entry')).some(x=>x.textContent.includes('new.txt')));
+ assert.equal(await readFile(join(root,'docs','nested','moved.txt'),'utf8'),'from browser');
  console.log('Terminal fixture readiness:',await page.evaluate(()=>({url:location.href,fn:typeof window.startTerminal,dispose:typeof window.disposeFile,keys:Object.keys(window).filter(k=>k.includes('Terminal'))})));
  await page.waitForFunction(()=>typeof window.startTerminal==='function');
  await page.evaluate(()=>window.startTerminal());
