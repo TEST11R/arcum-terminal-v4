@@ -166,3 +166,7 @@ Bridge availability correction: Server quick actions and inspector retain File M
 - Add a local one-shot worker closure observer for a trusted supervisor's
   exact child handle. Only the original dispatch and a clean child exit
   count as closure. No process launcher, public route or live activation.
+
+- Native Bridge can mount an externally provisioned FileRuntime through its
+  authenticated listener at an exact HTTPS origin, independently of install
+  token issuance. The default binary mounts nothing. No live activation.
