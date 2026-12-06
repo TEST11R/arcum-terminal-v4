@@ -135,3 +135,5 @@ Bridge availability correction: Server quick actions and inspector retain File M
   Tenant Authority handles in one process share conservative, bounded
   client-side proof pacing for the pin's independent replay windows.
   Admission checks and the existing 60-second cap remain; no request is replayed.
+
+Native Bridge sign-in reliability: invalid/inactive sessions return 401, explicit membership denial 403, and unavailable or opaque rejected native reads 503. A bounded fresh read-only membership retry is permitted once after a short delay for an engine error or fence conflict; no denial, mutation or cached authority can authorize access. Account session is reverified after successful native membership validation. One concurrent login is allowed; GET /v4/session presents the sign-in form and errors retain the form with no-store and no cookie. No credential, Ship mode, grant, schema or engine pin changes.

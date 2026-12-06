@@ -246,10 +246,11 @@ impl ShipAuthorityReader {
     }
 }
 fn membership_read_error(error: libssdb::client::Error) -> StoreError {
-    match error {
-        libssdb::client::Error::Rejected => StoreError::Denied,
-        other => StoreError::Engine(other.to_string()),
-    }
+    // An opaque native rejection is not proof that the account is outside
+    // the Ship. Native proof, capacity and availability failures are not
+    // differentiated by the pinned client. Continue to fail closed; only a
+    // positively decoded membership/fence can authorize an account.
+    StoreError::Engine(error.to_string())
 }
 
 #[cfg(test)]
@@ -258,7 +259,7 @@ fn membership_transport_error_is_not_a_tenant_denial() {
     use libssdb::client::Error;
     assert!(matches!(
         membership_read_error(Error::Rejected),
-        StoreError::Denied
+        StoreError::Engine(_)
     ));
     assert!(matches!(
         membership_read_error(Error::Busy),

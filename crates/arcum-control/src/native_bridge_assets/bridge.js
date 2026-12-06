@@ -18,7 +18,7 @@ async function get(path,{controller=new AbortController(),timeout=READ_TIMEOUT_M
  const timer=setTimeout(()=>controller.abort(new DOMException('Bridge read timed out','TimeoutError')),timeout);
  try{
   const r=await fetch(path,{credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal,headers:{Accept:'application/json'}});
-  if(!r.ok)throw Error(r.status===401?'Session expired':r.status===403?'Access denied':r.status===409?'Authority changed; refresh':r.status===504?'Bridge read timed out':'Native service unavailable');
+  if(!r.ok)throw Error(r.status===401?'Session expired or invalid; sign in again':r.status===403?'Access denied':r.status===409?'Authority changed; refresh':r.status===504?'Bridge read timed out; refresh to retry':r.status===503?'Native authority temporarily unavailable; refresh to retry':'Native service unavailable');
   return await r.json();
  }finally{clearTimeout(timer);}
 }
@@ -48,7 +48,7 @@ async function workspace(r,requestedTab='overview'){clearWork();selected=r.id;co
  workspaceData=v;el('server-tabs').hidden=!isServer(r);setTab(isServer(r)?tab:'overview');
  const expiry=Math.min(v.visibility_expires,v.server?.expires_at??Infinity,...v.tools.filter(t=>t.valid_until).map(t=>t.valid_until));expiryTimer=setTimeout(()=>{if(seq===workGen){clearWork();renderResources();el('workspace-state').textContent='Authority view expired. Select the resource again.';}},Math.max(0,Math.min(2147483647,expiry*1000-Date.now())));
  }catch(e){if(seq!==workGen)return;el('resource-detail').replaceChildren();el('tools').replaceChildren();el('workspace-state').textContent=e.message;
- if(e.name!=='AbortError'&&e.message!=='Session expired'&&e.message!=='Access denied'&&e.message!=='Authority changed; refresh'&&e.message!=='Inventory changed; refresh'){
+ if(e.name!=='AbortError'&&!e.message.startsWith('Session expired')&&e.message!=='Access denied'&&e.message!=='Authority changed; refresh'&&e.message!=='Inventory changed; refresh'){
   const retry=node('button','Retry server details');retry.type='button';retry.addEventListener('click',()=>workspace(r,tab));el('workspace-state').append(' ',retry);
  }
  }finally{clearTimeout(slow);if(workspaceRequest===controller)workspaceRequest=null;}}
