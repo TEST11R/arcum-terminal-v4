@@ -30,11 +30,14 @@ import {mountTerminal} from '/terminal.mjs';
 const view=${JSON.stringify(view)};
 window.disposeFile=ArcumFiles.mount(document.getElementById('files'),view,'test-visibility');
 window.sent=[];window.sizes=[];window.channelClosed=false;
-window.startTerminal=async()=>{
+window.startTerminal=async(mode='normal')=>{
+ window.channelClosed=false;window.sent=[];window.sizes=[];
  window.stopTerminal=await mountTerminal(document.getElementById('terminal'),async o=>{
-   window.sizes.push([o.cols,o.rows]);
+   window.sizes.push([o.cols,o.rows]);window.output=o.onBytes;
    o.onBytes(new TextEncoder().encode('ARCUM PTY TEST\\r\\n'));
-   return {send(b){window.sent.push(...b);},resize(c,r){window.sizes.push([c,r]);},close(){window.channelClosed=true;}};
+   const channel={async send(b){if(mode==='reject')throw Error('fixture rejected');await Promise.resolve();window.sent.push(...b);},async resize(c,r){window.sizes.push([c,r]);},async close(){window.channelClosed=true;}};
+   if(mode==='late')await new Promise(resolve=>window.resolveTerminal=resolve);
+   return channel;
  },{label:'Test fixture'});
 };
 `;
@@ -98,6 +101,17 @@ try{
  await page.waitForFunction(()=>window.sizes.length>=2);
  await clickText('.arcum-pty-toolbar button','Disconnect');
  await page.waitForFunction(()=>window.channelClosed===true);
+ await page.evaluate(()=>window.startTerminal('reject'));
+ await page.focus('.xterm-helper-textarea');await page.keyboard.type('x');
+ await page.waitForFunction(()=>window.channelClosed&&document.querySelector('.arcum-pty-toolbar')?.textContent.includes('transport closed'));
+ await page.evaluate(()=>window.startTerminal());
+ await page.evaluate(()=>window.output(new Uint8Array(32769)));
+ await page.waitForFunction(()=>window.channelClosed&&document.querySelector('.arcum-pty-toolbar')?.textContent.includes('excessive'));
+ await page.evaluate(()=>{window.lateTerminal=window.startTerminal('late');});
+ await page.waitForFunction(()=>typeof window.resolveTerminal==='function');
+ await clickText('.arcum-pty-toolbar button','Disconnect');
+ await page.evaluate(()=>window.resolveTerminal());
+ await page.waitForFunction(()=>window.channelClosed);
  assert.deepEqual(errors,[]);
  console.log('Browser UI: actual directory navigation, preview, file/folder creation in disposable fixture; real xterm rendering, input forwarding, resize and disconnect passed.');
 }finally{await browser?.close();await new Promise(r=>server.close(r));await rm(lab,{recursive:true,force:true});}

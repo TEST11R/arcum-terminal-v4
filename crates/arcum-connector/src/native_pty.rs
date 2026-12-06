@@ -10,7 +10,7 @@ use std::{
         unix::process::CommandExt,
     },
     process::{Child, Command, Stdio},
-    sync::mpsc,
+    sync::{mpsc, Arc, Mutex},
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -28,7 +28,7 @@ fn check(lease: &Lease, sig: &[u8; 64], current: &CurrentAuthority, now: u64) ->
     verify_exact_lease(lease, sig, current, now).map_err(|_| denied())
 }
 pub struct Pty {
-    master: Option<File>,
+    master: Arc<Mutex<Option<File>>>,
     stop: Option<mpsc::Sender<()>>,
     watchdog: Option<JoinHandle<()>>,
     lease: Lease,
@@ -105,6 +105,8 @@ impl Pty {
         }
         // Start the watchdog before spawning a program; inability to
         // allocate the watchdog must not leave an unmonitored child.
+        let master = Arc::new(Mutex::new(Some(master)));
+        let worker_master = Arc::clone(&master);
         let (child_tx, child_rx) = mpsc::sync_channel::<Child>(0);
         let (stop, cancel) = mpsc::channel();
         let watchdog = std::thread::Builder::new()
@@ -112,6 +114,8 @@ impl Pty {
             .spawn(move || {
                 if let Ok(mut child) = child_rx.recv() {
                     let _ = cancel.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+                    // Release the master even if the owner retains an idle Pty.
+                    release_master(&worker_master);
                     terminate(&mut child);
                 }
             })?;
@@ -134,7 +138,7 @@ impl Pty {
             return Err(denied());
         }
         Ok(Self {
-            master: Some(master),
+            master,
             stop: Some(stop),
             watchdog: Some(watchdog),
             lease,
@@ -145,6 +149,10 @@ impl Pty {
     }
     fn authorize(&mut self, current: &CurrentAuthority, now: u64) -> io::Result<()> {
         if self.closed
+            || self
+                .watchdog
+                .as_ref()
+                .is_none_or(|worker| worker.is_finished())
             || Instant::now() >= self.deadline
             || check(&self.lease, &self.signature, current, now).is_err()
         {
@@ -152,6 +160,29 @@ impl Pty {
             return Err(denied());
         }
         Ok(())
+    }
+    /// A trusted adapter can check freshly loaded authority during idle polls.
+    /// This never refreshes, extends or replaces the original lease.
+    pub fn revalidate(&mut self, current: &CurrentAuthority, now: u64) -> io::Result<()> {
+        self.authorize(current, now)
+    }
+    fn with_master<T>(&self, f: impl FnOnce(&mut File) -> io::Result<T>) -> io::Result<T> {
+        let mut guard = self.master.lock().map_err(|_| denied())?;
+        if Instant::now() >= self.deadline {
+            return Err(denied());
+        }
+        f(guard.as_mut().ok_or_else(denied)?)
+    }
+    fn finish_io<T>(&mut self, result: io::Result<T>) -> io::Result<T> {
+        if let Err(ref e) = result {
+            if !matches!(
+                e.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+            ) {
+                self.close();
+            }
+        }
+        result
     }
     pub fn read(
         &mut self,
@@ -163,7 +194,7 @@ impl Pty {
         if buffer.is_empty() || buffer.len() > 32768 {
             return Err(denied());
         }
-        match self.master.as_mut().ok_or_else(denied)?.read(buffer) {
+        match self.with_master(|master| master.read(buffer)) {
             Ok(0) => {
                 self.close();
                 Ok(0)
@@ -172,7 +203,7 @@ impl Pty {
                 self.close();
                 Ok(0)
             }
-            other => other,
+            other => self.finish_io(other),
         }
     }
     pub fn write(
@@ -185,7 +216,8 @@ impl Pty {
         if bytes.is_empty() || bytes.len() > 8192 {
             return Err(denied());
         }
-        self.master.as_mut().ok_or_else(denied)?.write(bytes)
+        let result = self.with_master(|master| master.write(bytes));
+        self.finish_io(result)
     }
     pub fn resize(
         &mut self,
@@ -204,17 +236,14 @@ impl Pty {
             ws_xpixel: 0,
             ws_ypixel: 0,
         };
-        if unsafe {
-            libc::ioctl(
-                self.master.as_ref().ok_or_else(denied)?.as_raw_fd(),
-                libc::TIOCSWINSZ,
-                &size,
-            )
-        } < 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
+        let result = self.with_master(|master| {
+            if unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &size) } < 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        });
+        self.finish_io(result)
     }
     pub fn close(&mut self) {
         if self.closed {
@@ -222,7 +251,7 @@ impl Pty {
         }
         self.closed = true;
         // Release the master immediately, even if the session object is retained.
-        drop(self.master.take());
+        release_master(&self.master);
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
@@ -230,6 +259,13 @@ impl Pty {
             let _ = watchdog.join();
         }
     }
+}
+fn release_master(master: &Mutex<Option<File>>) {
+    // Poisoning must not retain an open descriptor.
+    let mut guard = master
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    drop(guard.take());
 }
 // Do not reap the leader before signalling its group: the unreaped PID
 // prevents reuse. This is not proof of closure for escaped process groups.
@@ -311,7 +347,7 @@ mod tests {
         assert_eq!(
             unsafe {
                 libc::ioctl(
-                    p.master.as_ref().unwrap().as_raw_fd(),
+                    p.master.lock().unwrap().as_ref().unwrap().as_raw_fd(),
                     libc::TIOCGWINSZ,
                     &mut size,
                 )
@@ -337,10 +373,11 @@ mod tests {
             }
         }
         c.active = false;
+        assert!(p.revalidate(&c, n).is_err());
         assert!(p.write(&c, n, b"blocked").is_err());
         assert!(p.closed);
         assert!(p.watchdog.is_none());
-        assert!(p.master.is_none());
+        assert!(p.master.lock().unwrap().is_none());
         p.close();
         assert!(p.read(&c, n, &mut buf).is_err());
 
@@ -363,8 +400,10 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(20));
         }
+        // No browser I/O or explicit close was required to drop the descriptor.
+        assert!(idle.master.lock().unwrap().is_none());
         assert!(idle.write(&c, n, b"expired").is_err());
         assert!(idle.closed);
-        assert!(idle.master.is_none());
+        assert!(idle.master.lock().unwrap().is_none());
     }
 }

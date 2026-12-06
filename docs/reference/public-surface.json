@@ -557,6 +557,10 @@
       "native_pty_tested": true,
       "idle_lease_expiry_watchdog": true,
       "explicit_close_releases_master": true,
+      "idle_expiry_releases_master": true,
+      "trusted_idle_revalidation": true,
+      "browser_frame_limits": {"input_bytes":8192,"output_bytes":32768,"pending_input_bytes":65536,"pending_output_bytes":262144,"pending_events":128},
+      "async_transport_lifecycle": "serialized sends/resizes; fail-closed on rejection, invalid output or queue overflow; late connections closed",
       "live_transport_mounted": false
     }
   },
