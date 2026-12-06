@@ -110,8 +110,48 @@ fn origin(s: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']'))
 }
+const MAX_REPLY: usize = 8192;
+const STATUS_TRAILER: usize = 4;
+
+// curl appends exactly one newline and three status digits. No server body or
+// token is included in errors; transport uncertainty never becomes success.
+fn checked_response(mut bytes: Vec<u8>, transfer_ok: bool, endpoint: &str) -> io::Result<Vec<u8>> {
+    if bytes.len() < STATUS_TRAILER || bytes.len() > MAX_REPLY + STATUS_TRAILER {
+        return Err(bad());
+    }
+    let split = bytes.len() - STATUS_TRAILER;
+    let trailer = &bytes[split..];
+    if trailer[0] != b'\n' || !trailer[1..].iter().all(u8::is_ascii_digit) {
+        return Err(bad());
+    }
+    let code = u16::from(trailer[1] - b'0') * 100
+        + u16::from(trailer[2] - b'0') * 10
+        + u16::from(trailer[3] - b'0');
+    let expected = match endpoint {
+        "claim" => 200,
+        "observe" => 204,
+        _ => return Err(bad()),
+    };
+    if !transfer_ok || code != expected {
+        let message = match code {
+            403 => "Bridge refused request (HTTP 403)",
+            409 => "Bridge reported conflict (HTTP 409)",
+            429 => "Bridge rate limited request (HTTP 429)",
+            503 => "Bridge unavailable (HTTP 503)",
+            300..=399 => "Bridge redirect refused",
+            _ => "HTTPS request failed or uncertain",
+        };
+        return Err(io::Error::new(io::ErrorKind::InvalidData, message));
+    }
+    bytes.truncate(split);
+    if (endpoint == "observe" && !bytes.is_empty()) || (endpoint == "claim" && bytes.is_empty()) {
+        return Err(bad());
+    }
+    Ok(bytes)
+}
+
 fn post(url: &str, endpoint: &str, data: &Value) -> io::Result<Vec<u8>> {
-    if !origin(url) {
+    if !origin(url) || !matches!(endpoint, "claim" | "observe") {
         return Err(bad());
     }
     let mut c = Command::new("/usr/bin/curl")
@@ -126,6 +166,8 @@ fn post(url: &str, endpoint: &str, data: &Value) -> io::Result<Vec<u8>> {
             "*",
             "--silent",
             "--fail",
+            "--write-out",
+            "\n%{http_code}",
             "--connect-timeout",
             "5",
             "--max-time",
@@ -153,12 +195,12 @@ fn post(url: &str, endpoint: &str, data: &Value) -> io::Result<Vec<u8>> {
         c.stdout
             .take()
             .ok_or_else(bad)?
-            .take(8193)
+            .take((MAX_REPLY + STATUS_TRAILER + 1) as u64)
             .read_to_end(&mut bytes)?;
-        if bytes.len() > 8192 || !c.wait()?.success() {
+        if bytes.len() > MAX_REPLY + STATUS_TRAILER {
             return Err(bad());
         }
-        Ok(bytes)
+        checked_response(bytes, c.wait()?.success(), endpoint)
     })();
     if result.is_err() {
         let _ = c.kill();
@@ -417,5 +459,44 @@ fn main() -> std::process::ExitCode {
             eprintln!("arcum-enroll: {e}");
             std::process::ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod response_tests {
+    use super::*;
+
+    #[test]
+    fn exact_success_status_and_body() {
+        assert_eq!(
+            checked_response(b"{ok}\n200".to_vec(), true, "claim").unwrap(),
+            b"{ok}"
+        );
+        assert!(checked_response(b"\n204".to_vec(), true, "observe")
+            .unwrap()
+            .is_empty());
+        assert!(checked_response(b"\n200".to_vec(), true, "claim").is_err());
+        assert!(checked_response(b"body\n204".to_vec(), true, "observe").is_err());
+        assert!(checked_response(b"\n200".to_vec(), true, "observe").is_err());
+    }
+
+    #[test]
+    fn redirects_failed_transfers_and_invalid_trailers_fail_closed() {
+        for frame in [b"\n302".as_slice(), b"\n307", b"\n000", b"\n20x", b"204"] {
+            assert!(checked_response(frame.to_vec(), true, "observe").is_err());
+        }
+        assert!(checked_response(b"\n204".to_vec(), false, "observe").is_err());
+        assert!(checked_response(b"\n204".to_vec(), true, "other").is_err());
+        let mut oversized = vec![b'x'; MAX_REPLY + 1];
+        oversized.extend_from_slice(b"\n200");
+        assert!(checked_response(oversized, true, "claim").is_err());
+    }
+
+    #[test]
+    fn safe_status_diagnostics_never_include_body() {
+        let e = checked_response(b"secret-body\n503".to_vec(), false, "observe").unwrap_err();
+        assert_eq!(e.to_string(), "Bridge unavailable (HTTP 503)");
+        let e = checked_response(b"secret-body\n403".to_vec(), false, "claim").unwrap_err();
+        assert_eq!(e.to_string(), "Bridge refused request (HTTP 403)");
     }
 }
