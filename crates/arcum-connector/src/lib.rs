@@ -624,6 +624,8 @@ pub mod native_pty;
 
 pub mod file_attestor;
 
+pub mod file_authority_channel;
+
 pub mod terminal_session;
 
 #[cfg(target_os = "linux")]
