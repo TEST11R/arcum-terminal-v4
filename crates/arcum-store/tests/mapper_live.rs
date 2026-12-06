@@ -1002,7 +1002,21 @@ fn native_install_token_rotation_and_replay() {
     assert_eq!(grants_fence, fence);
     assert_eq!(grants_ship, ship);
     assert!(grants.iter().any(|g| g.id == visibility));
+    // This enrollment fixture has no operating policy. Bootstrap, like the
+    // independent mode endpoint, must deny rather than invent READY.
+    assert!(matches!(
+        runtime.member_bootstrap(user, now),
+        Err(StoreError::Denied)
+    ));
+    assert!(matches!(
+        runtime.member_operating_mode(user),
+        Err(StoreError::Denied)
+    ));
     let outsider = Uuid::new_v4();
+    assert!(matches!(
+        runtime.member_bootstrap(outsider, now),
+        Err(StoreError::Denied)
+    ));
     assert!(matches!(
         access.own_grants_for_member(outsider, now),
         Err(StoreError::Denied)
@@ -1323,6 +1337,24 @@ fn native_current_claimed_file_authority() {
             now(),
         )
         .unwrap();
+    // This fixture has a properly initialized policy and a current grant.
+    let bootstrap_at = now();
+    let (boot_ctx, boot_mode, boot_grants, boot_fence) =
+        runtime.member_bootstrap(user, bootstrap_at).unwrap();
+    let (grants, grants_fence, grants_ship) =
+        access.own_grants_for_member(user, bootstrap_at).unwrap();
+    assert_eq!(boot_ctx.ship_id(), ship);
+    assert_eq!(grants_ship, ship);
+    assert_eq!(boot_mode, "READY");
+    assert_eq!(boot_mode, runtime.member_operating_mode(user).unwrap().1);
+    assert_eq!(boot_fence, grants_fence);
+    assert_eq!(boot_grants, grants);
+    assert!(boot_grants.iter().any(|g| g.id == grant.id));
+    assert!(matches!(
+        runtime.member_bootstrap(Uuid::new_v4(), bootstrap_at),
+        Err(StoreError::Denied)
+    ));
+
     let op = ReadRequest::DirectoryList {
         path: None,
         max_entries: 8,

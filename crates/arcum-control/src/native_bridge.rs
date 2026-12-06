@@ -137,6 +137,7 @@ impl NativeBridge {
                 "/v4/ship/files",
                 post(files).layer(axum::extract::DefaultBodyLimit::max(16384)),
             )
+            .route("/v4/ship/bootstrap", get(bootstrap))
             .route("/v4/ship/grants", get(grants))
             .route(
                 "/v4/ship/install-token",
@@ -269,6 +270,56 @@ struct JobsView {
     ship: Uuid,
     fence: u64,
     jobs: Vec<JobSummary>,
+}
+#[derive(Serialize)]
+struct BootstrapView {
+    #[serde(flatten)]
+    ship: ShipView,
+    fence: u64,
+    grants: Vec<GrantView>,
+}
+async fn bootstrap(
+    State(state): State<Arc<NativeBridge>>,
+    auth: Option<Extension<VerifiedAccount>>,
+) -> Result<Response, StatusCode> {
+    let a = account(auth)?;
+    let result = tokio::task::spawn_blocking(move || {
+        let started = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        if started >= a.expires {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        let (ctx, mode, grants, fence) = state
+            .registry
+            .member_bootstrap(a.user, started)
+            .map_err(status)?;
+        let ended = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        if ended >= a.expires {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        Ok::<_, StatusCode>(BootstrapView {
+            ship: ShipView {
+                ship: ctx.ship_id(),
+                role: ctx.role(),
+                mode,
+                membership_revision: ctx.membership_revision(),
+                policy_revision: ctx.policy_revision(),
+            },
+            fence,
+            grants: grants
+                .into_iter()
+                .filter(|g| ended < g.expires)
+                .map(|g| GrantView {
+                    id: g.id,
+                    target: g.target,
+                    capability: g.capability,
+                    expires: g.expires,
+                })
+                .collect(),
+        })
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
+    Ok(private(result))
 }
 async fn grants(
     State(state): State<Arc<NativeBridge>>,

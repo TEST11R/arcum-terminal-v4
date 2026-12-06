@@ -464,6 +464,37 @@ impl ShipRuntimeRegistry {
         Ok((ctx, label))
     }
 
+    /// Dashboard startup reads the mode and own grants under one membership
+    /// snapshot and one final native fence, without persisting or caching authority.
+    pub fn member_bootstrap(
+        &self,
+        user: Uuid,
+        now: u64,
+    ) -> Result<
+        (
+            ShipContext,
+            &'static str,
+            Vec<arcum_domain::common_authority::Grant>,
+            u64,
+        ),
+        StoreError,
+    > {
+        use arcum_domain::execution_authority::Mode;
+        let snap = self.reader().snapshot(self.reader().scope)?;
+        let ctx = snap.domain.select(user).map_err(|_| StoreError::Denied)?;
+        let mode = super::operating_policy::ShipPolicyStore(self.reader().clone())
+            .mode_at(&snap)?
+            .ok_or(StoreError::Denied)?;
+        let grants = self.access_store().own_grants_at(&snap, &ctx, now)?;
+        self.rows().recheck(&snap)?;
+        let label = match mode {
+            Mode::Ready => "READY",
+            Mode::Locked => "LOCKED",
+            Mode::Maintenance => "MAINTENANCE",
+        };
+        Ok((ctx, label, grants, snap.fence_version))
+    }
+
     pub fn select_member(&self, authenticated_user: Uuid) -> Result<ShipContext, StoreError> {
         let snap = self.reader().snapshot(self.reader().scope)?;
         let ctx = snap
