@@ -15,7 +15,7 @@
   const json=bytes=>JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
   function mount(host,view,visibility){
     host.replaceChildren();
-    let path='',active=true,busy=false,serial=0,selected=null;
+    let path='',active=true,busy=false,serial=0,selected=null,selectedBytes=null,selectedText=null;
     const abort=new AbortController(), buttons=[];
     const title=make('h2','File Manager'),crumb=make('div','/','fm-path'),message=make('p','','fm-status');
     message.setAttribute('role','status');
@@ -26,13 +26,16 @@
     const upload=make('input');upload.type='file';upload.hidden=true;
     const pick=button('Upload',()=>upload.click());upload.addEventListener('change',async()=>{const f=upload.files[0];upload.value='';if(!f||!active)return;if(f.size>2048){message.textContent='This adapter accepts new files up to 2 KiB.';return;}try{await createBytes(join(path,f.name),new Uint8Array(await f.arrayBuffer()));}catch(e){message.textContent=e.message;}});
     const move=button('Rename / move',()=>moveSelected());
+    const edit=button('Edit text',()=>changeSelected(false)),remove=button('Delete file',()=>changeSelected(true));
     const download=button('Download',()=>{if(!selected)return;readFile(selected,true);});
-    bar.append(up,reload,newDir,newFile,pick,move,download,upload);
+    bar.append(up,reload,newDir,newFile,pick,move,edit,remove,download,upload);
     host.append(title,bar,crumb,message,list,preview);
     function update(){
       up.disabled=busy||!path;reload.disabled=busy||!toolFor(view,'DirectoryList');
       newDir.disabled=busy||!toolFor(view,'DirectoryCreate')||!toolFor(view,'DirectoryList');newFile.disabled=pick.disabled=busy||!toolFor(view,'FileCreate')||!toolFor(view,'DirectoryList');
       move.disabled=busy||!selected||!toolFor(view,'FileMove')||!toolFor(view,'DirectoryList');
+      edit.disabled=busy||!selected||selectedText===null||!toolFor(view,'FileReplace')||!toolFor(view,'DirectoryList');
+      remove.disabled=busy||!selected||selectedBytes===null||!toolFor(view,'FileRemove')||!toolFor(view,'DirectoryList');
       download.disabled=busy||!selected||!toolFor(view,'FileRead')||!toolFor(view,'FileStat');
     }
     async function request(kind,operation,payload=[]){
@@ -43,11 +46,11 @@
     }
     async function run(fn){if(busy||!active)return;busy=true;update();message.textContent='Working…';const seq=++serial;try{await fn(seq);}catch(e){if(active&&seq===serial)message.textContent=e.message;}finally{if(active){busy=false;update();}}}
     function render(data){
-      list.replaceChildren();preview.replaceChildren();selected=null;
+      list.replaceChildren();preview.replaceChildren();selected=null;selectedBytes=null;selectedText=null;
       if(!Array.isArray(data.entries))throw Error('Server returned no typed directory entries');
       for(const e of data.entries){if(!e||!['directory','file','symlink','other'].includes(e.kind))throw Error('Invalid directory entry');const p=join(path,e.name);const row=make('button',undefined,'fm-entry');row.type='button';
         row.append(make('span',e.kind==='directory'?'▣':e.kind==='file'?'▤':'↗','fm-icon'),make('span',e.name),make('span',e.kind,'meta'));
-        row.disabled=!['directory','file'].includes(e.kind);row.addEventListener('click',()=>{if(busy)return;if(e.kind==='directory')load(p);else{selected=p;preview.replaceChildren();for(const r of list.children)r.removeAttribute('aria-current');row.setAttribute('aria-current','true');update();readFile(p,false);}});list.append(row);}
+        row.disabled=!['directory','file'].includes(e.kind);row.addEventListener('click',()=>{if(busy)return;if(e.kind==='directory')load(p);else{selected=p;selectedBytes=null;selectedText=null;preview.replaceChildren();for(const r of list.children)r.removeAttribute('aria-current');row.setAttribute('aria-current','true');update();readFile(p,false);}});list.append(row);}
       if(!data.entries.length)list.append(make('p','This directory is empty.','meta'));
       message.textContent=data.truncated?'Directory preview limited to 32 entries.':data.omitted_names?'Some unsupported names were omitted.':data.entries.length+' entries';
     }
@@ -68,10 +71,41 @@
       const bytes=await read(32768);
       if(!active||seq!==serial)return;
       preview.replaceChildren(make('h3',p),make('p',bytes.length===32768?'32 KiB preview · larger files are truncated':bytes.length+' preview bytes','meta'));
-      try{const s=new TextDecoder('utf-8',{fatal:true}).decode(bytes);if(s.includes('\0'))throw Error();preview.append(make('pre',s));}catch{preview.append(make('p','Binary file. Use Download for supported file sizes.'));}
+      selectedBytes=bytes.length<=2048?bytes:null;selectedText=null;
+      try{const s=new TextDecoder('utf-8',{fatal:true}).decode(bytes);if(s.includes('\0'))throw Error();if(selectedBytes!==null)selectedText=s;preview.append(make('pre',s));}catch{preview.append(make('p','Binary file. Use Download for supported file sizes.'));}
       message.textContent='File preview';
     });}
     async function createBytes(p,bytes){return run(async seq=>{if(bytes.length>2048)throw Error('New files are limited to 2 KiB.');const prefix=new TextEncoder().encode('arcum-v4/operation/v1\0');const canonical=new Uint8Array(prefix.length+bytes.length);canonical.set(prefix);canonical.set(bytes,prefix.length);const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',canonical)));await request('FileCreate',{operation:'file_create',path:p,length:bytes.length,content_digest:hash},bytes);if(active&&seq===serial){message.textContent='File created. Refreshing…';const data=json(await request('DirectoryList',{operation:'directory_list',path:path||null,max_entries:32}));if(active)render(data);}});}
+    async function digest(bytes){
+      const prefix=new TextEncoder().encode('arcum-v4/operation/v1\0');
+      const canonical=new Uint8Array(prefix.length+bytes.length);canonical.set(prefix);canonical.set(bytes,prefix.length);
+      return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',canonical)));
+    }
+    function changeSelected(deleting){
+      if(busy||!selected||selectedBytes===null||(!deleting&&selectedText===null))return;
+      const p=selected,original=selectedBytes.slice(),form=make('form',undefined,'fm-create');
+      const input=make('textarea'),submit=make('button',deleting?'Confirm delete':'Save changes'),cancel=make('button','Cancel');
+      input.value=selectedText??'';input.setAttribute('aria-label','Edit file content');submit.type='submit';cancel.type='button';
+      preview.replaceChildren();
+      form.append(make('p',deleting?'Permanently delete '+p+'? Only this exact file will be removed.':'Edit '+p+' · 2 KiB limit. Changes to the original will cause this request to be refused.'));
+      if(!deleting)form.append(input);form.append(submit,cancel);preview.append(form);
+      cancel.addEventListener('click',()=>{preview.replaceChildren();readFile(p,false);});
+      form.addEventListener('submit',e=>{e.preventDefault();run(async seq=>{
+        const expected_digest=await digest(original);
+        if(deleting){await request('FileRemove',{operation:'file_remove',path:p,expected_digest});}
+        else{
+          const bytes=new TextEncoder().encode(input.value);
+          if(bytes.length>2048)throw Error('Edited files are limited to 2 KiB.');
+          await request('FileReplace',{operation:'file_replace',path:p,expected_digest,length:bytes.length,content_digest:await digest(bytes)},bytes);
+        }
+        if(!active||seq!==serial)return;
+        selected=null;selectedBytes=null;selectedText=null;preview.replaceChildren();
+        const notice=deleting?'File deleted.':'File saved.';
+        try{const data=json(await request('DirectoryList',{operation:'directory_list',path:path||null,max_entries:32}));if(active&&seq===serial){render(data);message.textContent=notice;}}
+        catch{if(active&&seq===serial)message.textContent=notice+' Directory refresh failed; refresh manually.';}
+      });});
+      if(deleting)cancel.focus();else input.focus();
+    }
     function moveSelected(){
       if(busy||!selected)return;
       const from=selected;preview.replaceChildren();

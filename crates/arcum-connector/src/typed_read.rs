@@ -241,37 +241,31 @@ fn bounded_file(root: &File, path: &str, offset: u64, length: u32) -> Result<Vec
     bytes.truncate(count);
     Ok(bytes)
 }
-/// Publish a new private regular file exactly once. A trusted separately
-/// provisioned write root is required. No overwrite, chmod or arbitrary shell.
+/// Create-only publication retains the original no-overwrite contract.
 fn create_file(
     root: &File,
     path: &str,
     payload: &[u8],
     expires: u64,
 ) -> Result<Vec<u8>, ReadError> {
-    let (parent, name) = match path.rsplit_once('/') {
-        Some((p, n)) => (pinned_path(root, p)?, n),
-        None => (root.try_clone().map_err(|_| ReadError::Io)?, path),
-    };
-    let m = parent.metadata().map_err(|_| ReadError::Io)?;
-    if !m.is_dir() || m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o077 != 0 {
+    publish_file(root, path, payload, None, expires)
+}
+/// Replacement is restricted to plain, private, small files in an exclusively
+/// managed write root. All cooperating connector mutations share a root lock.
+fn publish_file(
+    root: &File,
+    path: &str,
+    payload: &[u8],
+    expected: Option<&[u8; 32]>,
+    expires: u64,
+) -> Result<Vec<u8>, ReadError> {
+    if payload.len() > arcum_domain::typed_read::MAX_FILE_CREATE as usize {
         return Err(ReadError::Denied);
     }
-    // Reopen the pinned directory for fsync; never resolve the caller path again.
-    let dir = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC)
-        .open(format!("/proc/self/fd/{}", parent.as_raw_fd()))
-        .map_err(|_| ReadError::Io)?;
-    let actual = dir.metadata().map_err(|_| ReadError::Io)?;
-    if actual.dev() != m.dev()
-        || actual.ino() != m.ino()
-        || actual.uid() != m.uid()
-        || actual.mode() & 0o077 != 0
-    {
-        return Err(ReadError::Denied);
-    }
-    let name = CString::new(name).map_err(|_| ReadError::Denied)?;
+    let (dir, name) = move_parent(root, path)?;
+    let original = expected
+        .map(|digest| verified_private_file(&dir, &name, digest))
+        .transpose()?;
     let temp =
         CString::new(format!(".arcum-create-{}", Uuid::new_v4())).map_err(|_| ReadError::Denied)?;
     let fd = unsafe {
@@ -292,6 +286,17 @@ fn create_file(
         if unix_now()? >= expires {
             return Err(ReadError::Stale);
         }
+        if let (Some(digest), Some(old)) = (expected, original.as_ref()) {
+            let fresh = verified_private_file(&dir, &name, digest)?;
+            let a = old.metadata().map_err(|_| ReadError::Io)?;
+            let b = fresh.metadata().map_err(|_| ReadError::Io)?;
+            if a.dev() != b.dev() || a.ino() != b.ino() {
+                return Err(ReadError::Denied);
+            }
+        }
+        if unix_now()? >= expires {
+            return Err(ReadError::Stale);
+        }
         let rc = unsafe {
             libc::syscall(
                 libc::SYS_renameat2,
@@ -299,9 +304,9 @@ fn create_file(
                 temp.as_ptr(),
                 dir.as_raw_fd(),
                 name.as_ptr(),
-                1u32,
+                if expected.is_some() { 0u32 } else { 1u32 },
             )
-        }; // RENAME_NOREPLACE
+        }; // Create uses RENAME_NOREPLACE; replace requires exact old content.
         if rc != 0 {
             return Err(ReadError::Io);
         }
@@ -315,8 +320,12 @@ fn create_file(
     }
     // Publication may have occurred even when fsync/receipt fails: UNKNOWN.
     dir.sync_all().map_err(|_| ReadError::Io)?;
-    serde_json::to_vec(&serde_json::json!({"created":true,"size_bytes":payload.len()}))
-        .map_err(|_| ReadError::Io)
+    let value = if expected.is_some() {
+        serde_json::json!({"replaced":true,"size_bytes":payload.len()})
+    } else {
+        serde_json::json!({"created":true,"size_bytes":payload.len()})
+    };
+    serde_json::to_vec(&value).map_err(|_| ReadError::Io)
 }
 /// Create exactly one directory under the separately qualified private write root.
 fn create_directory(root: &File, path: &str, expires: u64) -> Result<Vec<u8>, ReadError> {
@@ -369,6 +378,86 @@ fn move_parent(root: &File, path: &str) -> Result<(File, CString), ReadError> {
         return Err(ReadError::Denied);
     }
     Ok((dir, CString::new(name).map_err(|_| ReadError::Denied)?))
+}
+/// Verify exact contents and reject files whose metadata would be silently
+/// discarded by replacement (including extended attributes and special modes).
+/// External same-UID writers are prohibited by the root custody contract.
+fn verified_private_file(dir: &File, name: &CString, digest: &[u8; 32]) -> Result<File, ReadError> {
+    let pinned = pinned_file(dir, name.to_str().map_err(|_| ReadError::Denied)?)?;
+    let initial = pinned.metadata().map_err(|_| ReadError::Io)?;
+    let limit = arcum_domain::typed_read::MAX_FILE_CREATE as u64;
+    if initial.uid() != unsafe { libc::geteuid() }
+        || initial.mode() & 0o7777 != 0o600
+        || initial.len() > limit
+    {
+        return Err(ReadError::Denied);
+    }
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
+        .map_err(|_| ReadError::Io)?;
+    let same = |m: &std::fs::Metadata| {
+        m.is_file()
+            && m.nlink() == 1
+            && m.uid() == initial.uid()
+            && m.mode() == initial.mode()
+            && m.dev() == initial.dev()
+            && m.ino() == initial.ino()
+            && m.len() == initial.len()
+            && m.mtime() == initial.mtime()
+            && m.mtime_nsec() == initial.mtime_nsec()
+            && m.ctime() == initial.ctime()
+            && m.ctime_nsec() == initial.ctime_nsec()
+    };
+    if !same(&file.metadata().map_err(|_| ReadError::Io)?)
+        || unsafe { libc::flistxattr(file.as_raw_fd(), std::ptr::null_mut(), 0) } != 0
+    {
+        return Err(ReadError::Denied);
+    }
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| ReadError::Io)?;
+    if bytes.len() as u64 != initial.len()
+        || operation_digest(&bytes) != *digest
+        || !same(&file.metadata().map_err(|_| ReadError::Io)?)
+        || !same(
+            &pinned_path(dir, name.to_str().map_err(|_| ReadError::Denied)?)?
+                .metadata()
+                .map_err(|_| ReadError::Io)?,
+        )
+    {
+        return Err(ReadError::Denied);
+    }
+    Ok(file)
+}
+/// Exact small-file deletion; never recursive and never follows a symlink.
+fn remove_file(
+    root: &File,
+    path: &str,
+    digest: &[u8; 32],
+    expires: u64,
+) -> Result<Vec<u8>, ReadError> {
+    let (dir, name) = move_parent(root, path)?;
+    let _original = verified_private_file(&dir, &name, digest)?;
+    if unix_now()? >= expires {
+        return Err(ReadError::Stale);
+    }
+    if unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), 0) } != 0 {
+        return Err(ReadError::Io);
+    }
+    dir.sync_all().map_err(|_| ReadError::Io)?;
+    Ok(br#"{"removed":true}"#.to_vec())
+}
+/// Lock the independently provisioned root, not a caller-created lockfile.
+/// Nonblocking contention fails closed; no mutation is retried after claim.
+fn lock_write_root(root: &File) -> Result<(), ReadError> {
+    if unsafe { libc::flock(root.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(ReadError::Io);
+    }
+    Ok(())
 }
 /// Move a regular, single-link file without replacing any destination.
 fn move_file(root: &File, from: &str, to: &str, expires: u64) -> Result<Vec<u8>, ReadError> {
@@ -556,7 +645,9 @@ pub fn execute_operation(
         | ReadRequest::ServiceStatus { .. } => None,
         ReadRequest::FileCreate { .. }
         | ReadRequest::DirectoryCreate { .. }
-        | ReadRequest::FileMove { .. } => {
+        | ReadRequest::FileMove { .. }
+        | ReadRequest::FileReplace { .. }
+        | ReadRequest::FileRemove { .. } => {
             let path = write_root.ok_or(ReadError::Denied)?;
             if path.starts_with(journal) || journal.starts_with(path) {
                 return Err(ReadError::Denied);
@@ -575,6 +666,9 @@ pub fn execute_operation(
         }
     };
     claim_nonce(&journal_dir, dispatch)?;
+    if b.capability == arcum_domain::execution_authority::Capability::FilesWrite {
+        lock_write_root(root.as_ref().ok_or(ReadError::Denied)?)?;
+    }
     if unix_now()?
         >= dispatch
             .lease
@@ -595,6 +689,34 @@ pub fn execute_operation(
             root.as_ref().ok_or(ReadError::Denied)?,
             from,
             to,
+            dispatch
+                .lease
+                .expires_at
+                .min(pin.dispatch_key_expires)
+                .min(pin.authority.valid_until),
+        )?,
+        ReadRequest::FileReplace {
+            path,
+            expected_digest,
+            ..
+        } => publish_file(
+            root.as_ref().ok_or(ReadError::Denied)?,
+            path,
+            payload,
+            Some(expected_digest),
+            dispatch
+                .lease
+                .expires_at
+                .min(pin.dispatch_key_expires)
+                .min(pin.authority.valid_until),
+        )?,
+        ReadRequest::FileRemove {
+            path,
+            expected_digest,
+        } => remove_file(
+            root.as_ref().ok_or(ReadError::Denied)?,
+            path,
+            expected_digest,
             dispatch
                 .lease
                 .expires_at
@@ -683,6 +805,46 @@ mod file_operation_tests {
             bounded_file(&dir, "docs/report.txt", 0, 1024).unwrap(),
             data
         );
+        // The root lock is shared by independently opened connector workers.
+        lock_write_root(&dir).unwrap();
+        let other_root = root_dir(&path, true).unwrap();
+        assert!(lock_write_root(&other_root).is_err());
+        let old = operation_digest(data);
+        let replacement = b"edited exact file";
+        assert!(publish_file(
+            &dir,
+            "docs/report.txt",
+            replacement,
+            Some(&operation_digest(b"stale")),
+            expires
+        )
+        .is_err());
+        assert!(publish_file(&dir, "docs/report.txt", replacement, Some(&old), 0).is_err());
+        assert_eq!(
+            bounded_file(&dir, "docs/report.txt", 0, 1024).unwrap(),
+            data
+        );
+        publish_file(&dir, "docs/report.txt", replacement, Some(&old), expires).unwrap();
+        assert_eq!(
+            bounded_file(&dir, "docs/report.txt", 0, 1024).unwrap(),
+            replacement
+        );
+        assert!(remove_file(&dir, "docs/report.txt", &old, expires).is_err());
+        let changed = operation_digest(replacement);
+        assert!(remove_file(&dir, "docs/report.txt", &changed, 0).is_err());
+        remove_file(&dir, "docs/report.txt", &changed, expires).unwrap();
+        assert!(bounded_file(&dir, "docs/report.txt", 0, 1024).is_err());
+        create_file(&dir, "docs/report.txt", data, expires).unwrap();
+        create_file(&dir, "docs/large", &vec![0; 2048], expires).unwrap();
+        std::fs::write(path.join("docs/large"), vec![0; 2049]).unwrap();
+        assert!(remove_file(
+            &dir,
+            "docs/large",
+            &operation_digest(&vec![0; 2049]),
+            expires
+        )
+        .is_err());
+        std::fs::remove_file(path.join("docs/large")).unwrap();
         let stat: serde_json::Value =
             serde_json::from_slice(&file_stat(&dir, "docs/report.txt").unwrap()).unwrap();
         assert_eq!(stat["size_bytes"], data.len());
@@ -696,12 +858,17 @@ mod file_operation_tests {
         move_file(&dir, "other/renamed", "docs/report.txt", expires).unwrap();
         std::fs::hard_link(path.join("docs/report.txt"), path.join("other/hard")).unwrap();
         assert!(move_file(&dir, "other/hard", "other/nope", expires).is_err());
+        assert!(remove_file(&dir, "other/hard", &old, expires).is_err());
+        assert!(publish_file(&dir, "other/hard", replacement, Some(&old), expires).is_err());
         std::fs::remove_file(path.join("other/hard")).unwrap();
         std::fs::remove_file(path.join("other/existing")).unwrap();
         std::fs::remove_dir(path.join("other")).unwrap();
         symlink("docs/report.txt", path.join("link")).unwrap();
         assert!(bounded_file(&dir, "link", 0, 10).is_err());
         assert!(move_file(&dir, "link", "renamed-link", expires).is_err());
+        assert!(remove_file(&dir, "link", &old, expires).is_err());
+        assert!(publish_file(&dir, "link", replacement, Some(&old), expires).is_err());
+        assert!(remove_file(&dir, "docs", &old, expires).is_err());
         assert!(move_file(&dir, "docs", "renamed-dir", expires).is_err());
         assert!(create_directory(&dir, "link/child", expires).is_err());
         assert!(create_directory(&dir, "late", 0).is_err());

@@ -26,3 +26,5 @@ The Rust ATV4 packet codec and lease-bound connector session enforce frame direc
 The browser-side ATV4 codec and packet-channel binding use the identical header/nonce/sequence rules and reject malformed or replayed output. The adapter exposes xterm's asynchronous send/resize/close contract without selecting a network endpoint or creating authorization. Asset staging includes terminal-wire.mjs in the reproducible manifest.
 
 Terminal disconnect hardening: the browser packet adapter bounds outstanding sends to five seconds, cancels pending work on disconnect, and closes the underlying channel immediately rather than awaiting an unresponsive peer. Explicit peer Close on the Rust PTY session discards queued work, closes the PTY and permits exactly one empty Closed notice; this is not independently signed job closure evidence and cannot release authority slots. No new listener, grant, or wire version.
+
+Edit text and Delete file use separately authorized exact-content operations. Small plain private files only (2 KiB); stale content refuses mutation. No automatic retry or recursive deletion. These remain candidate tools until the runtime is qualified and mounted.

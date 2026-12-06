@@ -20,7 +20,7 @@ await mkdir(join(root,'docs'));
 await writeFile(join(root,'docs','report.txt'),'actual disposable file\n');
 const staged=spawnSync(process.execPath,[join(here,'stage-assets.mjs'),assets],{stdio:'inherit'});
 assert.equal(staged.status,0);
-const allowed=new Set(['DirectoryList','FileStat','FileRead','FileCreate','DirectoryCreate','FileMove']);
+const allowed=new Set(['DirectoryList','FileStat','FileRead','FileCreate','DirectoryCreate','FileMove','FileReplace','FileRemove']);
 const view={resource:{id:'test-resource'},tools:Array.from(allowed,operation=>({id:operation,operation,availability:'candidate',grants:['test-grant']}))};
 const bytes=value=>Array.from(Buffer.isBuffer(value)?value:Buffer.from(JSON.stringify(value)));
 const mime={'mjs':'text/javascript','js':'text/javascript','css':'text/css','html':'text/html'};
@@ -55,6 +55,14 @@ const server=createServer(async(req,res)=>{
    else if(o.operation==='directory_create'){assert.equal(q.tool,'DirectoryCreate');await mkdir(pathFor(o.path));result=bytes({created:true});}
    else if(o.operation==='file_create'){assert.equal(q.tool,'FileCreate');const b=Buffer.from(q.payload);assert.equal(b.length,o.length);assert.deepEqual(Array.from(createHash('sha256').update('arcum-v4/operation/v1\0').update(b).digest()),o.content_digest);await writeFile(pathFor(o.path),b,{flag:'wx'});result=bytes({created:true});}
    else if(o.operation==='file_move'){assert.equal(q.tool,'FileMove');await rename(pathFor(o.from),pathFor(o.to));result=bytes({moved:true});}
+   else if(o.operation==='file_replace'||o.operation==='file_remove'){
+     const replacing=o.operation==='file_replace';assert.equal(q.tool,replacing?'FileReplace':'FileRemove');
+     const old=await readFile(pathFor(o.path));const digest=b=>Array.from(createHash('sha256').update('arcum-v4/operation/v1\0').update(b).digest());
+     if(JSON.stringify(digest(old))!==JSON.stringify(o.expected_digest)){res.writeHead(409).end();return;}
+     assert.ok(old.length<=2048);
+     if(replacing){const b=Buffer.from(q.payload);assert.equal(b.length,o.length);assert.ok(b.length<=2048);assert.deepEqual(digest(b),o.content_digest);await writeFile(pathFor(o.path),b);result=bytes({replaced:true});}
+     else{assert.equal(q.payload.length,0);await rm(pathFor(o.path));result=bytes({removed:true});}
+   }
    else throw Error('Unexpected fixture operation');
    res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({bytes:result}));return;
   }
@@ -90,6 +98,25 @@ try{
  await clickText('.fm-create button','Move file');
  await page.waitForFunction(()=>!Array.from(document.querySelectorAll('.fm-entry')).some(x=>x.textContent.includes('new.txt')));
  assert.equal(await readFile(join(root,'docs','nested','moved.txt'),'utf8'),'from browser');
+ await clickText('.fm-entry','nested');await clickText('.fm-entry','moved.txt');
+ await clickText('.fm-toolbar button','Edit text');
+ await page.$eval('.fm-create textarea',e=>e.value='edited through UI');
+ await clickText('.fm-create button','Save changes');
+ await page.waitForFunction(()=>document.querySelector('.fm-status')?.textContent==='File saved.');
+ assert.equal(await readFile(join(root,'docs','nested','moved.txt'),'utf8'),'edited through UI');
+ await clickText('.fm-entry','moved.txt');await clickText('.fm-toolbar button','Delete file');
+ await clickText('.fm-create button','Cancel');
+ await clickText('.fm-toolbar button','Delete file');
+ await writeFile(join(root,'docs','nested','moved.txt'),'externally changed');
+ await clickText('.fm-create button','Confirm delete');
+ await page.waitForFunction(()=>document.querySelector('.fm-status')?.textContent.includes('Authority changed'));
+ assert.equal(await readFile(join(root,'docs','nested','moved.txt'),'utf8'),'externally changed');
+ await clickText('.fm-toolbar button','Refresh');
+ await clickText('.fm-entry','moved.txt');await clickText('.fm-toolbar button','Delete file');
+ await clickText('.fm-create button','Confirm delete');
+ await page.waitForFunction(()=>document.querySelector('.fm-status')?.textContent==='File deleted.');
+ await assert.rejects(stat(join(root,'docs','nested','moved.txt')));
+
  console.log('Terminal fixture readiness:',await page.evaluate(()=>({url:location.href,fn:typeof window.startTerminal,dispose:typeof window.disposeFile,keys:Object.keys(window).filter(k=>k.includes('Terminal'))})));
  await page.waitForFunction(()=>typeof window.startTerminal==='function');
  await page.evaluate(()=>window.startTerminal());

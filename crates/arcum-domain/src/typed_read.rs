@@ -17,6 +17,8 @@ pub enum OperationKind {
     DirectoryList,
     DirectoryCreate,
     FileMove,
+    FileReplace,
+    FileRemove,
     FileCreate,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,6 +38,16 @@ pub enum OperationRequest {
     FileMove {
         from: String,
         to: String,
+    },
+    FileReplace {
+        path: String,
+        expected_digest: [u8; 32],
+        length: u32,
+        content_digest: [u8; 32],
+    },
+    FileRemove {
+        path: String,
+        expected_digest: [u8; 32],
     },
     FileCreate {
         path: String,
@@ -70,6 +82,8 @@ impl OperationRequest {
             Self::FileCreate { .. } => OperationKind::FileCreate,
             Self::DirectoryCreate { .. } => OperationKind::DirectoryCreate,
             Self::FileMove { .. } => OperationKind::FileMove,
+            Self::FileReplace { .. } => OperationKind::FileReplace,
+            Self::FileRemove { .. } => OperationKind::FileRemove,
             Self::DirectoryList { .. } => OperationKind::DirectoryList,
             Self::FileStat { .. } => OperationKind::FileStat,
             Self::FileRead { .. } => OperationKind::FileRead,
@@ -83,7 +97,9 @@ impl OperationRequest {
             | OperationKind::ServiceStatus => Capability::InventoryRead,
             OperationKind::FileCreate
             | OperationKind::DirectoryCreate
-            | OperationKind::FileMove => Capability::FilesWrite,
+            | OperationKind::FileMove
+            | OperationKind::FileReplace
+            | OperationKind::FileRemove => Capability::FilesWrite,
             OperationKind::FileRead | OperationKind::FileStat | OperationKind::DirectoryList => {
                 Capability::FilesRead
             }
@@ -98,12 +114,17 @@ impl OperationRequest {
                 length,
                 content_digest,
                 ..
+            }
+            | Self::FileReplace {
+                length,
+                content_digest,
+                ..
             } if payload.len() == *length as usize
                 && crate::execution_authority::operation_digest(payload) == *content_digest =>
             {
                 Ok(())
             }
-            Self::FileCreate { .. } => Err(Error::Invalid),
+            Self::FileCreate { .. } | Self::FileReplace { .. } => Err(Error::Invalid),
             _ if payload.is_empty() => Ok(()),
             _ => Err(Error::Invalid),
         }
@@ -146,6 +167,39 @@ impl OperationRequest {
                     b.extend_from_slice(&(path.len() as u32).to_be_bytes());
                     b.extend_from_slice(path.as_bytes());
                 }
+            }
+            Self::FileReplace {
+                path,
+                expected_digest,
+                length,
+                content_digest,
+            } => {
+                validate_path(path)?;
+                if *length > MAX_FILE_CREATE
+                    || *expected_digest == [0; 32]
+                    || *content_digest == [0; 32]
+                {
+                    return Err(Error::Invalid);
+                }
+                b.push(11);
+                b.extend_from_slice(&(path.len() as u32).to_be_bytes());
+                b.extend_from_slice(path.as_bytes());
+                b.extend_from_slice(expected_digest);
+                b.extend_from_slice(&length.to_be_bytes());
+                b.extend_from_slice(content_digest);
+            }
+            Self::FileRemove {
+                path,
+                expected_digest,
+            } => {
+                validate_path(path)?;
+                if *expected_digest == [0; 32] {
+                    return Err(Error::Invalid);
+                }
+                b.push(12);
+                b.extend_from_slice(&(path.len() as u32).to_be_bytes());
+                b.extend_from_slice(path.as_bytes());
+                b.extend_from_slice(expected_digest);
             }
             Self::DirectoryCreate { path } => {
                 validate_path(path)?;
@@ -251,7 +305,9 @@ impl OperationTool {
             && match self.kind {
                 OperationKind::FileCreate
                 | OperationKind::DirectoryCreate
-                | OperationKind::FileMove => {
+                | OperationKind::FileMove
+                | OperationKind::FileReplace
+                | OperationKind::FileRemove => {
                     matches!(resource_type.id.as_str(), "server" | "storage")
                         && capability == Capability::FilesWrite
                 }
@@ -340,5 +396,43 @@ mod move_tests {
         ] {
             assert_eq!(bad.canonical_bytes(), Err(Error::Invalid));
         }
+    }
+}
+
+#[cfg(test)]
+mod small_mutation_tests {
+    use super::*;
+    use crate::execution_authority::operation_digest;
+    #[test]
+    fn small_mutations_bind_old_and_new_content_and_path() {
+        let old = operation_digest(b"old");
+        let replacement = |path: &str, expected_digest: [u8; 32]| OperationRequest::FileReplace {
+            path: path.into(),
+            expected_digest,
+            length: 3,
+            content_digest: operation_digest(b"new"),
+        };
+        let a = replacement("docs/a", old);
+        assert_eq!(a.capability(), Capability::FilesWrite);
+        assert!(a.validate_payload(b"new").is_ok());
+        assert!(a.validate_payload(b"bad").is_err());
+        assert_ne!(
+            a.canonical_bytes(),
+            replacement("docs/b", old).canonical_bytes()
+        );
+        assert_ne!(
+            a.canonical_bytes(),
+            replacement("docs/a", operation_digest(b"stale")).canonical_bytes()
+        );
+        assert!(replacement("../a", old).canonical_bytes().is_err());
+        assert!(replacement("docs/a", [0; 32]).canonical_bytes().is_err());
+        let remove = OperationRequest::FileRemove {
+            path: "docs/a".into(),
+            expected_digest: old,
+        };
+        assert_eq!(remove.capability(), Capability::FilesWrite);
+        assert!(remove.validate_payload(&[]).is_ok());
+        assert!(remove.validate_payload(b"x").is_err());
+        assert_ne!(remove.canonical_bytes(), a.canonical_bytes());
     }
 }

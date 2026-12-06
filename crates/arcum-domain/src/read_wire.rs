@@ -123,7 +123,9 @@ impl Receipt {
             | ReadRequest::FileStat { .. }
             | ReadRequest::FileCreate { .. }
             | ReadRequest::DirectoryCreate { .. }
-            | ReadRequest::FileMove { .. } => 1024,
+            | ReadRequest::FileMove { .. }
+            | ReadRequest::FileReplace { .. }
+            | ReadRequest::FileRemove { .. } => 1024,
             ReadRequest::DirectoryList { .. } => MAX_FILE_READ as usize,
             ReadRequest::FileRead { length, .. } => *length as usize,
         };
