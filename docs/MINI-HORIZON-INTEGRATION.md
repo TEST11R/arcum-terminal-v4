@@ -38,3 +38,13 @@ The File Manager composition explicitly selects the supplied V4 provider. Unknow
 The Server Lab candidate passed `cargo test --locked --offline --release -p arcum-infra` (three tests), `cargo check --locked --offline --release --workspace`, the three existing Node client regression suites, and `sh scripts/verify-docs.sh`. The locked offline build used the previously verified local copy of the same SSDB client revision and restored the canonical Cargo manifests afterward. Git blob hashes were checked for the implementation files before publication.
 
 Workspace compilation does not qualify the HTTP File Manager, Mini Horizon runtime, browser end-to-end behavior, or a production binary. The earlier HTTP 503 remains in the [native File Manager evidence](../checkpoints/evidence/native-file-diagnosis.md).
+
+## Signed enrollment and telemetry compatibility
+
+The existing enrollment claim route uses the `arcum-infra::v1::Enrollment` contract with the native SSDB implementation. Request format, token spend, expiry, generation rotation, and error mapping stay on that implementation. The adapter introduces no second store or installer.
+
+Bridge reads device telemetry through `arcum-infra::v1::Telemetry` after the existing workspace authorization and revalidation. Its lookup requires the exact Ship, resource, connector and enrollment generation from the authorized workspace. The adapter only projects observations already accepted by the signed native ingest path. Unsupported or stale bindings yield no sample. Session, relay, and operation transport remain open Mini Horizon milestones.
+
+Server Lab passed the locked offline workspace check and the 56 default control-plane tests (two ignored). The telemetry regression exercised exact Ship, resource, connector and generation matching and rejection of stale samples. The native SSDB signed-token rotation and replay fixture passed using a cached test binary whose Store and domain Rust sources and manifests matched this checkout byte-for-byte. The fresh rebuild was stopped after the equivalent fixture completed. This is Store qualification for the preserved enrollment behavior. The candidate HTTP enrollment endpoint and browser path were not exercised end to end.
+
+Client regressions and the documentation guard also passed. Server Lab verification is in `/mnt/arcum-lab/arcum-infra-compat.6CxgK5` under `workspace-check.log`, `control-tests.log`, and `enrollment-cached-tests.log`. No binary was promoted.

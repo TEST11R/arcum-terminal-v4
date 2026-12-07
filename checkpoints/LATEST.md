@@ -95,3 +95,5 @@ The Server File Manager browser panel pauses after five minutes without keyboard
 The Inventory resource inspector can refresh the signed-in member’s existing operation history without reloading the Ship. A newer refresh cancels the preceding request, and a failed refresh leaves the prior rows visible with an error. This view shows the member’s own native job summaries for the selected resource.
 
 Mini Horizon integration begins with the native `arcum-infra::v1` contracts and explicit V4 File Manager provider selection. The separate [integration register](../docs/MINI-HORIZON-INTEGRATION.md) records reviewed source revisions and the new milestones. The canonical Terminal acceptance gates remain in force.
+
+The next Mini Horizon compatibility batch routes the existing signed enrollment claim and authorized workspace telemetry read through the v1 infrastructure contracts. Native SSDB still verifies the one-time claim and signed observations. Bridge requires the exact currently authorized device and generation before displaying telemetry. No remote transport was activated.

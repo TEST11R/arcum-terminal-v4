@@ -452,10 +452,16 @@ async fn workspace(
         {
             return Err(StatusCode::CONFLICT);
         }
-        let observation = state.observations.as_ref().and_then(|h| {
-            v.server
-                .as_ref()
-                .and_then(|s| h.sample(&v.resource, s.connector, s.generation, ended))
+        let observation = state.observations.as_ref().and_then(|hub| {
+            use arcum_infra::v1::{DeviceScope, Telemetry};
+            let server = v.server.as_ref()?;
+            let scope = DeviceScope {
+                ship: v.resource.ship_id.as_u128().try_into().ok()?,
+                resource: v.resource.id.as_u128().try_into().ok()?,
+                device: server.connector?.as_u128().try_into().ok()?,
+                generation: server.generation?.try_into().ok()?,
+            };
+            hub.telemetry_at(ended).latest_sample(scope).ok().flatten()
         });
         #[derive(Serialize)]
         struct View {
