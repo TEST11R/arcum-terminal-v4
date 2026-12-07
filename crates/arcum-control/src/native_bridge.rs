@@ -60,7 +60,7 @@ pub struct BridgeCatalog {
     pub issuers: Vec<Issuer>,
 }
 struct FileAccess {
-    runtime: Arc<dyn crate::native_files::FileRuntime>,
+    runtime: arcum_infra::Compatibility<Arc<dyn crate::native_files::FileRuntime>>,
     origin: String,
 }
 
@@ -115,6 +115,12 @@ impl NativeBridge {
         if !crate::native_runtime::valid_origin(&origin) {
             return Err(std::io::ErrorKind::InvalidInput.into());
         }
+        let runtime = arcum_infra::Compatibility::select(
+            arcum_infra::RuntimePath::V4Compatibility,
+            arcum_infra::v1::VERSION,
+            runtime,
+        )
+        .map_err(|_| std::io::ErrorKind::Unsupported)?;
         self.files = Some(FileAccess { runtime, origin });
         Ok(self)
     }
@@ -461,7 +467,7 @@ async fn workspace(
         let file_manager = state
             .files
             .as_ref()
-            .is_some_and(|files| files.runtime.available(&v.resource))
+            .is_some_and(|files| files.runtime.provider().available(&v.resource))
             && v.tools.iter().any(|t| {
                 crate::native_files::is_file_operation(t.operation)
                     && matches!(
@@ -590,7 +596,7 @@ async fn files(
     if !same_file_origin(&headers, &mount.origin) {
         return Err(StatusCode::FORBIDDEN);
     }
-    let rt = mount.runtime.clone();
+    let rt = mount.runtime.provider().clone();
     let result = tokio::task::spawn_blocking(move || {
         let ctx = s.registry.select_member(a.user).map_err(status)?;
         let n = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;

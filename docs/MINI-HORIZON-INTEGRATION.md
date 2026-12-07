@@ -1,0 +1,40 @@
+# Mini Horizon integration
+
+Terminal owns Bridge, Administration, Ships and memberships, Universal Inventory and its modules, Marketplace, provider management, economy, billing, and Ship-specific authority. Mini Horizon is the intended infrastructure runtime for networking, sessions, relays, MCP communication, agents, workloads, remote streaming, discovery, and telemetry. The 33 inherited Terminal gates remain in the [V4 milestone register](V4-MILESTONES.md).
+
+## Inspected source revisions
+
+These are inspection pins. The adapter crate has no upstream dependencies. Terminal's existing SSDB client remains pinned to `c2715349e4b3fdcfb517e6e86fd7510bdac91742`.
+
+| Repository | Source revision | Implementations inspected |
+| --- | --- | --- |
+| mini-horizon | [`cfbad5e10c7d`](https://github.com/TEST11R/mini-horizon/tree/cfbad5e10c7d11fd76cd066be84399ae1c7bc3d3) | Canonical SDK, contracts, agent directory and ANP boundary. SDK refuses production construction at CP-001. |
+| glow-flame-iris-cedar | [`56b00f873302`](https://github.com/TEST11R/glow-flame-iris-cedar/tree/56b00f873302f087fd468bd3e6bae7c78b87b7cf) | Provided development engine workspace and embedded SDK. The SDK exposes local orchestration and relay controls without opening an ANP session. |
+| arcum-protocol-build | [`d1d754c1c2b9`](https://github.com/TEST11R/arcum-protocol-build/tree/d1d754c1c2b9490b78da8b6db2d8d20629683f0c) | QUIC/TLS adapter exists. The Mini Horizon ANP adapter reports the reviewed revision as unready. |
+| arcum-amf | [`a71d5aa57d01`](https://github.com/TEST11R/arcum-amf/tree/a71d5aa57d01c752aba6074050e9cb1c13415643) | Durable Guard implementation exists on the listed development branch. No Mini Horizon-to-Terminal dispatch path was qualified. |
+| arcum-auth | [`cfb9deac5744`](https://github.com/TEST11R/arcum-auth/tree/cfb9deac5744016aabb50b618376645f6309bf10) | Authority kernel and credential signing exist. Terminal requires independently verified identity and its own Ship membership. |
+| ssdb-grid | [`42f3432433c6`](https://github.com/TEST11R/ssdb-grid/tree/42f3432433c6bb3250c2f1a16936f06fa1f01d9a) | The newer head was inspected for the versioned libssdb boundary. Terminal retains its existing qualified pin. |
+| arcum-zero | [`8a64fd0e32a9`](https://github.com/TEST11R/arcum-zero/tree/8a64fd0e32a9c4b662737024da987b9be4aecc66) | The broker implementation is present in C. Terminal's infrastructure adapter stays Rust and will use only reviewed native interfaces. |
+
+Terminal main was inspected at `a7f96311491b627893849c4fb653f65227a6583f`. The active enrolled-server branch at `7918dcdefd63b49f3944202536aaed787bf5702f` retains the Inventory module and File Manager lifecycle work. The release and qualification branches are retained for previous lab evidence. The repository exposed 26 branch heads at review.
+
+## Integration milestones
+
+| Milestone | Scope | Status |
+| --- | --- | --- |
+| MH-01 | Native v1 contracts and explicit V4 File Manager provider selection | Implemented in this batch |
+| MH-02 | Independently verified Arcum Auth identity, with existing Ship membership and signed enrollment | Open |
+| MH-03 | Pinned ANP profile and Mini Horizon authenticated sessions, relays, discovery and telemetry | Open |
+| MH-04 | AMF exact destination and operation dispatch with ZERO and native SSDB authority | Open |
+| MH-05 | Qualified streaming and workloads with cancellation, expiry, replay and auditable receipts | Open |
+| MH-06 | Equivalent native and browser acceptance, with explicit release promotion | Open |
+
+The `arcum-infra::v1` contracts cover identity, signed enrollment, capability discovery, sessions, streams, telemetry, remote operations, and workloads. Operation requests identify an exact Ship, resource, enrolled device generation and digest. Credentials, network sessions, and module tags confer no operation authority. Trusted adapters carry their own authorization proof type.
+
+The File Manager composition explicitly selects the supplied V4 provider. Unknown versions and unqualified Mini Horizon selections fail closed. The existing operation, lease, grant, expiry, and cancellation checks remain in the native V4 path. No ANP transport is advertised by this batch.
+
+## Server Lab evidence for MH-01
+
+The Server Lab candidate passed `cargo test --locked --offline --release -p arcum-infra` (three tests), `cargo check --locked --offline --release --workspace`, the three existing Node client regression suites, and `sh scripts/verify-docs.sh`. The locked offline build used the previously verified local copy of the same SSDB client revision and restored the canonical Cargo manifests afterward. Git blob hashes were checked for the implementation files before publication.
+
+Workspace compilation does not qualify the HTTP File Manager, Mini Horizon runtime, browser end-to-end behavior, or a production binary. The earlier HTTP 503 remains in the [native File Manager evidence](../checkpoints/evidence/native-file-diagnosis.md).

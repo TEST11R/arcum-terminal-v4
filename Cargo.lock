@@ -26,6 +26,7 @@ version = "0.1.0"
 dependencies = [
  "arcum-domain",
  "arcum-fleet",
+ "arcum-infra",
  "arcum-store",
  "arcum-updater",
  "axum",
@@ -62,6 +63,10 @@ dependencies = [
  "thiserror",
  "uuid",
 ]
+
+[[package]]
+name = "arcum-infra"
+version = "0.1.0"
 
 [[package]]
 name = "arcum-store"

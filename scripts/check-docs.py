@@ -257,4 +257,12 @@ for n in range(12, 18):
         sys.exit("missing marketplace integrity scope")
 print("mapping reference ok; stable IDs and target-only status")
 print("docs ok", rev[:12])
+infrastructure = baseline.get("infrastructure_boundary", {})
+if (infrastructure.get("rust_crate") != "arcum-infra"
+        or infrastructure.get("contract_version") != 1
+        or infrastructure.get("live_mini_horizon_qualified") is not False
+        or infrastructure.get("inherited_gates") != 33
+        or infrastructure.get("register") != "docs/MINI-HORIZON-INTEGRATION.md"
+        or not (ROOT / infrastructure["register"]).is_file()):
+    sys.exit("Mini Horizon integration boundary drift")
 print("canonical builder baseline ok; one continuation; no obsolete diagrams")

@@ -93,3 +93,5 @@ Enrollment HTTP response hardening: the Rust agent requires the exact HTTPS succ
 The Server File Manager browser panel pauses after five minutes without keyboard, click, or input activity. It clears cached file content and presents a Reopen File Manager action that reloads current workspace authority. Idle pause waits for an in-flight file operation to settle. This behavior controls the browser panel and leaves device activation and credential expiry under native authority.
 
 The Inventory resource inspector can refresh the signed-in member’s existing operation history without reloading the Ship. A newer refresh cancels the preceding request, and a failed refresh leaves the prior rows visible with an error. This view shows the member’s own native job summaries for the selected resource.
+
+Mini Horizon integration begins with the native `arcum-infra::v1` contracts and explicit V4 File Manager provider selection. The separate [integration register](../docs/MINI-HORIZON-INTEGRATION.md) records reviewed source revisions and the new milestones. The canonical Terminal acceptance gates remain in force.
