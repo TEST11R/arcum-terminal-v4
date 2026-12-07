@@ -126,3 +126,24 @@ assert.equal(document.getElementById('file-manager').hidden,true);
 assert.equal(document.getElementById('workspace-tab-note').dataset.inventoryModule,undefined);
 ctx.clearWork();
 console.log('Unsupported resource versions cannot inherit Server v1 module tabs or stale module metadata.');
+
+// Freshness uses the earliest authority or sample deadline. No polling is
+// added to the SSDB request path. Malformed and future-dated views fail closed.
+const observation={server:{expires_at:250},visibility_expires:260,observation:{observed_at:100}};
+assert.equal(ctx.observationDeadline(observation),220);
+assert.equal(ctx.freshObservation(observation,219.999),true);
+assert.equal(ctx.freshObservation(observation,220),false);
+assert.equal(ctx.freshObservation(observation,95),true);
+assert.equal(ctx.freshObservation(observation,94.999),false);
+assert.equal(ctx.freshObservation({...observation,visibility_expires:190},190),false);
+assert.equal(ctx.freshObservation({...observation,server:{expires_at:180}},180),false);
+assert.equal(ctx.freshObservation({...observation,server:{expires_at:null}},219),true);
+for(const value of [undefined,null,{}, {...observation,observation:null},{...observation,visibility_expires:null},{...observation,server:{expires_at:'250'}},{...observation,observation:{observed_at:NaN}},{...observation,observation:{observed_at:Number.MAX_SAFE_INTEGER}}])assert.equal(ctx.freshObservation(value,100),false);
+assert.equal(ctx.freshObservation(observation,Infinity),false);
+// An expired signed sample cannot remain labeled live after re-rendering.
+ctx.expiredView={...observation,resource:a,tools:[],observation:{observed_at:100}};
+vm.runInContext("workspaceData=expiredView;el('workspace-state').textContent='Signed device observation received';renderObservation('monitoring')",ctx);
+assert.equal(document.getElementById('workspace-state').textContent,'Signed device sample expired or unavailable');
+assert.match(document.getElementById('observation').children.at(-1).textContent,/No fresh signed sample/);
+vm.runInContext("clearWork()",ctx);
+console.log('Signed observation expiry display checks passed.');

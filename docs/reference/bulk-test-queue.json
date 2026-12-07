@@ -103,6 +103,25 @@
       "work": "real remote File Manager, xterm and MCP handover",
       "status": "blocked",
       "requires": "Native HTTP admission and independent transport qualification, actual AMF/Auth/ANP/ZERO wiring, installer qualification; not completed in this candidate."
+    },
+    {
+      "id": "T4-D01",
+      "work": "Bridge signed observation freshness, stale label and no extra polling",
+      "status": "pending",
+      "command": [
+        "node",
+        "ui/server-components/bridge-read-test.mjs"
+      ]
+    },
+    {
+      "id": "T4-D02",
+      "work": "Disposable Chromium Bridge inventory and stale-sample UI regression",
+      "status": "pending",
+      "command": [
+        "node",
+        "ui/server-components/inventory-browser-test.mjs"
+      ],
+      "requires": "Pinned Chromium and puppeteer fixture dependencies; no live execution."
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",
@@ -122,6 +141,18 @@
       "exit": 124,
       "result": "Timed out compiling proc-macro2 after cache lock wait; canonical manifest and lock restored byte-for-byte.",
       "log": "/data/arcum-lab/arcum-native-admission.IznUKv/bulk-check.log"
+    },
+    {
+      "ids": [
+        "T4-D01"
+      ],
+      "scope": "Exact embedded freshness helper only, local sandbox Node",
+      "command": [
+        "node",
+        "monitor-test.mjs"
+      ],
+      "exit": 0,
+      "result": "All 17 boundary/malformed-sample assertions passed; integrated Bridge VM and browser checks remain pending."
     }
   ],
   "local_environment": {
