@@ -164,6 +164,13 @@
       "source_base": "33d8db3273643995081c003460a2b4a471bedda5",
       "environment": "isolated native Bridge fixture; extend fixture with two qualified resources",
       "source_revision": "f3eda6f62fd21501f806583e4dbe99cf6d30879c"
+    },
+    {
+      "id": "T4-G02",
+      "work": "Qualify the browser copy picker by toolbar and context click, destination lookup failure, expired grant, cancellation, stale tab, confirmed byte count, and timeout without auto-replay",
+      "status": "pending",
+      "environment": "isolated Chromium Bridge fixture",
+      "requires": "Extend the browser fixture with two visible file-enabled resources and signed native read/create operations"
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",

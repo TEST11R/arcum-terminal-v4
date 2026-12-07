@@ -16,7 +16,7 @@
   const IDLE_MS=5*60*1000;
   const REQUEST_TIMEOUT_MS=90*1000;
   const activityEvents=['click','keydown','input'];
-  function mount(host,view,visibility,reopen){
+  function mount(host,view,visibility,reopen,destinations=[]){
     host.replaceChildren();
     let path='',active=true,busy=false,serial=0,selected=null,selectedBytes=null,selectedText=null;
     const abort=new AbortController(), buttons=[];
@@ -53,7 +53,9 @@
     const move=button('Rename / move',()=>moveSelected());
     const edit=button('Edit text',()=>changeSelected(false)),remove=button('Delete file',()=>changeSelected(true));
     const download=button('Download',()=>{if(!selected)return;readFile(selected,true);});
-    bar.append(up,reload,newDir,newFile,pick,move,edit,remove,download,upload);
+    const copy=button('Copy to resource',()=>openCopy(selected));
+    copy.hidden=destinations.length===0;
+    bar.append(up,reload,newDir,newFile,pick,move,edit,remove,download,copy,upload);
     host.append(title,bar,crumb,message,list,preview);
     function update(){
       up.disabled=busy||!path;reload.disabled=busy||!toolFor(view,'DirectoryList');
@@ -62,20 +64,26 @@
       edit.disabled=busy||!selected||selectedText===null||!toolFor(view,'FileReplace')||!toolFor(view,'DirectoryList');
       remove.disabled=busy||!selected||selectedBytes===null||!toolFor(view,'FileRemove')||!toolFor(view,'DirectoryList');
       download.disabled=busy||!selected||!toolFor(view,'FileRead')||!toolFor(view,'FileStat');
+      copy.disabled=busy||!selected||!toolFor(view,'FileRead');
     }
-    async function request(kind,operation,payload=[]){
-      const t=toolFor(view,kind);if(!t)throw Error('Operation is not currently authorized.');
+    async function fileFetch(url, options){
       const deadline=new AbortController();
       const timer=setTimeout(()=>deadline.abort(),REQUEST_TIMEOUT_MS);
       try{
         const signal=AbortSignal.any([abort.signal,deadline.signal]);
-        const res=await fetch('/v4/ship/files',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({resource:view.resource.id,visibility,tool:t.id,grant:t.grants[0],operation,payload:Array.from(payload)})});
-        if(!res.ok)throw Error(res.status===401?'Session expired':res.status===403?'Access denied':res.status===409?'Authority changed; reselect server':'Server operation unavailable or unconfirmed. No automatic retry.');
-        return decode((await res.json()).bytes);
+        const res=await fetch(url,{credentials:'same-origin',cache:'no-store',redirect:'error',signal,...options});
+        if(!res.ok)throw Error(res.status===401?'Session expired':res.status===403?'Access denied':res.status===409?'Authority changed; reselect server. Check operation history before retrying a write.':res.status===413?'Copy is limited to 2 KiB.':'Server operation unavailable or unconfirmed. No automatic retry.');
+        return await res.json();
       }catch(error){
         if(deadline.signal.aborted)throw Error('Server operation timed out. Check operation history before trying again.');
         throw error;
       }finally{clearTimeout(timer);}
+    }
+    const post=(url,body)=>fileFetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    async function request(kind,operation,payload=[]){
+      const t=toolFor(view,kind);if(!t)throw Error('Operation is not currently authorized.');
+      const result=await post('/v4/ship/files',{resource:view.resource.id,visibility,tool:t.id,grant:t.grants[0],operation,payload:Array.from(payload)});
+      return decode(result.bytes);
     }
     async function run(fn){if(busy||!active)return;busy=true;clearTimeout(idleTimer);update();message.textContent='Working…';const seq=++serial;try{await fn(seq);}catch(e){if(active&&seq===serial)message.textContent=e.message;}finally{if(active){busy=false;update();armIdle();}}}
     function render(data){
@@ -83,6 +91,9 @@
       if(!Array.isArray(data.entries))throw Error('Server returned no typed directory entries');
       for(const e of data.entries){if(!e||!['directory','file','symlink','other'].includes(e.kind))throw Error('Invalid directory entry');const p=join(path,e.name);const row=make('button',undefined,'fm-entry');row.type='button';
         row.append(make('span',e.kind==='directory'?'▣':e.kind==='file'?'▤':'↗','fm-icon'),make('span',e.name),make('span',e.kind,'meta'));
+        if(e.kind==='file'&&destinations.length&&toolFor(view,'FileRead')){
+          row.addEventListener('contextmenu',event=>{event.preventDefault();openCopy(p);});
+        }
         row.disabled=!['directory','file'].includes(e.kind);row.addEventListener('click',()=>{if(busy)return;if(e.kind==='directory')load(p);else{selected=p;selectedBytes=null;selectedText=null;preview.replaceChildren();for(const r of list.children)r.removeAttribute('aria-current');row.setAttribute('aria-current','true');update();readFile(p,false);}});list.append(row);}
       if(!data.entries.length)list.append(make('p','This directory is empty.','meta'));
       message.textContent=data.truncated?'Directory preview limited to 32 entries.':data.omitted_names?'Some unsupported names were omitted.':data.entries.length+' entries';
@@ -118,6 +129,61 @@
     }
     async function submitCreate(p,bytes){if(bytes.length>2048)throw Error('New files are limited to 2 KiB.');const hash=await digest(bytes);if(!active)return;await request('FileCreate',{operation:'file_create',path:p,length:bytes.length,content_digest:hash},bytes);}
     async function createBytes(p,bytes){return run(async seq=>{await submitCreate(p,bytes);await mutationDone(seq,'File created.');});}
+    function openCopy(sourcePath){
+      const read=toolFor(view,'FileRead');
+      if(!active||busy||!sourcePath||!read||!destinations.length)return;
+      const dialog=make('dialog',undefined,'fm-copy-dialog');
+      const heading=make('h3','Copy file');
+      dialog.setAttribute('aria-label','Copy file');
+      const form=make('form',undefined,'fm-create');
+      const targetLabel=make('label','Destination resource');
+      const target=make('select');target.required=true;
+      const placeholder=make('option','Choose a resource');placeholder.value='';target.append(placeholder);
+      for(const resource of destinations){
+        const option=make('option',resource.name);option.value=resource.id;target.append(option);
+      }
+      targetLabel.append(target);
+      const pathLabel=make('label','Destination path');
+      const destinationPath=make('input');destinationPath.required=true;destinationPath.maxLength=1024;
+      destinationPath.value=sourcePath;pathLabel.append(destinationPath);
+      const submit=make('button','Copy file');submit.type='submit';
+      const cancel=make('button','Cancel');cancel.type='button';
+      const copyStatus=make('p','', 'fm-status');copyStatus.setAttribute('role','status');
+      cancel.addEventListener('click',()=>dialog.close());
+      dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+      dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+      form.append(make('p',sourcePath+' · up to 2 KiB'),targetLabel,pathLabel,submit,cancel,copyStatus);
+      dialog.append(heading,form);preview.append(dialog);
+      form.addEventListener('submit',event=>{
+        event.preventDefault();
+        if(busy||!active)return;
+        let destination;
+        try{destination=destinationPath.value.split('/').reduce(join,'');}
+        catch(error){copyStatus.textContent=error.message;return;}
+        const resource=destinations.find(item=>item.id===target.value);
+        if(!resource)return;
+        run(async seq=>{
+          submit.disabled=cancel.disabled=target.disabled=destinationPath.disabled=true;
+          copyStatus.textContent='Checking destination access…';
+          try{
+            const destinationView=await fileFetch('/v4/ship/workspace?'+new URLSearchParams({grant:visibility,resource:resource.id}));
+            if(!active||seq!==serial)return;
+            const write=destinationView.resource?.id===resource.id&&destinationView.file_manager&&toolFor(destinationView,'FileCreate');
+            if(!write)throw Error('File creation is unavailable on the selected resource.');
+            copyStatus.textContent='Copying…';
+            const result=await post('/v4/ship/files/copy',{
+              source:{resource:view.resource.id,visibility,tool:read.id,grant:read.grants[0],path:sourcePath},
+              destination:{resource:resource.id,visibility,tool:write.id,grant:write.grants[0],path:destination},
+            });
+            if(!active||seq!==serial)return;
+            if(!Number.isInteger(result.copied_bytes)||result.copied_bytes<0||result.copied_bytes>2048)throw Error('Copy outcome could not be confirmed. Check the destination.');
+            dialog.close();message.textContent='Copied to '+resource.name+'.';
+          }catch(error){if(active&&seq===serial){copyStatus.textContent=error.message;message.textContent='Copy did not return success.';}}
+          finally{submit.disabled=cancel.disabled=target.disabled=destinationPath.disabled=false;}
+        });
+      });
+      dialog.showModal();
+    }
     async function digest(bytes){
       const prefix=new TextEncoder().encode('arcum-v4/operation/v1\0');
       const canonical=new Uint8Array(prefix.length+bytes.length);canonical.set(prefix);canonical.set(bytes,prefix.length);

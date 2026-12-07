@@ -119,3 +119,5 @@ The next File Manager batch adds a bounded browser request, restores the idle ti
 The local File Manager listener now bounds concurrent native file operations to four. The pending queue tracks saturation and client-disconnect qualification.
 
 The File Manager copy candidate reuses the native signed operation pipeline to read from one resource and create on a second resource in the same Ship. The native qualification queue tracks authority, file size, destination conflicts and uncertain outcomes.
+
+File Manager now opens a destination picker for cross-resource copy from the toolbar or a file row context click. Browser qualification remains queued.
