@@ -154,7 +154,8 @@
       "requires": "Extend the isolated native File Manager integration fixture with a controllable provisioned runtime",
       "source_base": "626d759287b035f61ac67c8484393388de67fc5c",
       "status": "pending",
-      "environment": "isolated Linux sandbox"
+      "environment": "isolated Linux sandbox",
+      "source_revision": "a52965cbc5e01489926bddba305078256613bd6c"
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",
@@ -341,6 +342,49 @@
       "log_sha256": "ec4bb4381f88590d40cfeb395fd57142fce41ba0b96fa31f4a60b3fdaa34570c",
       "binary": "/workspace/scratch/ssdb-grid/target/release/ssdb",
       "binary_sha256": "f29a7b59c281a2c131a9c494d6b61e2bc0901462f65c51cf17c7b484ffd58a36"
+    },
+    {
+      "ids": [
+        "T4-F01"
+      ],
+      "source_revision": "a52965cbc5e01489926bddba305078256613bd6c",
+      "scope": "Local Linux sandbox, Rust 1.89.0, previously blob-verified pinned Cargo directory source. Build validation only.",
+      "command": [
+        "cargo",
+        "+1.89.0",
+        "--config",
+        "/workspace/scratch/arcum-terminal-v4-verified-source.toml",
+        "check",
+        "--offline",
+        "--locked",
+        "--workspace",
+        "--all-targets",
+        "--features",
+        "arcum-control/live,arcum-connector/live,arcum-store/live"
+      ],
+      "exit": 0,
+      "log": "/workspace/scratch/arcum-terminal-v4-batch-f-check.log",
+      "log_sha256": "e3430d49ae7ded4e090293516059abfbf5438e3b346fd6a3729d9b2e75153062"
+    },
+    {
+      "ids": [
+        "T4-F01"
+      ],
+      "source_revision": "a52965cbc5e01489926bddba305078256613bd6c",
+      "scope": "Local Linux sandbox, Rust 1.89.0, previously blob-verified pinned Cargo directory source. Build validation only.",
+      "command": [
+        "cargo",
+        "+1.89.0",
+        "--config",
+        "/workspace/scratch/arcum-terminal-v4-verified-source.toml",
+        "build",
+        "--offline",
+        "--locked",
+        "--workspace"
+      ],
+      "exit": 0,
+      "log": "/workspace/scratch/arcum-terminal-v4-batch-f-build.log",
+      "log_sha256": "e938d8bba31a8c7da90f43b7bc0c8707572fa267bf6d5ba7d534c2624338b97a"
     }
   ],
   "local_environment": {
