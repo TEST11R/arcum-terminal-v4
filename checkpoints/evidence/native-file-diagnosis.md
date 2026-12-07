@@ -26,3 +26,7 @@ An isolated candidate read operating policy and enrollment generation on the exi
 The authenticated HTTP fixture returned 503 and exited 101. The separate non-root signed-token fixture passed in 107.42 seconds, including native SSDB attestation, directory listing, signature verification and cancellation denial. In that pass, the fresh resolution took 1.56 seconds and admission took 3.95 seconds.
 
 Server Lab logs are `native-batch-http.log`, `native-batch-token.log`, and `native-batch-exits`. The candidate remains isolated in Server Lab. Neither the live nor the release binary was updated.
+
+## HTTP delivery clock rejection
+
+The instrumented native HTTP fixture on the shared-snapshot candidate logged the internal delivery error class `Clock` and returned HTTP 503. The fixture exited 101 after 146.13 seconds. This run classified the rejection but did not identify the specific clock check. The lab log is `native-http-class.log`. The temporary class logging was removed from the lab source after the run.
