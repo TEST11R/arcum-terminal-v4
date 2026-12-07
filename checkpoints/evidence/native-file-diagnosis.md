@@ -18,3 +18,11 @@ The next diagnostic needs to separate the worker’s signed-proof load, exact au
 The instrumented non-root fixture admitted the lease. It had 14 seconds remaining at worker proof entry and 10 seconds after refreshing the native operation. The claimed-authority check returned `Authority` with zero seconds remaining. The run finished with one failure. This confirms lease exhaustion during worker authorization in that run. The full HTTP fixture has not been qualified by this measurement.
 
 The lab log is `native-proof.log`. The timing-only instrumentation was restored after the test and no deployed binary was updated.
+
+## Shared-snapshot candidate
+
+An isolated candidate read operating policy and enrollment generation on the existing native snapshot. Preparation and worker proof retained the final fence recheck, and admission and dispatch retained the expected fence in the atomic commit. The signed observation, issuer and lease deadlines stayed in effect.
+
+The authenticated HTTP fixture returned 503 and exited 101. The separate non-root signed-token fixture passed in 107.42 seconds, including native SSDB attestation, directory listing, signature verification and cancellation denial. In that pass, the fresh resolution took 1.56 seconds and admission took 3.95 seconds.
+
+Server Lab logs are `native-batch-http.log`, `native-batch-token.log`, and `native-batch-exits`. The candidate remains isolated in Server Lab. Neither the live nor the release binary was updated.
