@@ -528,6 +528,7 @@
     "execution_http": false,
     "deployed": true,
     "passive_observations": "signed current generation verified under one native Ship fence; volatile, 120 second freshness; no command dispatch",
+    "resource_history_refresh": "Authenticated existing own-job summaries, filtered to the selected resource in the inspector",
     "file_manager_candidate": {
       "browser_idle_seconds": 300,
       "browser_reopen_refreshes_workspace": true,
