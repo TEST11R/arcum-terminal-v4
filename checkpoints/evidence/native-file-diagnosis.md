@@ -12,3 +12,9 @@ A later isolated candidate started the existing five-second snapshot age window 
 Both candidate fixture processes exited 101. The detailed logs are `native-completion-http.log`, `native-completion-token.log` and `native-completion-exits` in the same lab directory. The earlier successful lower-level run remains in `native-timing.log`. The candidate changes are isolated on the lab and the deployed and release binaries were not updated.
 
 The next diagnostic needs to separate the worker’s signed-proof load, exact authority checks and lease expiry before a binary is eligible for promotion.
+
+## Worker proof timing
+
+The instrumented non-root fixture admitted the lease. It had 14 seconds remaining at worker proof entry and 10 seconds after refreshing the native operation. The claimed-authority check returned `Authority` with zero seconds remaining. The run finished with one failure. This confirms lease exhaustion during worker authorization in that run. The full HTTP fixture has not been qualified by this measurement.
+
+The lab log is `native-proof.log`. The timing-only instrumentation was restored after the test and no deployed binary was updated.
