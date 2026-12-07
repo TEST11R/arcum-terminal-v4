@@ -872,3 +872,160 @@ fn wait_for(socket: &Path) {
     }
     panic!("socket did not appear: {}", socket.display());
 }
+
+#[tokio::test]
+async fn native_enrollment_route_redeems_signed_tokens_and_fences_rotation() {
+    use arcum_domain::enrollment::{InstallClaim, InstallReceipt};
+    use arcum_store::{
+        mapper::RackRoute,
+        route_registry::RouteRegistry,
+        ship_authority::{
+            enrollment::ShipEnrollmentStore, ShipAuthorityReader, MEMBERSHIP_COLUMNS,
+            MEMBERSHIP_TABLE,
+        },
+    };
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use uuid::Uuid;
+
+    struct LabEngine {
+        bin: PathBuf,
+        db: PathBuf,
+        child: Child,
+    }
+    impl Drop for LabEngine {
+        fn drop(&mut self) {
+            stop(&self.bin, &self.db, &mut self.child);
+        }
+    }
+
+    let bin = ssdb_bin();
+    let schema = PathBuf::from(std::env::var_os("ARCUM_SCHEMA_BIN").expect("ARCUM_SCHEMA_BIN"));
+    let lab = PathBuf::from(std::env::var_os("ARCUM_MAP_LAB").expect("ARCUM_MAP_LAB"));
+    let root = lab.join(format!(
+        "http-{}",
+        &Uuid::new_v4().simple().to_string()[..10]
+    ));
+    fs::create_dir(&root).unwrap();
+    let db = root.join("db");
+    let db_arg = db.to_str().unwrap();
+    run(&bin, &["init", db_arg]);
+    let mut enroll = vec![
+        "enroll".into(),
+        db_arg.into(),
+        "ship".into(),
+        "private".into(),
+    ];
+    enroll.extend(
+        ENROLL_POLICY
+            .iter()
+            .map(|(key, value)| format!("{key}={value}")),
+    );
+    run_owned(&bin, &enroll);
+    let mut table = vec!["table", db_arg, "ship", "create", MEMBERSHIP_TABLE];
+    table.extend(MEMBERSHIP_COLUMNS);
+    run(&bin, &table);
+    let _engine = LabEngine {
+        child: serve(&bin, &db),
+        bin,
+        db: db.clone(),
+    };
+    let app = db.join("apps/ship");
+    wait_for(&app.join("nsoe.sock"));
+    let connection = app.join("connection");
+    let now = || {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    };
+    let ship = Uuid::new_v4();
+    let master = Uuid::new_v4();
+    let initialized = Command::new(schema)
+        .args(["native-ship-init", "--fresh-exclusive"])
+        .arg(&connection)
+        .args([
+            ship.to_string(),
+            master.to_string(),
+            Uuid::new_v4().to_string(),
+            Uuid::new_v4().to_string(),
+            Uuid::new_v4().to_string(),
+            (now() + 1800).to_string(),
+        ])
+        .output()
+        .expect("run schema initialization");
+    assert!(
+        initialized.status.success(),
+        "native Ship initialization failed"
+    );
+    let route: RackRoute = serde_json::from_slice(&initialized.stdout).unwrap();
+    let routes = RouteRegistry::validate(vec![route]).unwrap();
+    let reader = ShipAuthorityReader::open(&routes, route.scope, &connection).unwrap();
+    let ctx = reader
+        .memberships(route.scope)
+        .unwrap()
+        .select(master)
+        .unwrap();
+    let store = ShipEnrollmentStore::open(&routes, route.scope, &connection).unwrap();
+    let app = arcum_control::native_enrollment::router(store.clone());
+
+    let signed_claim = |token, target| {
+        let key = arcum_domain::generate_connector_key();
+        let mut claim = InstallClaim {
+            token,
+            name: "native-enrollment-http-fixture".into(),
+            existing_resource: target,
+            request: Uuid::new_v4(),
+            generation_id: Uuid::new_v4(),
+            connector: Uuid::new_v4(),
+            public_key: key.verifying_key().to_bytes(),
+            signature: Vec::new(),
+        };
+        claim.signature =
+            arcum_domain::sign_connector(&key, &claim.signing_bytes().unwrap()).to_vec();
+        claim
+    };
+    async fn redeem(app: &axum::Router, claim: &InstallClaim) -> (StatusCode, Value) {
+        let json = serde_json::to_string(claim).unwrap();
+        call(app, "POST", "/v4/enrollment/claim", None, &json).await
+    }
+
+    let issued = now();
+    let token = store
+        .issue_install(&ctx, None, true, true, issued + 900, issued)
+        .unwrap();
+    let original = signed_claim(token.clone(), None);
+    let mut forged = original.clone();
+    forged.signature[0] ^= 1;
+    assert_eq!(redeem(&app, &forged).await.0, StatusCode::FORBIDDEN);
+    let (status, receipt) = redeem(&app, &original).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!receipt.to_string().contains(&token));
+    let first: InstallReceipt = serde_json::from_value(receipt.clone()).unwrap();
+    assert_eq!(first.ship, ship);
+    assert_eq!(first.receipt.generation, 1);
+    assert!(!first.receipt.ceiling.read_only);
+    assert_eq!(redeem(&app, &original).await, (StatusCode::OK, receipt));
+    assert_eq!(
+        redeem(&app, &signed_claim(token, None)).await.0,
+        StatusCode::CONFLICT
+    );
+
+    let before_rotation = now();
+    let replacement = store
+        .issue_install(
+            &ctx,
+            Some(first.resource),
+            true,
+            false,
+            before_rotation + 900,
+            before_rotation,
+        )
+        .unwrap();
+    let (status, receipt) = redeem(&app, &signed_claim(replacement, Some(first.resource))).await;
+    assert_eq!(status, StatusCode::OK);
+    let second: InstallReceipt = serde_json::from_value(receipt).unwrap();
+    assert_eq!(second.resource, first.resource);
+    assert_eq!(second.receipt.generation, 2);
+    assert!(second.receipt.ceiling.read_only);
+    assert_eq!(redeem(&app, &original).await.0, StatusCode::FORBIDDEN);
+}
