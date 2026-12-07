@@ -117,3 +117,5 @@ Bulk UI verification: exact product blobs from 6ef47b8 passed the complete Bridg
 The next File Manager batch adds a bounded browser request, restores the idle timer after a timeout, and rechecks account and visibility expiry after opening a native channel. Regression and native qualification checks remain in the bulk queue.
 
 The local File Manager listener now bounds concurrent native file operations to four. The pending queue tracks saturation and client-disconnect qualification.
+
+The File Manager copy candidate reuses the native signed operation pipeline to read from one resource and create on a second resource in the same Ship. The native qualification queue tracks authority, file size, destination conflicts and uncertain outcomes.

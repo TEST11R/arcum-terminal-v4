@@ -535,6 +535,7 @@
       "concurrent_native_operations_per_listener": 4,
       "browser_reopen_refreshes_workspace": true,
       "route": "POST /v4/ship/files",
+      "copy_candidate": {"route":"POST /v4/ship/files/copy","scope":"two distinct resources in the same Ship","maximum_bytes":2048,"destination":"create only","browser_action":false},
       "asset": "GET /v4/server-files.js",
       "workspace_field": "file_manager: bool; true only with qualified runtime and candidate tools",
       "operations": [

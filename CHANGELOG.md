@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a native HTTP candidate for authorized create-only copies of small files between two resources in one Ship.
+
 - Bound concurrent native File Manager operations to four per listener.
 
 - Bound File Manager browser requests to 90 seconds and resume idle expiry after a timeout. Refuse native File Manager admission when account or visibility authority expires during channel open.
