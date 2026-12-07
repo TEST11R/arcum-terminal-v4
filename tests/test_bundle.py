@@ -39,6 +39,30 @@ class SignedBundleTests(unittest.TestCase):
             bundle.stage(self.target, self.prefix, key or self.pub)
         self.assertFalse(self.prefix.exists())
 
+    def test_versioned_bundle_requires_exact_requested_version(self):
+        target = self.root / 'versioned'
+        revision = 'a' * 40
+        bundle.pack(self.build, target, self.key, version='4.2.0', source_revision=revision)
+        with self.assertRaisesRegex(ValueError, 'requested version'):
+            bundle.stage(target, self.prefix, self.pub, expected_version='4.1.0')
+        self.assertFalse(self.prefix.exists())
+        with self.assertRaisesRegex(ValueError, 'requested version'):
+            bundle.verify_bundle(self.target, self.pub, expected_version='4.2.0')
+        bundle.verify_bundle(target, self.pub, expected_version='4.2.0')
+        bundle.stage(target, self.prefix, self.pub, expected_version='4.2.0')
+        bundle.verify_stage(target, self.prefix, self.pub, expected_version='4.2.0')
+        manifest = json.loads((self.prefix / 'manifest.json').read_text())
+        self.assertEqual((manifest['format'], manifest['version'], manifest['source_revision']),
+                         (2, '4.2.0', revision))
+
+    def test_version_and_revision_must_be_supplied_together(self):
+        target = self.root / 'invalid-release'
+        for version, revision in [('4.2.0', None), (None, 'a' * 40), ('4.2', 'a' * 40)]:
+            with self.subTest(version=version, revision=revision):
+                with self.assertRaises(ValueError):
+                    bundle.pack(self.build, target, self.key, version=version, source_revision=revision)
+                self.assertFalse(target.exists())
+
     def test_signed_round_trip(self):
         self.assertEqual(bundle.stage(self.target, self.prefix, self.pub), self.prefix)
         self.assertFalse(json.loads((self.prefix / 'config/status.json').read_text())['services_started'])

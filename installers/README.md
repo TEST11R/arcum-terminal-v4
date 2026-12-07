@@ -144,3 +144,16 @@ write workflows are not yet qualified.
 ## Native Server enrollment
 
 See [enrollment v3](enrollment/README.md). Master issues the selected read/write/expiry token from the authenticated Bridge. Server installer automatically claims and creates/renews the native Inventory record. Do not use the retired v1/v2 registration or key-approval CLI. New generation expiry is the selected token expiration. Older device records remain until renewed.
+
+## Arcum Terminal 4.2.0 offline installer
+
+Build the binaries from the intended Git commit and retain the build evidence before packing. Use an independently managed Ed25519 key for signing and deliver the corresponding trusted public key separately.
+
+```sh
+python3 installers/bundle.py pack BINARY_DIR BUNDLE SIGNING_KEY --version 4.2.0 --source-revision SOURCE_SHA
+python3 installers/bundle.py verify-bundle BUNDLE TRUSTED_PUBLIC_KEY --expect-version 4.2.0
+python3 installers/bundle.py stage BUNDLE PREFIX TRUSTED_PUBLIC_KEY --expect-version 4.2.0
+python3 installers/bundle.py verify-stage BUNDLE PREFIX TRUSTED_PUBLIC_KEY --expect-version 4.2.0
+```
+
+The installer prints the authenticated product version and source revision, also available in `PREFIX/manifest.json`. `--expect-version` rejects other versions and older unversioned bundles before publishing a prefix. Use a fresh prefix for each installed version. An existing prefix requires its original bundle to verify. The source revision records the packer's build input claim. Native service activation and data migration require separate qualification.

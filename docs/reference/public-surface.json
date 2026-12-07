@@ -375,6 +375,9 @@
         "pack": "python3 installers/bundle.py pack BINARY_DIR DESTINATION SIGNING_KEY",
         "stage": "python3 installers/bundle.py stage BUNDLE PREFIX TRUSTED_PUBLIC_KEY",
         "signature": "Ed25519",
+        "versioned_manifest_format": 2,
+        "versioned_pack_flags": "--version MAJOR.MINOR.PATCH --source-revision SOURCE_SHA",
+        "version_check_flag": "--expect-version MAJOR.MINOR.PATCH",
         "synthetic_fixtures": true,
         "production": false
       }
