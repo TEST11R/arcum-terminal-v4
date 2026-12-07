@@ -25,29 +25,33 @@ let finish;
 Object.assign(ctx,{
   document:{createElement:()=>new Element()},
   AbortController,
+  AbortSignal,
   setTimeout(fn,delay){
-    assert.equal(delay,300000);
-    timers.set(++timerId,fn);
+    assert.ok([90000,300000].includes(delay));
+    timers.set(++timerId,{fn,delay});
     return timerId;
   },
   clearTimeout(id){timers.delete(id);},
-  fetch(){
+  fetch(_url,{signal}){
     fetchCalls++;
-    return new Promise(resolve=>{finish=resolve;});
+    return new Promise((resolve,reject)=>{
+      finish=resolve;
+      signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
+    });
   },
 });
 const host=new Element();
 const view={resource:{id:'resource'},tools:[{id:'list',operation:'DirectoryList',availability:'candidate',grants:['grant']}]};
 const dispose=f.mount(host,view,'visibility',()=>{reopenCalls++;});
 assert.equal(fetchCalls,1);
-assert.equal(timers.size,0,'A running file action must not be aborted by idle pause');
+assert.deepEqual([...timers.values()].map(t=>t.delay),[90000],'Only the request deadline runs while busy');
 finish({ok:true,json:async()=>({bytes:Array.from(new TextEncoder().encode('{"entries":[]}'))})});
 await new Promise(resolve=>setImmediate(resolve));
 assert.equal(timers.size,1);
 const [before]=timers.keys();
 host.dispatchEvent(new Event('keydown'));
 assert.ok(!timers.has(before),'Activity must reset the idle timer');
-const [pause]=timers.values();
+const [{fn:pause}]=timers.values();
 pause();
 assert.equal(host.children[1].textContent,'Reopen File Manager');
 host.children[1].dispatchEvent(new Event('click'));
@@ -59,3 +63,15 @@ resume.dispatchEvent(new Event('click'));
 assert.equal(reopenCalls,1,'Leaving the panel must remove the reopen action');
 assert.equal(timers.size,0);
 console.log('File Manager idle and reopen checks passed.');
+
+const cleanup=f.mount(host,view,'visibility',()=>{reopenCalls++;});
+const [{fn:timeout,delay}]=timers.values();
+assert.equal(delay,90000);
+timeout();
+await new Promise(resolve=>setImmediate(resolve));
+assert.match(host.children[3].textContent,/Check operation history/);
+assert.equal(fetchCalls,2,'A timed-out request must never be retried automatically');
+assert.deepEqual([...timers.values()].map(t=>t.delay),[300000]);
+cleanup();
+assert.equal(timers.size,0);
+console.log('File Manager request deadline checks passed.');

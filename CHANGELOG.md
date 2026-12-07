@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bound File Manager browser requests to 90 seconds and resume idle expiry after a timeout. Refuse native File Manager admission when account or visibility authority expires during channel open.
+
 - Verify signed monitoring samples under a single native Ship snapshot and final fence check, rather than separate membership, resource and enrollment reads. Passive monitoring does not grant execution.
 
 - Server Inspector no longer expands the Inventory relationship graph twice to resolve one resource. It opens navigation immediately, disables operations until a current scoped response arrives, and gives a bounded timeout with a manual retry instead of an indefinite loading message.

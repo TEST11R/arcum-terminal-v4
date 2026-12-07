@@ -531,6 +531,7 @@
     "resource_history_refresh": "Authenticated existing own-job summaries, filtered to the selected resource in the inspector",
     "file_manager_candidate": {
       "browser_idle_seconds": 300,
+      "browser_request_timeout_seconds": 90,
       "browser_reopen_refreshes_workspace": true,
       "route": "POST /v4/ship/files",
       "asset": "GET /v4/server-files.js",

@@ -14,6 +14,7 @@
   function decode(bytes){if(!Array.isArray(bytes)||bytes.some(b=>!Number.isInteger(b)||b<0||b>255))throw Error('Invalid file response');return Uint8Array.from(bytes);}
   const json=bytes=>JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
   const IDLE_MS=5*60*1000;
+  const REQUEST_TIMEOUT_MS=90*1000;
   const activityEvents=['click','keydown','input'];
   function mount(host,view,visibility,reopen){
     host.replaceChildren();
@@ -64,9 +65,17 @@
     }
     async function request(kind,operation,payload=[]){
       const t=toolFor(view,kind);if(!t)throw Error('Operation is not currently authorized.');
-      const res=await fetch('/v4/ship/files',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',signal:abort.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({resource:view.resource.id,visibility,tool:t.id,grant:t.grants[0],operation,payload:Array.from(payload)})});
-      if(!res.ok)throw Error(res.status===401?'Session expired':res.status===403?'Access denied':res.status===409?'Authority changed; reselect server':'Server operation unavailable or unconfirmed. No automatic retry.');
-      return decode((await res.json()).bytes);
+      const deadline=new AbortController();
+      const timer=setTimeout(()=>deadline.abort(),REQUEST_TIMEOUT_MS);
+      try{
+        const signal=AbortSignal.any([abort.signal,deadline.signal]);
+        const res=await fetch('/v4/ship/files',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({resource:view.resource.id,visibility,tool:t.id,grant:t.grants[0],operation,payload:Array.from(payload)})});
+        if(!res.ok)throw Error(res.status===401?'Session expired':res.status===403?'Access denied':res.status===409?'Authority changed; reselect server':'Server operation unavailable or unconfirmed. No automatic retry.');
+        return decode((await res.json()).bytes);
+      }catch(error){
+        if(deadline.signal.aborted)throw Error('Server operation timed out. Check operation history before trying again.');
+        throw error;
+      }finally{clearTimeout(timer);}
     }
     async function run(fn){if(busy||!active)return;busy=true;clearTimeout(idleTimer);update();message.textContent='Working…';const seq=++serial;try{await fn(seq);}catch(e){if(active&&seq===serial)message.textContent=e.message;}finally{if(active){busy=false;update();armIdle();}}}
     function render(data){

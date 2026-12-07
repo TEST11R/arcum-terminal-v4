@@ -68,6 +68,22 @@ fn now() -> Result<u64, DeliveryError> {
         .map(|x| x.as_secs())
         .map_err(|_| DeliveryError::Clock)
 }
+
+fn open_before_expiry<T>(
+    expires: u64,
+    clock: impl Fn() -> Result<u64, DeliveryError>,
+    open: impl FnOnce() -> Result<T, DeliveryError>,
+) -> Result<(T, u64), DeliveryError> {
+    if clock()? >= expires {
+        return Err(DeliveryError::Clock);
+    }
+    let channel = open()?;
+    let opened_at = clock()?;
+    if opened_at >= expires {
+        return Err(DeliveryError::Clock);
+    }
+    Ok((channel, opened_at))
+}
 pub fn is_file_operation(k: OperationKind) -> bool {
     matches!(
         k,
@@ -106,12 +122,9 @@ pub fn execute(
     r.operation
         .validate_payload(r.payload)
         .map_err(|_| DeliveryError::Receipt)?;
-    if now()? >= r.account_expires.min(r.visibility_expires) {
-        return Err(DeliveryError::Clock);
-    }
-    let mut c = runtime.open(r.resource)?;
+    let access_expires = r.account_expires.min(r.visibility_expires);
+    let (mut c, n) = open_before_expiry(access_expires, now, || runtime.open(r.resource))?;
     let job = Uuid::new_v4();
-    let n = now()?;
     let query = ReadQuery {
         resource: r.resource.id,
         tool: r.tool,
@@ -138,8 +151,7 @@ pub fn execute(
         let expires = current
             .valid_until
             .min(issued_at.saturating_add(current.max_lease_seconds.min(30)))
-            .min(r.account_expires)
-            .min(r.visibility_expires);
+            .min(access_expires);
         if expires <= issued_at || now()? >= expires {
             return Err(DeliveryError::Clock);
         }
@@ -179,10 +191,30 @@ pub fn execute(
     {
         return Err(DeliveryError::Receipt);
     }
-    if now()? >= r.account_expires.min(r.visibility_expires) {
+    if now()? >= access_expires {
         return Err(DeliveryError::Clock);
     }
     Ok(result.reply.output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn file_authority_expiring_during_open_is_denied() {
+        let time = Cell::new(10);
+        let result = open_before_expiry(11, || Ok(time.get()), || {
+            time.set(11);
+            Ok(())
+        });
+        assert!(matches!(result, Err(DeliveryError::Clock)));
+        let result = open_before_expiry::<()>(11, || Ok(time.get()), || {
+            panic!("expired authority must never attempt to open a channel");
+        });
+        assert!(matches!(result, Err(DeliveryError::Clock)));
+    }
 }
 
 /// Independently supplied authority for one exact, already provisioned channel.
