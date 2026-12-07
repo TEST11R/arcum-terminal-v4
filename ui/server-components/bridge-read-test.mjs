@@ -100,4 +100,8 @@ assert.match(document.getElementById('workspace-tab-note').textContent,/File Man
 assert.equal(document.getElementById('file-manager').hidden,true);
 vm.runInContext("setTab('overview')",ctx);
 assert.equal(document.getElementById('workspace-tab-note').dataset.inventoryModule,undefined);
+const mapping=JSON.parse(await readFile(new URL('../../docs/reference/inventory-mapping.json',import.meta.url),'utf8'));
+const implemented=mapping.inventory_modules['server/1'].filter(module=>module.status!=='reserved');
+const runtimeModules=JSON.parse(vm.runInContext("JSON.stringify(modulesFor(a).map(({label,...module})=>module))",ctx));
+assert.deepEqual(runtimeModules,implemented,'Keep the runtime and developer module mappings in sync');
 console.log('Inventory module mapping and authorization display checks passed.');
