@@ -131,6 +131,21 @@
       "environment": "local sandbox, Node 22 or later",
       "source_base": "d3e2b25a6dbe11a51ef3b2af130595f8ad350ad6",
       "source_revision": "dcb06da8a3bc8e9d0ffa97050cb22d98e18f7c61"
+    },
+    {
+      "id": "T4-E03",
+      "work": "Native identity compatibility adapter accepts one exact nonzero 32-byte account credential; session and membership authorization remain separate",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "native_identity_uses_one_exact_nonzero_account_token"
+      ],
+      "status": "pending",
+      "environment": "isolated Linux sandbox or authorized Server Lab",
+      "source_base": "c557e0f9e40208309766cb5b0801ff43a45f4885"
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",

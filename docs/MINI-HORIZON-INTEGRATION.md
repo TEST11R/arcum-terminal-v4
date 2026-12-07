@@ -41,6 +41,8 @@ Workspace compilation does not qualify the HTTP File Manager, Mini Horizon runti
 
 ## Signed enrollment and telemetry compatibility
 
+The native Bridge session-file verifier implements the v1 `Identity` contract for fixed-size account credentials. Login, post-membership credential revalidation and authenticated requests use this adapter. A verified account remains separate from the current Ship membership and operation grants. The compatibility adapter retains native session-file authority while integration with independent Arcum Auth remains open under MH-02.
+
 The existing enrollment claim route uses the `arcum-infra::v1::Enrollment` contract with the native SSDB implementation. Request format, token spend, expiry, generation rotation, and error mapping stay on that implementation. The adapter introduces no second store or installer.
 
 Bridge reads device telemetry through `arcum-infra::v1::Telemetry` after the existing workspace authorization and revalidation. Its lookup requires the exact Ship, resource, connector and enrollment generation from the authorized workspace. The adapter only projects observations already accepted by the signed native ingest path. Unsupported or stale bindings yield no sample. Session, relay, and operation transport remain open Mini Horizon milestones.
