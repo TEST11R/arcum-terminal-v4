@@ -30,3 +30,10 @@ Terminal disconnect hardening: the browser packet adapter bounds outstanding sen
 Edit text and Delete file use separately authorized exact-content operations. Small plain private files only (2 KiB); stale content refuses mutation. No automatic retry or recursive deletion. These remain candidate tools until the runtime is qualified and mounted.
 
 After an acknowledged mutation, the File Manager clears stale entries and reports a failed refresh separately. No mutation is automatically repeated. The Chromium fixture exercises a successful create followed by an intentional listing failure.
+
+Run `node inventory-browser-test.mjs` with the existing pinned Chromium and
+Puppeteer dependencies to exercise the actual Bridge HTML in an isolated
+loopback fixture. It checks quick options, exact Server v1 module mapping,
+unsupported resource versions, missing File Manager authorization and the
+Servers filter. The fixture accepts only GET requests and does not qualify
+the native File Manager HTTP path or remote xterm.

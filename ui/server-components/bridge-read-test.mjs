@@ -105,3 +105,24 @@ const implemented=mapping.inventory_modules['server/1'].filter(module=>module.st
 const runtimeModules=JSON.parse(vm.runInContext("JSON.stringify(modulesFor(a).map(({label,...module})=>module))",ctx));
 assert.deepEqual(runtimeModules,implemented,'Keep the runtime and developer module mappings in sync');
 console.log('Inventory module mapping and authorization display checks passed.');
+
+// A newer Server schema is still Inventory, but must not inherit v1 module tabs.
+const unsupported={...a,id:'future-server',resource_type:{id:'server',version:2},ship_id:'ship'};
+ctx.unsupported=unsupported;
+vm.runInContext("inventoryData={resources:[a,unsupported],relations:[]};workspaceData={resource:a,tools:[],file_manager:false};setTab('files')",ctx);
+assert.equal(document.getElementById('workspace-tab-note').dataset.inventoryModule,'server.file-manager');
+fetcher=stalled;
+const pendingUnsupported=ctx.workspace(unsupported,'files');
+assert.equal(document.getElementById('server-tabs').hidden,true);
+assert.equal(document.getElementById('workspace-tab-note').dataset.inventoryModule,undefined);
+assert.equal(document.getElementById('file-manager').hidden,true);
+fetcher=async()=>({ok:true,json:async()=>({resource:unsupported,tools:[],file_manager:false,mode:'ready',origin:'fixture',visibility_expires:Math.floor(Date.now()/1000)+60})});
+await ctx.workspace(unsupported,'terminal');
+await pendingUnsupported;
+assert.equal(document.getElementById('server-tabs').hidden,true);
+assert.equal(document.getElementById('workspace-tab-note').dataset.inventoryModule,undefined);
+ctx.setTab('files');
+assert.equal(document.getElementById('file-manager').hidden,true);
+assert.equal(document.getElementById('workspace-tab-note').dataset.inventoryModule,undefined);
+ctx.clearWork();
+console.log('Unsupported resource versions cannot inherit Server v1 module tabs or stale module metadata.');
