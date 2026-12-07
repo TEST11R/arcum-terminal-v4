@@ -100,3 +100,7 @@ prepare/sign/admit path. Its workspace check was stopped during dependency
 compilation under Server Lab resource pressure; canonical manifests were
 restored. That uncompiled candidate is not published or qualified, and the
 latest native HTTP 403 remains open.
+
+### M14 parallel implementation checkpoint (2026-12-07)
+
+Mini Horizon `development/m14-multi-mcp` at `3a35a457c5da72d5cb0d6c17aedf87fe1611e9f3` adds a laboratory connector lifecycle registry and candidate AMF descriptor/protocol-view adapter. M14-A passed eight focused lifecycle regressions and 37 reduced composition unit tests; these counts overlap. M14-B prepared calls are inert and session/revision-bound, not grants or a remote transport. No Terminal production dependency, authenticated remote gateway, native persistence or execution integration is qualified. This reference is a handoff, not a pin change in production Cargo manifests. Retain all existing gates and upstream AMF/ANP/ZERO authority boundaries.

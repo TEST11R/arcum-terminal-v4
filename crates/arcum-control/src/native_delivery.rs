@@ -46,6 +46,11 @@ pub enum DeliveryError {
     Unconfirmed,
     Commit(StoreError),
 }
+impl From<StoreError> for DeliveryError {
+    fn from(error: StoreError) -> Self {
+        Self::Claim(error)
+    }
+}
 pub struct DeliveredRead {
     pub job: Job,
     /// Ephemeral bytes: caller must enforce output visibility before delivery.
