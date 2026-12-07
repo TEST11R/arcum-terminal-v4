@@ -147,6 +147,14 @@
       "environment": "isolated Linux sandbox or authorized Server Lab",
       "source_base": "c557e0f9e40208309766cb5b0801ff43a45f4885",
       "source_revision": "056fa4cfd52b4c3ceace7d3c2002b538c27de15a"
+    },
+    {
+      "id": "T4-F01",
+      "work": "Hold four authorized file workers open in a disposable Bridge fixture, expect HTTP 503 for a fifth without a native admission, disconnect a client and verify capacity stays held until the native worker finishes",
+      "requires": "Extend the isolated native File Manager integration fixture with a controllable provisioned runtime",
+      "source_base": "626d759287b035f61ac67c8484393388de67fc5c",
+      "status": "pending",
+      "environment": "isolated Linux sandbox"
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",

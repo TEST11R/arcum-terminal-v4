@@ -446,3 +446,5 @@ The Server File Manager browser panel pauses after five minutes without keyboard
 The Inventory resource inspector can refresh the signed-in member’s existing operation history without reloading the Ship. A newer refresh cancels the preceding request, and a failed refresh leaves the prior rows visible with an error. This view shows the member’s own native job summaries for the selected resource.
 
 The native infrastructure boundary lives in `arcum-infra::v1`. Bridge explicitly selects its existing File Manager provider behind the V4 compatibility adapter. The [Mini Horizon integration register](MINI-HORIZON-INTEGRATION.md) identifies the upstream inspection pins and outstanding qualification.
+
+The native Bridge File Manager listener admits up to four simultaneous native operations. When all four are in progress, additional requests receive HTTP 503 before native processing starts. A worker retains its slot until it finishes, including after an HTTP disconnect.

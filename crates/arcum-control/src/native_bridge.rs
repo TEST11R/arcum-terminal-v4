@@ -62,7 +62,10 @@ pub struct BridgeCatalog {
 struct FileAccess {
     runtime: arcum_infra::Compatibility<Arc<dyn crate::native_files::FileRuntime>>,
     origin: String,
+    slots: Arc<tokio::sync::Semaphore>,
 }
+
+const FILE_OPERATION_SLOTS: usize = 4;
 
 pub struct NativeBridge {
     registry: ShipRuntimeRegistry,
@@ -121,7 +124,11 @@ impl NativeBridge {
             runtime,
         )
         .map_err(|_| std::io::ErrorKind::Unsupported)?;
-        self.files = Some(FileAccess { runtime, origin });
+        self.files = Some(FileAccess {
+            runtime,
+            origin,
+            slots: Arc::new(tokio::sync::Semaphore::new(FILE_OPERATION_SLOTS)),
+        });
         Ok(self)
     }
     fn catalog(&self) -> Catalog<'_> {
@@ -634,8 +641,13 @@ async fn files(
     if !same_file_origin(&headers, &mount.origin) {
         return Err(StatusCode::FORBIDDEN);
     }
+    let permit = Arc::clone(&mount.slots)
+        .try_acquire_owned()
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let rt = mount.runtime.provider().clone();
     let result = tokio::task::spawn_blocking(move || {
+        // Keep the slot until native processing ends, even if HTTP disconnects.
+        let _permit = permit;
         let n = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
         if n >= a.expires {
             return Err(StatusCode::UNAUTHORIZED);

@@ -115,3 +115,5 @@ The Bridge now expires its signed observation display at the earliest of sample 
 Bulk UI verification: exact product blobs from 6ef47b8 passed the complete Bridge read/VM test (six reported regression groups). A new disposable Chromium scenario loaded a signed observation, advanced browser time by 121 seconds and proved that the observation was cleared and no additional native request was emitted. Both Chromium runs exited 0; the latter includes the regression committed with this checkpoint. Node syntax check passed. Native execution, storage and deployment gates are unchanged.
 
 The next File Manager batch adds a bounded browser request, restores the idle timer after a timeout, and rechecks account and visibility expiry after opening a native channel. Regression and native qualification checks remain in the bulk queue.
+
+The local File Manager listener now bounds concurrent native file operations to four. The pending queue tracks saturation and client-disconnect qualification.

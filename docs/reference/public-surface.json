@@ -532,6 +532,7 @@
     "file_manager_candidate": {
       "browser_idle_seconds": 300,
       "browser_request_timeout_seconds": 90,
+      "concurrent_native_operations_per_listener": 4,
       "browser_reopen_refreshes_workspace": true,
       "route": "POST /v4/ship/files",
       "asset": "GET /v4/server-files.js",
