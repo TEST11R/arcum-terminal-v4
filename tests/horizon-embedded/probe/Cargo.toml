@@ -1,0 +1,13 @@
+[package]
+name = "terminal-embedded-horizon-probe"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+mh-sdk.workspace = true
+mh-contracts.workspace = true
+mh-relay.workspace = true
+mh-session.workspace = true
+mh-central.workspace = true
+arcum-infra.workspace = true

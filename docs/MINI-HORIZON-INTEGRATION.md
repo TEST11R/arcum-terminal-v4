@@ -62,3 +62,41 @@ The existing File Manager path now selects the member and workspace together on 
 The locked offline workspace check and 57 default control tests passed (two ignored). The regression covers exact tool and operation matching, deadline rejection, and connector substitution. The native HTTP qualification run is tracked in Server Lab under `/mnt/arcum-lab/arcum-infra-http.gldKcU/output-native-http.log`. The previously observed HTTP 503 remains an open release gate. No binary was promoted.
 
 The standalone retest of the built native HTTP fixture reached the worker and returned **HTTP 403** on the authenticated typed file request after 89.62 seconds. The combined build-and-test shell had ended before its first fixture produced a verdict. The completed standalone test log is `output-native-http-retry.log`. The canonical manifests were restored and the documentation guard passed. This result keeps native HTTP File Manager qualification open independently of the endpoint hardening.
+
+### Standalone embedded SDK composition probe
+
+Mini Horizon is intended to support an embedded local runtime per application;
+Central Horizon is optional for standalone routing and required only where the
+operation explicitly depends on federated policy. This does not waive Terminal
+Ship authority, AMF destination Guard, ZERO or ANP qualification.
+
+The isolated composition fixture in `tests/horizon-embedded` uses the eleven
+crates in the SDK dependency closure from Mini Horizon
+`cfbad5e10c7d11fd76cd066be84399ae1c7bc3d3` and the actual Terminal
+`arcum-infra` crate. All 22 upstream manifest/source Git blob hashes were
+verified before compilation. The fixture workspace is deliberately smaller
+than the upstream workspace: it excludes AMF, laboratory peer processes and
+external transport dependencies. It introduces no dependency on Mini Horizon
+in the production Terminal workspace.
+
+Run `sh scripts/test-embedded-horizon.sh VERIFIED_MINI_HORIZON_SOURCE FRESH_ABSOLUTE_LAB_DIR`
+with Rust/Cargo 1.89 or later. The helper refuses an existing lab directory,
+checks the pinned upstream blob hashes and stages a locked offline test
+workspace without touching an installed service. Its layout was exercised
+directly on Server Lab; shell syntax and source pin checks also passed.
+
+Server Lab `/data/arcum-lab/mini-horizon-embedded.llvqvb/test.log` records
+29 passing tests, zero failures and exit 0. Two new cross-crate tests exercise
+the actual embedded SDK with Central Horizon disconnected, route metadata
+isolation, generation rejection, and refusal to activate the unqualified
+Mini Horizon provider in Terminal. No real socket, remote command, live
+SSDB/AMF Guard, ZERO permit, hybrid profile, two-host or production
+qualification was performed. MH-02 through MH-06 remain open.
+
+The separate File Manager candidate at
+`/data/arcum-lab/arcum-native-admission.IznUKv/source` retains the prior
+same-snapshot optimizations and experiments with a single fenced member
+prepare/sign/admit path. Its workspace check was stopped during dependency
+compilation under Server Lab resource pressure; canonical manifests were
+restored. That uncompiled candidate is not published or qualified, and the
+latest native HTTP 403 remains open.
