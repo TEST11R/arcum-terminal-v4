@@ -104,5 +104,28 @@
       "status": "blocked",
       "requires": "Native HTTP admission and independent transport qualification, actual AMF/Auth/ANP/ZERO wiring, installer qualification; not completed in this candidate."
     }
-  ]
+  ],
+  "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",
+  "attempts": [
+    {
+      "ids": [
+        "T4-B01"
+      ],
+      "command": [
+        "cargo",
+        "check",
+        "--offline",
+        "--locked",
+        "--workspace"
+      ],
+      "scope": "Isolated VPS candidate with pinned local libssdb substituted for git fetch.",
+      "exit": 124,
+      "result": "Timed out compiling proc-macro2 after cache lock wait; canonical manifest and lock restored byte-for-byte.",
+      "log": "/data/arcum-lab/arcum-native-admission.IznUKv/bulk-check.log"
+    }
+  ],
+  "local_environment": {
+    "sandbox": "Python/Node available; Rust and GitHub DNS unavailable.",
+    "queue_validator": "Six local Python unit tests passed; not product qualification."
+  }
 }
