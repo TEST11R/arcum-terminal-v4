@@ -89,3 +89,15 @@ await ctx.refreshJobs(true);
 assert.match(document.getElementById('resource-jobs-state').textContent,/temporarily unavailable/);
 assert.equal(document.getElementById('resource-jobs').children.length,1);
 console.log('Resource operation history refresh checks passed.');
+
+assert.equal(vm.runInContext("moduleFor(a,'files').id",ctx),'server.file-manager');
+assert.equal(vm.runInContext("moduleFor(a,'terminal').id",ctx),'server.xterm');
+assert.equal(vm.runInContext("moduleFor({...a,resource_type:{id:'server',version:2}},'files')",ctx),undefined);
+assert.equal(vm.runInContext("moduleFor({...a,resource_type:{id:'storage',version:1}},'files')",ctx),undefined);
+vm.runInContext("workspaceData={resource:a,tools:[],file_manager:false};setTab('files')",ctx);
+assert.equal(document.getElementById('workspace-tab-note').dataset.inventoryModule,'server.file-manager');
+assert.match(document.getElementById('workspace-tab-note').textContent,/File Manager is unavailable/);
+assert.equal(document.getElementById('file-manager').hidden,true);
+vm.runInContext("setTab('overview')",ctx);
+assert.equal(document.getElementById('workspace-tab-note').dataset.inventoryModule,undefined);
+console.log('Inventory module mapping and authorization display checks passed.');

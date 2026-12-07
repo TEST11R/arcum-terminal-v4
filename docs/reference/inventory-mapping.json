@@ -1318,5 +1318,53 @@
       "Disputes",
       "Audit"
     ]
+  },
+  "inventory_modules": {
+    "server/1": [
+      {
+        "id": "server.monitoring",
+        "tab": "monitoring",
+        "operations": [
+          "HostFacts",
+          "ServerMetrics",
+          "ServerDescribe"
+        ]
+      },
+      {
+        "id": "server.file-manager",
+        "tab": "files",
+        "operations": [
+          "FileRead",
+          "FileStat",
+          "DirectoryList",
+          "FileCreate",
+          "DirectoryCreate",
+          "FileMove",
+          "FileReplace",
+          "FileRemove"
+        ]
+      },
+      {
+        "id": "server.xterm",
+        "tab": "terminal",
+        "operations": []
+      },
+      {
+        "id": "server.services",
+        "tab": "services",
+        "operations": [
+          "ServiceStatus"
+        ]
+      },
+      {
+        "id": "server.connection",
+        "tab": "connection",
+        "operations": []
+      },
+      {
+        "id": "server.quick-code",
+        "status": "reserved"
+      }
+    ]
   }
 }
