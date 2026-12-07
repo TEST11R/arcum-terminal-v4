@@ -97,3 +97,5 @@ The Inventory resource inspector can refresh the signed-in member’s existing o
 Mini Horizon integration begins with the native `arcum-infra::v1` contracts and explicit V4 File Manager provider selection. The separate [integration register](../docs/MINI-HORIZON-INTEGRATION.md) records reviewed source revisions and the new milestones. The canonical Terminal acceptance gates remain in force.
 
 The next Mini Horizon compatibility batch routes the existing signed enrollment claim and authorized workspace telemetry read through the v1 infrastructure contracts. Native SSDB still verifies the one-time claim and signed observations. Bridge requires the exact currently authorized device and generation before displaying telemetry. No remote transport was activated.
+
+The native File Manager compatibility path uses one fenced lookup for the member and workspace at each boundary. It verifies the original resource, connector, generation, tool version and authority again after execution, including expiry elapsed during the final lookup, before returning file bytes.

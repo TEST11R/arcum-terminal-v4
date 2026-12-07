@@ -85,9 +85,23 @@ impl ShipRuntimeRegistry {
         id: Uuid,
         now: u64,
     ) -> Result<Workspace, StoreError> {
+        self.workspace_with_member(user, catalog, visibility, id, now)
+            .map(|(_, workspace)| workspace)
+    }
+
+    /// Use the same rechecked native fence for the actor and the workspace.
+    pub fn workspace_with_member(
+        &self,
+        user: Uuid,
+        catalog: &Catalog<'_>,
+        visibility: Uuid,
+        id: Uuid,
+        now: u64,
+    ) -> Result<(ShipContext, Workspace), StoreError> {
         let snap = self.reader().snapshot(self.reader().scope)?;
         let ctx = snap.domain.select(user).map_err(|_| StoreError::Denied)?;
-        self.workspace_at(&snap, &ctx, catalog, visibility, id, now)
+        let workspace = self.workspace_at(&snap, &ctx, catalog, visibility, id, now)?;
+        Ok((ctx, workspace))
     }
 
     fn workspace_at(

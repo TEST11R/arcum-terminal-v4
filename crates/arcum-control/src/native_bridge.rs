@@ -591,6 +591,38 @@ fn same_file_origin(headers: &HeaderMap, expected: &str) -> bool {
     origins.next().and_then(|v| v.to_str().ok()) == Some(expected) && origins.next().is_none()
 }
 
+fn file_device(
+    workspace: &arcum_store::ship_authority::workspace::Workspace,
+) -> Option<(Uuid, u64)> {
+    let server = workspace.server.as_ref()?;
+    Some((server.connector?, server.generation?))
+}
+
+fn file_tool_version(
+    workspace: &arcum_store::ship_authority::workspace::Workspace,
+    request: &FileBody,
+    checked: u64,
+) -> Option<u64> {
+    use arcum_store::ship_authority::workspace::Availability;
+    if checked >= workspace.visibility_expires
+        || workspace
+            .server
+            .as_ref()
+            .and_then(|server| server.expires_at)
+            .is_some_and(|expires| checked >= expires)
+    {
+        return None;
+    }
+    workspace.tools.iter().find_map(|tool| {
+        (tool.id == request.tool
+            && tool.operation == request.operation.kind()
+            && tool.grants.contains(&request.grant)
+            && matches!(tool.availability, Availability::Candidate)
+            && tool.valid_until.is_some_and(|expires| checked < expires))
+        .then_some(tool.version)
+    })
+}
+
 async fn files(
     State(s): State<Arc<NativeBridge>>,
     auth: Option<Extension<VerifiedAccount>>,
@@ -604,26 +636,20 @@ async fn files(
     }
     let rt = mount.runtime.provider().clone();
     let result = tokio::task::spawn_blocking(move || {
-        let ctx = s.registry.select_member(a.user).map_err(status)?;
         let n = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
         if n >= a.expires {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        let v = s
+        let (ctx, v) = s
             .registry
-            .workspace(&ctx, &s.catalog(), q.visibility, q.resource, n)
+            .workspace_with_member(a.user, &s.catalog(), q.visibility, q.resource, n)
             .map_err(status)?;
-        if !v.tools.iter().any(|t| {
-            t.id == q.tool
-                && t.operation == q.operation.kind()
-                && t.grants.contains(&q.grant)
-                && matches!(
-                    t.availability,
-                    arcum_store::ship_authority::workspace::Availability::Candidate
-                )
-        }) {
-            return Err(StatusCode::FORBIDDEN);
+        let checked = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        if checked >= a.expires {
+            return Err(StatusCode::UNAUTHORIZED);
         }
+        let version = file_tool_version(&v, &q, checked).ok_or(StatusCode::FORBIDDEN)?;
+        let device = file_device(&v).ok_or(StatusCode::FORBIDDEN)?;
         let out = crate::native_files::execute(
             rt.as_ref(),
             &s.registry,
@@ -648,22 +674,18 @@ async fn files(
         if end >= a.expires {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        let current = s.registry.select_member(a.user).map_err(status)?;
-        let after = s
+        let (current, after) = s
             .registry
-            .workspace(&current, &s.catalog(), q.visibility, q.resource, end)
+            .workspace_with_member(a.user, &s.catalog(), q.visibility, q.resource, end)
             .map_err(status)?;
-        if after.resource != v.resource
-            || after.server.as_ref().and_then(|x| x.generation)
-                != v.server.as_ref().and_then(|x| x.generation)
-            || !after.tools.iter().any(|t| {
-                t.id == q.tool
-                    && t.grants.contains(&q.grant)
-                    && matches!(
-                        t.availability,
-                        arcum_store::ship_authority::workspace::Availability::Candidate
-                    )
-            })
+        let checked = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        if checked >= a.expires {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        if current != ctx
+            || after.resource != v.resource
+            || file_device(&after) != Some(device)
+            || file_tool_version(&after, &q, checked) != Some(version)
         {
             return Err(StatusCode::CONFLICT);
         }
@@ -699,4 +721,81 @@ fn file_runtime_origin_is_exact_and_single() {
         HeaderValue::from_static("https://lab.example:8443"),
     );
     assert!(!same_file_origin(&hs, expected));
+}
+
+#[cfg(test)]
+#[test]
+fn file_output_requires_current_exact_tool_and_device() {
+    use arcum_domain::{
+        execution_authority::Capability,
+        inventory::{InventoryResource, ResourceType},
+        typed_read::{ReadKind, ReadRequest},
+    };
+    use arcum_store::ship_authority::{
+        server::ServerView,
+        workspace::{Availability, ToolView, Workspace},
+    };
+
+    let mut request = FileBody {
+        resource: Uuid::new_v4(),
+        visibility: Uuid::new_v4(),
+        tool: Uuid::new_v4(),
+        grant: Uuid::new_v4(),
+        operation: ReadRequest::DirectoryList {
+            path: None,
+            max_entries: 8,
+        },
+        payload: Vec::new(),
+    };
+    let connector = Uuid::new_v4();
+    let mut view = Workspace {
+        resource: InventoryResource {
+            id: request.resource,
+            ship_id: Uuid::new_v4(),
+            resource_type: ResourceType {
+                id: "server".into(),
+                version: 1,
+            },
+            name: "fixture".into(),
+            revision: 1,
+        },
+        fence: 4,
+        origin: "brought_in",
+        mode: "ready",
+        visibility_expires: 200,
+        tools: vec![ToolView {
+            id: request.tool,
+            version: 2,
+            operation: ReadKind::DirectoryList,
+            capability: Capability::FilesRead,
+            grants: vec![request.grant],
+            availability: Availability::Candidate,
+            valid_until: Some(190),
+        }],
+        server: Some(ServerView {
+            enrollment: "enrolled",
+            binding: "bound",
+            generation: Some(7),
+            connector: Some(connector),
+            expires_at: Some(210),
+            capabilities: Vec::new(),
+            details: None,
+            signal: "fixture",
+        }),
+    };
+    assert_eq!(file_device(&view), Some((connector, 7)));
+    assert_eq!(file_tool_version(&view, &request, 189), Some(2));
+    assert_eq!(file_tool_version(&view, &request, 190), None);
+    request.operation = ReadRequest::FileStat {
+        path: "fixture".into(),
+    };
+    assert_eq!(file_tool_version(&view, &request, 189), None);
+    request.operation = ReadRequest::DirectoryList {
+        path: None,
+        max_entries: 8,
+    };
+    view.server.as_mut().unwrap().expires_at = Some(189);
+    assert_eq!(file_tool_version(&view, &request, 189), None);
+    view.server.as_mut().unwrap().connector = Some(Uuid::new_v4());
+    assert_ne!(file_device(&view), Some((connector, 7)));
 }
