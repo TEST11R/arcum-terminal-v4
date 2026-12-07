@@ -145,7 +145,8 @@
       ],
       "status": "pending",
       "environment": "isolated Linux sandbox or authorized Server Lab",
-      "source_base": "c557e0f9e40208309766cb5b0801ff43a45f4885"
+      "source_base": "c557e0f9e40208309766cb5b0801ff43a45f4885",
+      "source_revision": "056fa4cfd52b4c3ceace7d3c2002b538c27de15a"
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",
@@ -261,6 +262,77 @@
       "exit": 0,
       "log": "/workspace/scratch/arcum-terminal-v4-bulk-build.log",
       "log_sha256": "2ca93e727101129e59641951d5a023acacb2eeede2772b9bf00d00bc6ff62db4"
+    },
+    {
+      "ids": [
+        "T4-E03"
+      ],
+      "source_revision": "056fa4cfd52b4c3ceace7d3c2002b538c27de15a",
+      "environment": "Local Linux sandbox, Rust 1.89.0",
+      "scope": "Workspace build validation only. Qualification suites pending.",
+      "command": [
+        "cargo",
+        "+1.89.0",
+        "--config",
+        "/workspace/scratch/arcum-terminal-v4-verified-source.toml",
+        "check",
+        "--locked",
+        "--offline",
+        "--workspace",
+        "--all-targets",
+        "--features",
+        "arcum-control/live,arcum-connector/live,arcum-store/live"
+      ],
+      "exit": 0,
+      "log": "/workspace/scratch/arcum-terminal-v4-identity-check.log",
+      "log_sha256": "7c3690d96b846ecff2394289ea76de6a8c2653a63570fc9a0e2ef5841c403403"
+    },
+    {
+      "ids": [
+        "T4-E03"
+      ],
+      "source_revision": "056fa4cfd52b4c3ceace7d3c2002b538c27de15a",
+      "environment": "Local Linux sandbox, Rust 1.89.0",
+      "scope": "Workspace build validation only. Qualification suites pending.",
+      "command": [
+        "cargo",
+        "+1.89.0",
+        "--config",
+        "/workspace/scratch/arcum-terminal-v4-verified-source.toml",
+        "build",
+        "--locked",
+        "--offline",
+        "--workspace"
+      ],
+      "exit": 0,
+      "log": "/workspace/scratch/arcum-terminal-v4-identity-build.log",
+      "log_sha256": "0ddd46c2da207ed004b6f505b0b9b660b13767df6a0aa54f08d57b2066ed2319"
+    },
+    {
+      "ids": [
+        "T4-B02",
+        "T4-B03"
+      ],
+      "source_revision": "c2715349e4b3fdcfb517e6e86fd7510bdac91742",
+      "environment": "Local Linux sandbox, Rust 1.89.0",
+      "scope": "Disposable prerequisite binary from GitHub blobs checked against the pinned SSDB tree. No native service or test was run.",
+      "command": [
+        "cargo",
+        "+1.89.0",
+        "build",
+        "--locked",
+        "--offline",
+        "--release",
+        "-p",
+        "ssdb-reception",
+        "--bin",
+        "ssdb"
+      ],
+      "exit": 0,
+      "log": "/workspace/scratch/ssdb-grid-native-build-retry.log",
+      "log_sha256": "ec4bb4381f88590d40cfeb395fd57142fce41ba0b96fa31f4a60b3fdaa34570c",
+      "binary": "/workspace/scratch/ssdb-grid/target/release/ssdb",
+      "binary_sha256": "f29a7b59c281a2c131a9c494d6b61e2bc0901462f65c51cf17c7b484ffd58a36"
     }
   ],
   "local_environment": {
