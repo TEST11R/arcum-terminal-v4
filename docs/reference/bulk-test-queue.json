@@ -170,7 +170,8 @@
       "work": "Qualify the browser copy picker by toolbar and context click, destination lookup failure, expired grant, cancellation, stale tab, confirmed byte count, and timeout without auto-replay",
       "status": "pending",
       "environment": "isolated Chromium Bridge fixture",
-      "requires": "Extend the browser fixture with two visible file-enabled resources and signed native read/create operations"
+      "requires": "Extend the browser fixture with two visible file-enabled resources and signed native read/create operations",
+      "source_revision": "5dde18479f29b305065db1c7fc42d82aa1f2de49"
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",
@@ -443,6 +444,26 @@
       "exit": 0,
       "log": "/workspace/scratch/arcum-terminal-v4-copy-build.log",
       "log_sha256": "aeb0156adc538f8c402a3483ac18aeb974cfb950bd597b9307a62c20fdb97c5a"
+    },
+    {
+      "ids": [
+        "T4-G02"
+      ],
+      "source_revision": "5dde18479f29b305065db1c7fc42d82aa1f2de49",
+      "scope": "Locked local build and static checks. Browser qualification remains pending.",
+      "command": [
+        "cargo",
+        "+1.89.0",
+        "--config",
+        "/workspace/scratch/arcum-terminal-v4-verified-source.toml",
+        "build",
+        "--locked",
+        "--offline",
+        "--workspace"
+      ],
+      "exit": 0,
+      "log": "/workspace/scratch/arcum-terminal-v4-copy-picker-build.log",
+      "log_sha256": "392916efb8311a56549840d7002bfbc1b0fb81ae4d2980132263f145f6b43fb6"
     }
   ],
   "local_environment": {
