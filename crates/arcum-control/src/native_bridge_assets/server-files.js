@@ -13,10 +13,34 @@
   const toolFor=(v,kind)=>v.tools.find(t=>t.operation===kind&&t.availability==='candidate'&&t.grants.length>0);
   function decode(bytes){if(!Array.isArray(bytes)||bytes.some(b=>!Number.isInteger(b)||b<0||b>255))throw Error('Invalid file response');return Uint8Array.from(bytes);}
   const json=bytes=>JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
-  function mount(host,view,visibility){
+  const IDLE_MS=5*60*1000;
+  const activityEvents=['click','keydown','input'];
+  function mount(host,view,visibility,reopen){
     host.replaceChildren();
     let path='',active=true,busy=false,serial=0,selected=null,selectedBytes=null,selectedText=null;
     const abort=new AbortController(), buttons=[];
+    let idleTimer;
+    function armIdle(){
+      clearTimeout(idleTimer);
+      if(active&&!busy)idleTimer=setTimeout(pause,IDLE_MS);
+    }
+    function dispose(){
+      if(!active)return;
+      active=false;serial++;clearTimeout(idleTimer);abort.abort();
+      selected=null;selectedBytes=null;selectedText=null;
+      list.replaceChildren();preview.replaceChildren();
+      for(const event of activityEvents)host.removeEventListener(event,armIdle,true);
+    }
+    function pause(){
+      dispose();
+      const status=make('p','File Manager paused after inactivity.');
+      status.setAttribute('role','status');
+      const resume=make('button','Reopen File Manager');resume.type='button';
+      resume.addEventListener('click',reopen,{once:true,signal:panel.signal});
+      host.replaceChildren(status,resume);
+    }
+    const panel=new AbortController();
+    for(const event of activityEvents)host.addEventListener(event,armIdle,true);
     const title=make('h2','File Manager'),crumb=make('div','/','fm-path'),message=make('p','','fm-status');
     message.setAttribute('role','status');
     const bar=make('div',undefined,'fm-toolbar'),list=make('div',undefined,'fm-list'),preview=make('div',undefined,'fm-preview');
@@ -44,7 +68,7 @@
       if(!res.ok)throw Error(res.status===401?'Session expired':res.status===403?'Access denied':res.status===409?'Authority changed; reselect server':'Server operation unavailable or unconfirmed. No automatic retry.');
       return decode((await res.json()).bytes);
     }
-    async function run(fn){if(busy||!active)return;busy=true;update();message.textContent='Working…';const seq=++serial;try{await fn(seq);}catch(e){if(active&&seq===serial)message.textContent=e.message;}finally{if(active){busy=false;update();}}}
+    async function run(fn){if(busy||!active)return;busy=true;clearTimeout(idleTimer);update();message.textContent='Working…';const seq=++serial;try{await fn(seq);}catch(e){if(active&&seq===serial)message.textContent=e.message;}finally{if(active){busy=false;update();armIdle();}}}
     function render(data){
       list.replaceChildren();preview.replaceChildren();selected=null;selectedBytes=null;selectedText=null;
       if(!Array.isArray(data.entries))throw Error('Server returned no typed directory entries');
@@ -126,8 +150,8 @@
       if(busy)return;preview.replaceChildren();const form=make('form',undefined,'fm-create'),name=make('input'),text=make('textarea'),submit=make('button','Create'),cancel=button('Cancel',()=>preview.replaceChildren());name.required=true;name.maxLength=255;name.placeholder=kind==='directory'?'Folder name':'File name';name.setAttribute('aria-label',name.placeholder);text.placeholder='Initial file content';text.setAttribute('aria-label','Initial file content');submit.type='submit';form.append(name);if(kind==='file')form.append(text);form.append(submit,cancel);preview.append(form);name.focus();
       form.addEventListener('submit',async e=>{e.preventDefault();try{const p=join(path,name.value);if(kind==='file')await createBytes(p,new TextEncoder().encode(text.value));else await run(async seq=>{await request('DirectoryCreate',{operation:'directory_create',path:p});await mutationDone(seq,'Directory created.');});}catch(err){message.textContent=err.message;}});
     }
-    update();if(toolFor(view,'DirectoryList'))load('');else message.textContent='Directory browsing is not authorized.';
-    return ()=>{active=false;serial++;abort.abort();host.replaceChildren();};
+    update();armIdle();if(toolFor(view,'DirectoryList'))load('');else message.textContent='Directory browsing is not authorized.';
+    return ()=>{panel.abort();dispose();host.replaceChildren();};
   }
   global.ArcumFiles={mount,join,parent,toolFor,decode};
 })(globalThis);

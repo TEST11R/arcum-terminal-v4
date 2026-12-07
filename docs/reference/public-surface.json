@@ -529,6 +529,8 @@
     "deployed": true,
     "passive_observations": "signed current generation verified under one native Ship fence; volatile, 120 second freshness; no command dispatch",
     "file_manager_candidate": {
+      "browser_idle_seconds": 300,
+      "browser_reopen_refreshes_workspace": true,
       "route": "POST /v4/ship/files",
       "asset": "GET /v4/server-files.js",
       "workspace_field": "file_manager: bool; true only with qualified runtime and candidate tools",
