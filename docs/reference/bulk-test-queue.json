@@ -1,0 +1,108 @@
+{
+  "schema": 1,
+  "baseline": "1e9bc1e683ba9ab382af4148e03e5825ff118d9c",
+  "batch": "T4-BULK-ADMISSION",
+  "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
+  "pending": [
+    {
+      "id": "T4-B01",
+      "work": "workspace type check",
+      "command": [
+        "cargo",
+        "check",
+        "--workspace",
+        "--locked"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "T4-B02",
+      "work": "native signer refusal, exact admission, claim and cancellation",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-store",
+        "--test",
+        "mapper_live",
+        "native_current_claimed_file_authority",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "status": "pending",
+      "requires": "ARCUM_SSDB_BIN and ARCUM_MAP_LAB set to an isolated native engine and disposable storage."
+    },
+    {
+      "id": "T4-B03",
+      "work": "native File Manager HTTP and browser flow (prior 403)",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-connector",
+        "--test",
+        "native_file_fast_browser_flow",
+        "native_disposable_file_flow",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "status": "pending",
+      "requires": "Run as non-root in a disposable lab. ARCUM_SSDB_BIN, ARCUM_MAP_LAB, ARCUM_FILE_HTTP_CONFIG and browser fixture variables set; absence of HTTP config does not qualify the HTTP path."
+    },
+    {
+      "id": "T4-B04",
+      "work": "full workspace unit and native suite",
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--locked"
+      ],
+      "status": "pending",
+      "requires": "Isolated engine and test environment per developer reference."
+    },
+    {
+      "id": "T4-B05",
+      "work": "server UI helpers",
+      "command": [
+        "npm",
+        "--prefix",
+        "ui/server-components",
+        "test"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "T4-B06",
+      "work": "disposable Chromium server components",
+      "command": [
+        "npm",
+        "--prefix",
+        "ui/server-components",
+        "run",
+        "test:browser"
+      ],
+      "status": "pending",
+      "requires": "Pinned dependencies and laboratory browser configuration."
+    },
+    {
+      "id": "T4-B07",
+      "work": "documentation guard",
+      "command": [
+        "sh",
+        "scripts/verify-docs.sh"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "T4-B08",
+      "work": "real remote File Manager, xterm and MCP handover",
+      "status": "blocked",
+      "requires": "Native HTTP admission and independent transport qualification, actual AMF/Auth/ANP/ZERO wiring, installer qualification; not completed in this candidate."
+    }
+  ]
+}

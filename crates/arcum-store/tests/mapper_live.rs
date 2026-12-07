@@ -1392,17 +1392,25 @@ fn native_current_claimed_file_authority() {
             )
             .unwrap()
     };
-    let resolved = resolve();
-    let current = resolved.prepare_member(&ctx).unwrap();
-    let t = now();
-    let lease = Lease {
-        binding: current.binding,
-        nonce: uid(),
-        issued_at: t,
-        expires_at: current.valid_until.min(t + 90),
-    };
-    let sig = arcum_domain::sign_connector(&issuer_key, &lease.signing_bytes());
-    resolved.admit_member(&ctx, &lease, &sig).unwrap();
+    // Refusing to sign must not consume the job, nonce or concurrency slot.
+    let refused = resolve().admit_member_signed(&ctx, |_, _| Err::<(Lease, [u8; 64]), _>(StoreError::Denied));
+    assert!(matches!(refused, Err(StoreError::Denied)));
+    // The trusted signer receives the fresh fenced authority and clock, not
+    // a client-supplied binding or a timestamp from before native reads.
+    let (admitted, sig) = resolve()
+        .admit_member_signed(&ctx, |current, issued_at| {
+            let lease = Lease {
+                binding: current.binding.clone(),
+                nonce: uid(),
+                issued_at,
+                expires_at: current.valid_until.min(issued_at + 90),
+            };
+            let signature = arcum_domain::sign_connector(&issuer_key, &lease.signing_bytes());
+            Ok::<_, StoreError>((lease, signature))
+        })
+        .unwrap();
+    let lease = admitted.lease;
+    assert!(lease.issued_at <= now());
     let dispatch = resolve().claim_member(&ctx, uid(), &sig).unwrap();
     let checked = resolve()
         .authorize_claimed_member_read(&ctx, &dispatch, &sig)

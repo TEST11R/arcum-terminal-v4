@@ -337,15 +337,14 @@ impl ShipLeaseStore {
             return Err(StoreError::Denied);
         }
         let org = self.0.organization(snap, ctx, input.resources)?;
-        let (policy, policy_fence) =
-            super::operating_policy::ShipPolicyStore(self.reader().clone()).load(ctx)?;
-        let (generation, generation_fence) =
-            super::enrollment::ShipEnrollmentStore(self.reader().clone())
-                .current_generation(ctx, input.resource.id)?;
-        if policy_fence != snap.fence_version || generation_fence != snap.fence_version {
-            return Err(StoreError::Conflict);
-        }
-        let generation = generation.ok_or(StoreError::Denied)?;
+        // Preparation and claimed reads recheck this fence. Admission and
+        // dispatch commit against it. Read policy and generation on the same
+        // snapshot instead of rescanning membership for each lookup.
+        let policy = super::operating_policy::ShipPolicyStore(self.reader().clone())
+            .required_policy_at(snap)?;
+        let generation = super::enrollment::ShipEnrollmentStore(self.reader().clone())
+            .active_generation(snap, input.resource.id)?
+            .ok_or(StoreError::Denied)?;
         let c = input.connector;
         if generation.connector != c.id
             || generation.generation != c.generation
@@ -529,6 +528,39 @@ impl ShipLeaseStore {
         let resolved = self.resolve_member(&snap, ctx, input, None)?;
         self.admit(&snap, input, resolved, lease, signature)
     }
+    /// Trusted signer callback on the exact fenced member snapshot. Do not
+    /// use request-provided authority. No lease or slot is written until the
+    /// independently signed binding is verified and the native CAS succeeds.
+    pub(super) fn admit_member_signed<E: From<StoreError>>(
+        &self,
+        ctx: &ShipContext,
+        mut input: ExecutionInput<'_>,
+        sign: impl FnOnce(&CurrentAuthority, u64) -> Result<(Lease, [u8; 64]), E>,
+    ) -> Result<(Job, [u8; 64]), E> {
+        let snap = self.snap(input.expected_fence)?;
+        let resolved = self.resolve_member(&snap, ctx, &input, None)?;
+        self.rows().recheck(&snap)?;
+        let clock = || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .map_err(|_| StoreError::Denied)
+        };
+        let issued_at = clock()?;
+        if issued_at < input.now || issued_at >= resolved.current.valid_until {
+            return Err(StoreError::Denied.into());
+        }
+        let (lease, signature) = sign(&resolved.current, issued_at)?;
+        input.now = clock()?;
+        if input.now < issued_at || input.now - issued_at > 5 || lease.issued_at != issued_at {
+            return Err(StoreError::Denied.into());
+        }
+        // The exact signed lease is verified again at the current time.
+        // The same fence is required by the atomic nonce/job/slot commit.
+        let job = self.admit(&snap, &input, resolved, &lease, &signature)?;
+        Ok((job, signature))
+    }
+
     pub fn admit_mcp(
         &self,
         input: &ExecutionInput<'_>,

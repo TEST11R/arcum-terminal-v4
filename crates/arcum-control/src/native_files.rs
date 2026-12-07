@@ -127,31 +127,32 @@ pub fn execute(
     let resolved = registry
         .resolve_operation(ctx, catalog, &query)
         .map_err(DeliveryError::Claim)?;
-    let current = resolved.prepare_member(ctx).map_err(DeliveryError::Claim)?;
-    if current.issuer_public_key != c.issuer.public_key()
-        || current.issuer_public_key == c.dispatch.public_key()
-    {
-        return Err(DeliveryError::Signer);
-    }
-    let expires = current
-        .valid_until
-        .min(n.saturating_add(current.max_lease_seconds.min(30)))
-        .min(r.account_expires)
-        .min(r.visibility_expires);
-    if expires <= n || now()? >= expires {
-        return Err(DeliveryError::Clock);
-    }
-    let lease = Lease {
-        binding: current.binding.clone(),
-        nonce: Uuid::new_v4(),
-        issued_at: n,
-        expires_at: expires,
-    };
-    let sig = c.issuer.sign(&lease.signing_bytes())?;
-    verify_exact_lease(&lease, &sig, &current, now()?).map_err(|_| DeliveryError::Signer)?;
-    resolved
-        .admit_member(ctx, &lease, &sig)
-        .map_err(DeliveryError::Claim)?;
+    // Prepare and atomically admit on one fenced native snapshot. The
+    // lease clock starts after the authority read, not before it.
+    let (_, sig) = resolved.admit_member_signed(ctx, |current, issued_at| {
+        if current.issuer_public_key != c.issuer.public_key()
+            || current.issuer_public_key == c.dispatch.public_key()
+        {
+            return Err(DeliveryError::Signer);
+        }
+        let expires = current
+            .valid_until
+            .min(issued_at.saturating_add(current.max_lease_seconds.min(30)))
+            .min(r.account_expires)
+            .min(r.visibility_expires);
+        if expires <= issued_at || now()? >= expires {
+            return Err(DeliveryError::Clock);
+        }
+        let lease = Lease {
+            binding: current.binding.clone(),
+            nonce: Uuid::new_v4(),
+            issued_at,
+            expires_at: expires,
+        };
+        let sig = c.issuer.sign(&lease.signing_bytes())?;
+        verify_exact_lease(&lease, &sig, current, now()?).map_err(|_| DeliveryError::Signer)?;
+        Ok((lease, sig))
+    })?;
     // Admission changes the native fence. Re-resolve rather than reuse the
     // snapshot; failed/uncertain dispatch remains a native job, never retried.
     let fresh = registry
