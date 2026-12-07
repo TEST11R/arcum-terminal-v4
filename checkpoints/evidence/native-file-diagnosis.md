@@ -30,3 +30,9 @@ Server Lab logs are `native-batch-http.log`, `native-batch-token.log`, and `nati
 ## HTTP delivery clock rejection
 
 The instrumented native HTTP fixture on the shared-snapshot candidate logged the internal delivery error class `Clock` and returned HTTP 503. The fixture exited 101 after 146.13 seconds. This run classified the rejection but did not identify the specific clock check. The lab log is `native-http-class.log`. The temporary class logging was removed from the lab source after the run.
+
+## Refresh-before-signing candidate
+
+The isolated candidate refreshed the native operation before signing, so that refresh did not consume the signed lease lifetime. It kept the same expiry limits and exact admission checks. The pinned offline build passed, but the authenticated HTTP fixture still returned 503 and exited 101 after 163.68 seconds. This second run did not include the temporary error classification.
+
+The Server Lab logs are `native-sign-order-build.log` and `native-sign-order-http.log`. The candidate remains lab-only. No live or release binary was updated.
