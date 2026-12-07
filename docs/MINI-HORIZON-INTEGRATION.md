@@ -102,3 +102,7 @@ prepare/sign/admit path. Its workspace check was stopped during dependency
 compilation under Server Lab resource pressure; canonical manifests were
 restored. That uncompiled candidate is not published or qualified, and the
 latest native HTTP 403 remains open.
+
+### Observation freshness at publication
+
+The signed native observation compatibility path rechecks the 120-second age and five-second future-skew ceiling after its native authority lookup, immediately before publishing to the volatile cache. The same freshness predicate governs eviction and projection; CPU deltas require the same Ship as well as connector and generation. This does not weaken native signature or workspace authority and does not add a transport. Focused regression T4-P01 is queued for qualification.

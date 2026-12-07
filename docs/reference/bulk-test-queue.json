@@ -172,6 +172,22 @@
       "environment": "isolated Chromium Bridge fixture",
       "requires": "Extend the browser fixture with two visible file-enabled resources and signed native read/create operations",
       "source_revision": "5dde18479f29b305065db1c7fc42d82aa1f2de49"
+    },
+    {
+      "id": "T4-P01",
+      "work": "Reject observations that expire during native authority lookup; enforce the same age/skew at cache publication and projection; never compute CPU across Ships",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "native_observation::tests"
+      ],
+      "status": "pending",
+      "source_base": "3b1c30b96e0bcb7e16b361d1e9e32dd46e8b811b",
+      "environment": "isolated Linux native lab",
+      "requires": "Native delayed-verification end-to-end fixture remains separate"
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",

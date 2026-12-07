@@ -19,6 +19,15 @@ use std::{
 };
 use uuid::Uuid;
 
+const MAX_OBSERVATION_AGE: u64 = 120;
+const MAX_CLOCK_SKEW: u64 = 5;
+
+fn observation_is_current(observed_at: u64, as_of: u64) -> bool {
+    observed_at != 0
+        && observed_at <= as_of.saturating_add(MAX_CLOCK_SKEW)
+        && as_of.saturating_sub(observed_at) <= MAX_OBSERVATION_AGE
+}
+
 #[derive(Clone, Serialize)]
 pub struct Sample {
     pub observed_at: u64,
@@ -51,10 +60,7 @@ impl Hub {
     }
     fn accept(&self, o: Observation) -> Result<(), StoreError> {
         let n = now().ok_or(StoreError::Denied)?;
-        if o.signing_bytes().is_none()
-            || o.observed_at > n.saturating_add(5)
-            || n.saturating_sub(o.observed_at) > 120
-        {
+        if o.signing_bytes().is_none() || !observation_is_current(o.observed_at, n) {
             return Err(StoreError::Denied);
         }
         // Cheap rejection of repeated samples before touching the native RACK.
@@ -75,13 +81,20 @@ impl Hub {
         };
         self.registry
             .verify_server_observation(self.master, &catalog, &o, n)?;
+        // A native authority lookup may take long enough for a previously
+        // fresh sample to expire. Re-evaluate under the cache lock at publish.
         let mut rows = self.rows.lock().map_err(|_| StoreError::Conflict)?;
-        rows.retain(|_, (v, _)| n.saturating_sub(v.observed_at) <= 120);
+        let completed_at = now().ok_or(StoreError::Denied)?;
+        if !observation_is_current(o.observed_at, completed_at) {
+            return Err(StoreError::Denied);
+        }
+        rows.retain(|_, (v, _)| observation_is_current(v.observed_at, completed_at));
         if rows.len() >= 128 && !rows.contains_key(&o.resource) {
             return Err(StoreError::Limit);
         }
         let cpu = rows.get(&o.resource).and_then(|(old, _)| {
-            if old.connector != o.connector
+            if old.ship != o.ship
+                || old.connector != o.connector
                 || old.generation != o.generation
                 || old.observed_at >= o.observed_at
                 || old.metrics.uptime_seconds > o.metrics.uptime_seconds
@@ -138,7 +151,7 @@ impl Telemetry for TelemetryView<'_> {
         if observation.ship.as_u128() != device.ship.get()
             || observation.connector.as_u128() != device.device.get()
             || observation.generation != device.generation.get()
-            || self.as_of.saturating_sub(observation.observed_at) > 120
+            || !observation_is_current(observation.observed_at, self.as_of)
         {
             return Ok(None);
         }
@@ -247,5 +260,25 @@ mod tests {
             as_of: 221,
         };
         assert!(stale.latest_sample(scope).unwrap().is_none());
+        let future = TelemetryView {
+            rows: &rows,
+            as_of: 94,
+        };
+        assert!(future.latest_sample(scope).unwrap().is_none());
+        let skew = TelemetryView {
+            rows: &rows,
+            as_of: 95,
+        };
+        assert!(skew.latest_sample(scope).unwrap().is_some());
+    }
+
+    #[test]
+    fn observation_freshness_is_bounded_at_ingress_and_publication() {
+        assert!(!observation_is_current(0, 1));
+        assert!(observation_is_current(100, 220));
+        assert!(!observation_is_current(100, 221));
+        assert!(observation_is_current(105, 100));
+        assert!(!observation_is_current(106, 100));
+        assert!(observation_is_current(u64::MAX, u64::MAX));
     }
 }

@@ -121,3 +121,5 @@ The local File Manager listener now bounds concurrent native file operations to 
 The File Manager copy candidate reuses the native signed operation pipeline to read from one resource and create on a second resource in the same Ship. The native qualification queue tracks authority, file size, destination conflicts and uncertain outcomes.
 
 File Manager now opens a destination picker for cross-resource copy from the toolbar or a file row context click. Browser qualification remains queued.
+
+Parallel observation freshness candidate: shared age and clock-skew validation at ingress, publication after native verification, eviction and projection; CPU delta never crosses Ship identity. Regression T4-P01 queued; actual native delayed-verification and full suite remain pending. No new acceptance gate or deployment.
