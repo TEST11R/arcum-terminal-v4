@@ -103,25 +103,6 @@
       "work": "real remote File Manager, xterm and MCP handover",
       "status": "blocked",
       "requires": "Native HTTP admission and independent transport qualification, actual AMF/Auth/ANP/ZERO wiring, installer qualification; not completed in this candidate."
-    },
-    {
-      "id": "T4-D01",
-      "work": "Bridge signed observation freshness, stale label and no extra polling",
-      "status": "pending",
-      "command": [
-        "node",
-        "ui/server-components/bridge-read-test.mjs"
-      ]
-    },
-    {
-      "id": "T4-D02",
-      "work": "Disposable Chromium Bridge inventory and stale-sample UI regression",
-      "status": "pending",
-      "command": [
-        "node",
-        "ui/server-components/inventory-browser-test.mjs"
-      ],
-      "requires": "Pinned Chromium and puppeteer fixture dependencies; no live execution."
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",
@@ -153,10 +134,45 @@
       ],
       "exit": 0,
       "result": "All 17 boundary/malformed-sample assertions passed; integrated Bridge VM and browser checks remain pending."
+    },
+    {
+      "ids": [
+        "T4-D01"
+      ],
+      "scope": "Exact committed Bridge JS, VM regression and inventory mapping blobs verified on disposable Server Lab",
+      "command": [
+        "node",
+        "ui/server-components/bridge-read-test.mjs"
+      ],
+      "exit": 0,
+      "result": "Six regression groups passed including stale sample display and selection/cancellation."
+    },
+    {
+      "ids": [
+        "T4-D02"
+      ],
+      "scope": "Real headless Chromium disposable Bridge fixture with clock advance and exact product assets, no live operations",
+      "command": [
+        "node",
+        "ui/server-components/inventory-browser-test.mjs"
+      ],
+      "exit": 0,
+      "result": "Versioned modules, filtering, expired signed observation and no additional authority read passed."
     }
   ],
   "local_environment": {
     "sandbox": "Python/Node available; Rust and GitHub DNS unavailable.",
     "queue_validator": "Six local Python unit tests passed; not product qualification."
-  }
+  },
+  "completed_checks": [
+    {
+      "ids": [
+        "T4-D01",
+        "T4-D02"
+      ],
+      "status": "passed",
+      "scope": "UI only, not native qualification",
+      "product_revision": "6ef47b8fe16256820e20c1b37800decffe804a44"
+    }
+  ]
 }

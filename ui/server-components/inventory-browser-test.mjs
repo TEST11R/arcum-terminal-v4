@@ -13,6 +13,7 @@ const makeResource=(id,name,type,version)=>({id,name,ship_id:ship,revision:1,res
 const resources=[makeResource('33333333-3333-4333-8333-333333333333','Lab Server','server',1),makeResource('44444444-4444-4444-8444-444444444444','Future Server','server',2),makeResource('55555555-5555-4555-8555-555555555555','Lab Storage','storage',1)];
 const expires=Math.floor(Date.now()/1000)+300;
 const requests=[];
+let provideObservation=false;
 const server=createServer(async(req,res)=>{
  try{
   const u=new URL(req.url,'http://127.0.0.1');
@@ -32,6 +33,10 @@ const server=createServer(async(req,res)=>{
    const resource=resources.find(r=>r.id===u.searchParams.get('resource'));
    assert.ok(resource);
    value={resource,origin:'fixture',mode:'ready',visibility_expires:expires,tools:[],file_manager:false};
+   if(provideObservation&&resource.id===resources[0].id){
+    value.server={enrollment:'enrolled',binding:'not_bound',generation:1,expires_at:expires,capabilities:[]};
+    value.observation={observed_at:Math.floor(Date.now()/1000),cpu_percent:12.5,kernel:'fixture',architecture:'x86_64',metrics:{logical_cpu_count:2,memory_total_bytes:2147483648,memory_available_bytes:1073741824,load_milli:[100,200,300],uptime_seconds:3600}};
+   }
   }
   else if(u.pathname==='/v4/ship/jobs')value={ship,jobs:[]};
   else if(u.pathname==='/v4/terminal/orders')value={ship,orders:[]};
@@ -68,9 +73,24 @@ try{
  await page.click('#pages [data-page="servers"]');
  assert.equal(await page.$$eval('#resources .resource',es=>es.length),2);
  assert.equal(await tabsHidden(),true);
+ // The observation display must expire locally without an extra authority read.
+ provideObservation=true;
+ await quick('Lab Server');
+ await page.click('.quick-menu [data-inventory-module="server.monitoring"]');
+ await page.waitForFunction(()=>document.getElementById('workspace-state').textContent==='Signed device observation received');
+ assert.match(await page.$eval('#observation',e=>e.textContent),/12.5%/);
+ const beforeExpiry=requests.length;
+ await page.evaluate(()=>{
+  const actualNow=Date.now.bind(Date);
+  Date.now=()=>actualNow()+121000;
+  document.dispatchEvent(new Event('visibilitychange'));
+ });
+ await page.waitForFunction(()=>document.getElementById('workspace-state').textContent==='Signed device sample expired or unavailable');
+ assert.match(await page.$eval('#observation',e=>e.textContent),/No fresh signed sample/);
+ assert.equal(requests.length,beforeExpiry,'expiry must not poll native authority');
  assert.deepEqual(errors,[]);
  assert.ok(requests.every(([method])=>method==='GET'));
- console.log('PASS real Bridge DOM: versioned quick options, unsupported type/version isolation, unavailable File Manager, Server filter, no execution requests.');
+ console.log('PASS real Bridge DOM: versioned quick options, unsupported type/version isolation, unavailable File Manager, Server filter, signed observation expires locally, no execution requests.');
 }finally{
  if(browser)await browser.close();
  server.closeAllConnections();await new Promise(r=>server.close(r));
