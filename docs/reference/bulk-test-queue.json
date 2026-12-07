@@ -162,7 +162,8 @@
       "work": "Native copy between two enrolled resources. Verify exact grants, same-Ship context, destination generation change, the 2 KiB bound, create-only behavior, uncertain response handling and source retention.",
       "status": "pending",
       "source_base": "33d8db3273643995081c003460a2b4a471bedda5",
-      "environment": "isolated native Bridge fixture; extend fixture with two qualified resources"
+      "environment": "isolated native Bridge fixture; extend fixture with two qualified resources",
+      "source_revision": "f3eda6f62fd21501f806583e4dbe99cf6d30879c"
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",
@@ -392,6 +393,49 @@
       "exit": 0,
       "log": "/workspace/scratch/arcum-terminal-v4-batch-f-build.log",
       "log_sha256": "e938d8bba31a8c7da90f43b7bc0c8707572fa267bf6d5ba7d534c2624338b97a"
+    },
+    {
+      "ids": [
+        "T4-G01"
+      ],
+      "source_revision": "f3eda6f62fd21501f806583e4dbe99cf6d30879c",
+      "scope": "Locked build validation in the local Linux sandbox. Native copy qualification remains pending.",
+      "command": [
+        "cargo",
+        "+1.89.0",
+        "--config",
+        "/workspace/scratch/arcum-terminal-v4-verified-source.toml",
+        "check",
+        "--locked",
+        "--offline",
+        "--workspace",
+        "--all-targets",
+        "--features",
+        "arcum-control/live,arcum-connector/live,arcum-store/live"
+      ],
+      "exit": 0,
+      "log": "/workspace/scratch/arcum-terminal-v4-copy-check.log",
+      "log_sha256": "67ef8def54d21f0e6392bdb2d9a1f2fdd60f99262c7be9fc3961a6a548dc1dad"
+    },
+    {
+      "ids": [
+        "T4-G01"
+      ],
+      "source_revision": "f3eda6f62fd21501f806583e4dbe99cf6d30879c",
+      "scope": "Locked build validation in the local Linux sandbox. Native copy qualification remains pending.",
+      "command": [
+        "cargo",
+        "+1.89.0",
+        "--config",
+        "/workspace/scratch/arcum-terminal-v4-verified-source.toml",
+        "build",
+        "--locked",
+        "--offline",
+        "--workspace"
+      ],
+      "exit": 0,
+      "log": "/workspace/scratch/arcum-terminal-v4-copy-build.log",
+      "log_sha256": "aeb0156adc538f8c402a3483ac18aeb974cfb950bd597b9307a62c20fdb97c5a"
     }
   ],
   "local_environment": {
