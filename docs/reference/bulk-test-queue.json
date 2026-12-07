@@ -117,7 +117,8 @@
       ],
       "source_base": "d3e2b25a6dbe11a51ef3b2af130595f8ad350ad6",
       "status": "pending",
-      "environment": "isolated Linux sandbox or authorized Server Lab"
+      "environment": "isolated Linux sandbox or authorized Server Lab",
+      "source_revision": "dcb06da8a3bc8e9d0ffa97050cb22d98e18f7c61"
     },
     {
       "id": "T4-E02",
@@ -128,7 +129,8 @@
       ],
       "status": "pending",
       "environment": "local sandbox, Node 22 or later",
-      "source_base": "d3e2b25a6dbe11a51ef3b2af130595f8ad350ad6"
+      "source_base": "d3e2b25a6dbe11a51ef3b2af130595f8ad350ad6",
+      "source_revision": "dcb06da8a3bc8e9d0ffa97050cb22d98e18f7c61"
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",
@@ -198,6 +200,52 @@
       "scope": "Local Linux sandbox, pre-test compilation with Rust 1.89.0",
       "exit": 101,
       "result": "Cargo could not authenticate to fetch https://github.com/TEST11R/ssdb-grid at c2715349e4b3fdcfb517e6e86fd7510bdac91742. Compilation did not start. Regression test remains pending."
+    },
+    {
+      "ids": [
+        "T4-E01",
+        "T4-E02"
+      ],
+      "source_revision": "dcb06da8a3bc8e9d0ffa97050cb22d98e18f7c61",
+      "environment": "Local Linux sandbox, Rust 1.89.0",
+      "scope": "Locked workspace build validation. No regression or qualification suite executed.",
+      "command": [
+        "cargo",
+        "+1.89.0",
+        "--config",
+        "/workspace/scratch/arcum-terminal-v4-verified-source.toml",
+        "check",
+        "--locked",
+        "--offline",
+        "--workspace"
+      ],
+      "source_provenance": "GitHub connector blobs for TEST11R/ssdb-grid at c2715349e4b3fdcfb517e6e86fd7510bdac91742 validated with git hash-object against the recursive Git tree. Cargo directory replacement keeps the pinned Git source and lockfile. AMF workspace member manifests are normalized for the local directory source where applicable.",
+      "exit": 0,
+      "log": "/workspace/scratch/arcum-terminal-v4-bulk-check.log",
+      "log_sha256": "d2f766e4849a4d12766c91ffae9c23f194e5042e9323c30b0be28faa0c3188bd"
+    },
+    {
+      "ids": [
+        "T4-E01",
+        "T4-E02"
+      ],
+      "source_revision": "dcb06da8a3bc8e9d0ffa97050cb22d98e18f7c61",
+      "environment": "Local Linux sandbox, Rust 1.89.0",
+      "scope": "Locked workspace build validation. No regression or qualification suite executed.",
+      "command": [
+        "cargo",
+        "+1.89.0",
+        "--config",
+        "/workspace/scratch/arcum-terminal-v4-verified-source.toml",
+        "build",
+        "--locked",
+        "--offline",
+        "--workspace"
+      ],
+      "source_provenance": "GitHub connector blobs for TEST11R/ssdb-grid at c2715349e4b3fdcfb517e6e86fd7510bdac91742 validated with git hash-object against the recursive Git tree. Cargo directory replacement keeps the pinned Git source and lockfile. AMF workspace member manifests are normalized for the local directory source where applicable.",
+      "exit": 0,
+      "log": "/workspace/scratch/arcum-terminal-v4-bulk-build.log",
+      "log_sha256": "2ca93e727101129e59641951d5a023acacb2eeede2772b9bf00d00bc6ff62db4"
     }
   ],
   "local_environment": {
