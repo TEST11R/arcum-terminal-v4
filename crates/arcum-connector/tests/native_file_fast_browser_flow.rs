@@ -2025,3 +2025,254 @@ fn exercise_terminal_http(path: &Path, fixture: HttpFixture, visibility: Uuid, g
     server.abort();
     println!("PASS native authenticated Console HTTP open/input/output/resize/close and exact credential isolation; same-host non-root PTY, no closure claim");
 }
+
+#[test]
+fn native_enrollment_observation_http_flow() {
+    use arcum_domain::{
+        enrollment::{InstallClaim, InstallReceipt},
+        server::{Observation, ServerMetrics},
+    };
+    use arcum_store::{
+        route_registry::RouteRegistry,
+        ship_authority::{
+            bootstrap::{initialize_empty_ship_lab, Bootstrap},
+            enrollment::ShipEnrollmentStore,
+            MEMBERSHIP_COLUMNS, MEMBERSHIP_TABLE,
+        },
+    };
+    use std::io::{Read, Write};
+    use std::os::unix::fs::DirBuilderExt;
+    let bin = PathBuf::from(std::env::var_os("ARCUM_SSDB_BIN").expect("ARCUM_SSDB_BIN"));
+    let root = PathBuf::from(std::env::var_os("ARCUM_MAP_LAB").expect("ARCUM_MAP_LAB")).join(
+        format!("observe-{}", &Uuid::new_v4().simple().to_string()[..10]),
+    );
+    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    let db = root.join("db");
+    let dbs = db.to_str().unwrap();
+    run(&bin, &["init", dbs]);
+    let mut args = vec![
+        "enroll".to_string(),
+        dbs.into(),
+        "ship".into(),
+        "private".into(),
+    ];
+    args.extend(ENROLL_POLICY.iter().map(|(k, v)| format!("{k}={v}")));
+    run(&bin, &args.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut args = vec!["table", dbs, "ship", "create", MEMBERSHIP_TABLE];
+    args.extend(MEMBERSHIP_COLUMNS);
+    run(&bin, &args);
+    let mut engine = Engine {
+        bin: bin.clone(),
+        db: db.clone(),
+        process: Some(
+            Command::new(&bin)
+                .args(["serve", dbs])
+                .stdout(Stdio::null())
+                .stderr(Stdio::from(
+                    fs::File::create(root.join("engine.log")).unwrap(),
+                ))
+                .spawn()
+                .unwrap(),
+        ),
+    };
+    let connection = db.join("apps/ship/connection");
+    let ep = Endpoint::read(&connection).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !ep.socket.exists() {
+        assert!(engine
+            .process
+            .as_mut()
+            .unwrap()
+            .try_wait()
+            .unwrap()
+            .is_none());
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let ship = Uuid::new_v4();
+    let master = Uuid::new_v4();
+    let visibility = Uuid::new_v4();
+    let r = route(ship, &ep);
+    let routes = RouteRegistry::validate(vec![r]).unwrap();
+    initialize_empty_ship_lab(
+        &routes,
+        r.scope,
+        &connection,
+        Bootstrap {
+            master,
+            membership: Uuid::new_v4(),
+            visibility_grant: visibility,
+            reason: Uuid::new_v4(),
+            now: epoch(),
+            visibility_expires: epoch() + 600,
+        },
+        true,
+    )
+    .unwrap();
+    let registry = ShipRuntimeRegistry::open(&routes, r.scope, &connection).unwrap();
+    let enrollment = ShipEnrollmentStore::open(&routes, r.scope, &connection).unwrap();
+    let ctx = registry.select_member(master).unwrap();
+    let sessions = root.join("sessions.json");
+    let config = root.join("bridge.json");
+    let raw = arcum_domain::generate_connector_key().to_bytes();
+    let account_token = hex::encode(raw);
+    protected_config(&sessions,&serde_json::json!({"sessions":[
+        {"user":master,"ship":ship,"hash":arcum_domain::token_hash(&raw),"expires":epoch()+600,"active":true}
+    ]})).unwrap();
+    let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = socket.local_addr().unwrap();
+    protected_config(&config,&serde_json::json!({"bind":addr,"https_origin":ORIGIN,
+        "route":r,"connection":connection,"sessions":sessions,"types":[{"id":"server","version":1}],
+        "relations":[],"tools":[],"issuers":[],"observation_master":master
+    })).unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    drop(socket);
+    let server =
+        rt.spawn(async move { arcum_control::native_runtime::serve_native(&config).await });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while std::net::TcpStream::connect(addr).is_err() {
+        assert!(!server.is_finished() && Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let issue_claim = |target: Option<Uuid>, device: &SigningKey| {
+        let n = epoch();
+        let token = enrollment
+            .issue_install(&ctx, target, true, false, n + 480, n)
+            .unwrap();
+        let mut claim = InstallClaim {
+            token,
+            name: "native-telemetry-fixture".into(),
+            existing_resource: target,
+            request: Uuid::new_v4(),
+            generation_id: Uuid::new_v4(),
+            connector: Uuid::new_v4(),
+            public_key: device.verifying_key().to_bytes(),
+            signature: vec![],
+        };
+        claim.signature = device
+            .sign(&claim.signing_bytes().unwrap())
+            .to_bytes()
+            .to_vec();
+        claim
+    };
+    let claim_http = |claim: &InstallClaim| {
+        let response = post(
+            addr,
+            "/v4/enrollment/claim",
+            "application/json",
+            "",
+            &serde_json::to_string(claim).unwrap(),
+        );
+        assert!(
+            response.starts_with("HTTP/1.1 200 "),
+            "claim: {}",
+            response.lines().next().unwrap_or("")
+        );
+        serde_json::from_str::<InstallReceipt>(response.split_once("\r\n\r\n").unwrap().1).unwrap()
+    };
+    let device = arcum_domain::generate_connector_key();
+    let claim = issue_claim(None, &device);
+    let first = claim_http(&claim);
+    assert_eq!(first.receipt.generation, 1);
+    assert!(first.receipt.ceiling.read_only);
+    assert_eq!(claim_http(&claim), first);
+    let observe = |receipt: &InstallReceipt, key: &SigningKey, total: u64, idle: u64| {
+        let mut o = Observation {
+            ship,
+            resource: receipt.resource,
+            connector: receipt.receipt.connector,
+            generation: receipt.receipt.generation,
+            observed_at: epoch(),
+            kernel: "Linux fixture".into(),
+            architecture: "x86_64".into(),
+            metrics: ServerMetrics {
+                uptime_seconds: 100,
+                logical_cpu_count: 2,
+                memory_total_bytes: 4096,
+                memory_available_bytes: 2048,
+                cpu_total_ticks: total,
+                cpu_idle_ticks: idle,
+                load_milli: [0, 0, 0],
+            },
+            signature: vec![],
+        };
+        o.signature = key.sign(&o.signing_bytes().unwrap()).to_bytes().to_vec();
+        o
+    };
+    let submit = |o: &Observation, status: u16| {
+        let response = post(
+            addr,
+            "/v4/observe",
+            "application/json",
+            "",
+            &serde_json::to_string(o).unwrap(),
+        );
+        assert!(
+            response.starts_with(&format!("HTTP/1.1 {status} ")),
+            "observation expected {status}, got {}",
+            response.lines().next().unwrap_or("")
+        );
+    };
+    let workspace = |resource: Uuid| {
+        let mut s = std::net::TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+        write!(s,"GET /v4/ship/workspace?grant={visibility}&resource={resource} HTTP/1.1\r\nHost: bridge-fixture.invalid\r\nConnection: close\r\nCookie: __Host-arcum-v4={account_token}\r\n\r\n").unwrap();
+        let mut response = String::new();
+        s.read_to_string(&mut response).unwrap();
+        assert!(
+            response.starts_with("HTTP/1.1 200 "),
+            "workspace: {}",
+            response.lines().next().unwrap_or("")
+        );
+        serde_json::from_str::<serde_json::Value>(response.split_once("\r\n\r\n").unwrap().1)
+            .unwrap()
+    };
+    let sample = observe(&first, &device, 100, 40);
+    submit(&sample, 204);
+    submit(&sample, 409);
+    let view = workspace(first.resource);
+    assert_eq!(view["mode"], "locked");
+    assert_eq!(view["observation"]["generation"], 1);
+    assert_eq!(view["file_manager"], false);
+    assert_eq!(view["terminal_ready"], false);
+    std::thread::sleep(Duration::from_secs(1));
+    let second_sample = observe(&first, &device, 200, 90);
+    let mut tampered = second_sample.clone();
+    tampered.metrics.memory_available_bytes = 1024;
+    submit(&tampered, 403);
+    submit(&second_sample, 204);
+    assert_eq!(
+        workspace(first.resource)["observation"]["cpu_percent"],
+        50.0
+    );
+    let successor = arcum_domain::generate_connector_key();
+    let replacement = issue_claim(Some(first.resource), &successor);
+    let second = claim_http(&replacement);
+    assert_eq!(second.resource, first.resource);
+    assert_eq!(second.receipt.generation, 2);
+    assert!(post(
+        addr,
+        "/v4/enrollment/claim",
+        "application/json",
+        "",
+        &serde_json::to_string(&claim).unwrap()
+    )
+    .starts_with("HTTP/1.1 403 "));
+    assert!(workspace(first.resource)["observation"].is_null());
+    let retired = observe(&first, &device, 300, 150);
+    submit(&retired, 403);
+    let current = observe(&second, &successor, 100, 50);
+    submit(&current, 204);
+    let view = workspace(second.resource);
+    assert_eq!(view["observation"]["generation"], 2);
+    assert!(view["observation"]["cpu_percent"].is_null());
+    assert_eq!(view["mode"], "locked");
+    assert_eq!(view["file_manager"], false);
+    assert_eq!(view["terminal_ready"], false);
+    server.abort();
+    println!("PASS fresh LOCKED Ship: HTTP token claim, idempotent reconciliation, signed telemetry and CPU delta, tamper/replay denial, generation rotation, retired token/device denial, no execution authority");
+}
