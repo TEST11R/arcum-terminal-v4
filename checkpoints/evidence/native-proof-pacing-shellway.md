@@ -10,7 +10,8 @@ The pinned SSDB engine enforces per-principal proof rate and live-nonce limits. 
 - Three focused extracted Rust proof-window and registry tests passed.
 - Built the exact candidate arcum-store source using Rust 1.89 and the existing pinned dependency artifacts; linked a disposable native mapper integration test. The test used the source-verified SSDB binary from the 4.2 laboratory release, SHA-256 cf8ab16319081e8453c1aabc4a91abfefe025a24e93a7133cf30b5f68976df0a, built at SSDB pin c2715349e4b3fdcfb517e6e86fd7510bdac91742. No mock authority.
 - `native_current_claimed_file_write_authority` passed (1 passed, 0 failed, 23.41 seconds) as non-root arcumv4agent in fresh disposable storage. Signer refusal, exact claimed snapshot, substituted dispatch, forged lease and cancelled job were exercised.
-- Baseline independent-worker HTTP file write fixture still returned 503 after correcting the protected configuration directory. The corrected pacing source has not yet passed the HTTP fixture. Cross-process proof coordination is not established by this process-local change.
+- The companion actual native read authority test also passed (1 passed, 0 failed, 23.48 seconds).
+- Baseline independent-worker HTTP file write fixture still returned 503 after correcting the protected configuration directory. Diagnostic instrumentation in the isolated build confirmed `Claim(Engine("the server rejected the request"))`. The corrected pacing source has not yet passed the HTTP fixture. Cross-process proof coordination is not established by this process-local change.
 - Live observation delivery was accepted from the enrolled srv22075 agent; srv22073 service logs also recorded successful generation-2 observations. Subsequent live bootstrap API probe timed out and returned an HTTP error. Do not claim reliable live monitoring or an end-to-end live File Manager.
 - No new execution authority, live binary promotion, or canonical gate closure.
 
