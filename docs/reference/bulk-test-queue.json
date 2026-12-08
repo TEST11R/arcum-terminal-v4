@@ -225,7 +225,8 @@
         "-p",
         "arcum-connector",
         "actual_directory_and_file_operations"
-      ]
+      ],
+      "source_revision": "6a9bbaacaa91d92b61df6168ebfb04047aaa278c"
     },
     {
       "id": "T4-G05",
@@ -239,7 +240,8 @@
         "-p",
         "arcum-domain",
         "typed_read"
-      ]
+      ],
+      "source_revision": "6a9bbaacaa91d92b61df6168ebfb04047aaa278c"
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",
@@ -620,6 +622,51 @@
       "exit": 0,
       "log": "/workspace/scratch/arcum-terminal-v4-install-history-build.log",
       "log_sha256": "794142a4288b2ff44e9be4702202f7c961d0489691254555335093bc5afed348"
+    },
+    {
+      "ids": [
+        "T4-G04",
+        "T4-G05"
+      ],
+      "source_revision": "6a9bbaacaa91d92b61df6168ebfb04047aaa278c",
+      "scope": "Local workspace compilation. Qualification remains pending.",
+      "command": [
+        "cargo",
+        "+1.89.0",
+        "--config",
+        "/workspace/scratch/arcum-terminal-v4-verified-source.toml",
+        "check",
+        "--locked",
+        "--offline",
+        "--workspace",
+        "--all-targets",
+        "--features",
+        "arcum-control/live,arcum-connector/live,arcum-store/live"
+      ],
+      "exit": 0,
+      "log": "/workspace/scratch/arcum-terminal-v4-file-identity-check.log",
+      "log_sha256": "382ff97049db5ef4cec79f2f8e80aa9d5703978d5f35ca4dec62f8ca66dc18d9"
+    },
+    {
+      "ids": [
+        "T4-G04",
+        "T4-G05"
+      ],
+      "source_revision": "6a9bbaacaa91d92b61df6168ebfb04047aaa278c",
+      "scope": "Local workspace compilation. Qualification remains pending.",
+      "command": [
+        "cargo",
+        "+1.89.0",
+        "--config",
+        "/workspace/scratch/arcum-terminal-v4-verified-source.toml",
+        "build",
+        "--locked",
+        "--offline",
+        "--workspace"
+      ],
+      "exit": 0,
+      "log": "/workspace/scratch/arcum-terminal-v4-file-identity-build.log",
+      "log_sha256": "fcbd6715b33941d71bce2e5b71c787a4bcf92224543b44f2af7023972c7ad373"
     }
   ],
   "local_environment": {
