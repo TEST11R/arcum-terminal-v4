@@ -350,6 +350,30 @@
         "--exact",
         "--nocapture"
       ]
+    },
+    {
+      "id": "T4-CONSOLIDATED-01",
+      "work": "Compile consolidated main; qualify uncertain ordinary file mutation and cross-resource transfer after fresh listing, and refuse detached form submits.",
+      "status": "pending",
+      "requires": "Pinned source, existing SSDB client and isolated browser fixture",
+      "command": [
+        "node",
+        "ui/server-components/browser-test.mjs"
+      ]
+    },
+    {
+      "id": "T4-CONSOLIDATED-02",
+      "work": "Compile consolidated all-target Rust workspace; retain independent-host transport and native authority gates.",
+      "status": "pending",
+      "requires": "Pinned local SSDB engine source and locked dependencies",
+      "command": [
+        "cargo",
+        "check",
+        "--locked",
+        "--offline",
+        "--workspace",
+        "--all-targets"
+      ]
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",
