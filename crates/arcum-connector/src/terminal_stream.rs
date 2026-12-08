@@ -217,16 +217,23 @@ impl TerminalStream {
         // Read only the current header or its bounded payload, so adjacent
         // frames are not accidentally merged. Codec performs exact nonce,
         // sequence and direction checks before any PTY action.
-        let wanted = if self.input.len() < HEADER {
-            HEADER
-        } else {
-            let len = u32::from_be_bytes(self.input[29..33].try_into().unwrap()) as usize;
-            if &self.input[..4] != b"ATV4" || len > MAX_INPUT {
-                return Err(invalid());
+        // Drain one complete, already available frame under this fresh proof.
+        // Do not force a second SSDB round trip just to read its payload.
+        // A partial frame still retains its original timeout and is checked
+        // again under fresh authority on the next scheduled step.
+        loop {
+            let wanted = if self.input.len() < HEADER {
+                HEADER
+            } else {
+                let len = u32::from_be_bytes(self.input[29..33].try_into().unwrap()) as usize;
+                if &self.input[..4] != b"ATV4" || len > MAX_INPUT {
+                    return Err(invalid());
+                }
+                HEADER + len
+            };
+            if self.input.len() >= wanted {
+                break;
             }
-            HEADER + len
-        };
-        if self.input.len() < wanted {
             let mut buf = [0u8; 8192];
             let take = (wanted - self.input.len()).min(buf.len());
             match self
@@ -242,8 +249,17 @@ impl TerminalStream {
                     }
                     self.input.extend_from_slice(&buf[..n]);
                 }
-                Err(e) if retryable(&e) => (),
+                Err(e) if retryable(&e) => break,
                 Err(e) => return Err(e),
+            }
+            if self
+                .reading_since
+                .is_some_and(|at| at.elapsed() >= FRAME_TIMEOUT)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "terminal frame timeout",
+                ));
             }
         }
         if self.input.len() >= HEADER {
@@ -261,6 +277,28 @@ impl TerminalStream {
             self.closing = packet.get(28) == Some(&5);
             self.output = packet;
             self.writing_since = Some(Instant::now());
+            // Send immediately while the current proof is valid. If the
+            // socket is backpressured, retain only this bounded frame and
+            // revalidate before sending its remainder on another step.
+            match self
+                .stream
+                .as_mut()
+                .ok_or_else(invalid)?
+                .write(&self.output)
+            {
+                Ok(0) => return Err(invalid()),
+                Ok(n) => self.written = n,
+                Err(e) if retryable(&e) => (),
+                Err(e) => return Err(e),
+            }
+            if self.written == self.output.len() {
+                self.output.clear();
+                self.written = 0;
+                self.writing_since = None;
+                if self.closing {
+                    return Ok(false);
+                }
+            }
         }
         Ok(true)
     }

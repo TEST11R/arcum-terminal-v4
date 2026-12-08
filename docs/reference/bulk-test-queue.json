@@ -1203,6 +1203,15 @@
       "scope": "Installer explicit private shared-pacing directory validation, opt-in and unsafe path refusal: 3 local Python unit tests passed.",
       "exit": 0,
       "log": "/data/arcum-lab/installer-pacing.Ddg2rq/tests/test_native_pacing.py"
+    },
+    {
+      "ids": [
+        "T4-TAT02"
+      ],
+      "scope": "New native_terminal_http_flow regression; real authenticated HTTP, same-host non-root PTY, fresh native proof, exact credential isolation; not browser or cross-host qualification",
+      "exit": 0,
+      "elapsed_seconds": 64.55,
+      "log": "/data/arcum-lab/console-frame-fix.RObVA0/fixture (points to durable fixture test.log)"
     }
   ]
 }

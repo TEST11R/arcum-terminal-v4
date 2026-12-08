@@ -17,7 +17,7 @@ use arcum_domain::{
 };
 use arcum_domain::{read_wire, typed_read::ReadDispatch};
 use arcum_store::ship_authority::runtime_registry::{
-    observation_bytes, Catalog, HostObservation, ShipRuntimeRegistry,
+    observation_bytes, Catalog, HostObservation, ReadQuery, ShipRuntimeRegistry,
 };
 use arcum_store::{mapper::*, StoreError, ENROLL_POLICY};
 use ed25519_dalek::{Signer, SigningKey};
@@ -109,20 +109,25 @@ fn route(tenant: Uuid, e: &Endpoint) -> RackRoute {
 
 #[test]
 fn native_disposable_file_flow() {
-    disposable_file_flow(false, false);
+    disposable_file_flow(false, false, false);
 }
 
 #[test]
 fn native_disposable_file_write_http_flow() {
-    disposable_file_flow(true, false);
+    disposable_file_flow(true, false, false);
 }
 
 #[test]
 fn native_terminal_claim_to_attested_pty() {
-    disposable_file_flow(true, true);
+    disposable_file_flow(true, true, false);
 }
 
-fn disposable_file_flow(write: bool, terminal: bool) {
+#[test]
+fn native_terminal_http_flow() {
+    disposable_file_flow(true, true, true);
+}
+
+fn disposable_file_flow(write: bool, terminal: bool, http_terminal: bool) {
     use arcum_domain::{
         common_authority::Target, enrollment::InstallClaim, execution_authority::Capability,
     };
@@ -423,7 +428,9 @@ fn disposable_file_flow(write: bool, terminal: bool) {
         )
         .unwrap();
 
-    let config_dir = if terminal {
+    let config_dir = if http_terminal {
+        Some(std::env::var_os("ARCUM_TERMINAL_HTTP_CONFIG").expect("ARCUM_TERMINAL_HTTP_CONFIG"))
+    } else if terminal {
         None
     } else if write {
         Some(
@@ -461,32 +468,42 @@ fn disposable_file_flow(write: bool, terminal: bool) {
             b"private native HTTP fixture",
         )
         .unwrap();
-        exercise_http(
-            Path::new(&config_dir),
-            r,
-            &connection,
-            HttpFixture {
-                resource,
-                route: r,
-                connection: connection.clone(),
-                user,
-                types,
-                tools: tools.to_vec(),
-                issuers: issuers.to_vec(),
-                connector,
-                generation,
-                host: host_identity,
-                device,
-                issuer: issuer_key,
-                dispatcher: arcum_domain::generate_connector_key(),
-                attestor: arcum_domain::generate_connector_key(),
-                file_root,
-                journal,
-                write_grant: write.then_some(grant.id),
-            },
-            visibility_grant.id,
-            grant.id,
-        );
+        let fixture = HttpFixture {
+            resource,
+            route: r,
+            connection: connection.clone(),
+            user,
+            types,
+            tools: tools.to_vec(),
+            issuers: issuers.to_vec(),
+            connector,
+            generation,
+            host: host_identity,
+            device,
+            issuer: issuer_key,
+            dispatcher: arcum_domain::generate_connector_key(),
+            attestor: arcum_domain::generate_connector_key(),
+            file_root,
+            journal,
+            write_grant: write.then_some(grant.id),
+        };
+        if http_terminal {
+            exercise_terminal_http(
+                Path::new(&config_dir),
+                fixture,
+                visibility_grant.id,
+                grant.id,
+            );
+        } else {
+            exercise_http(
+                Path::new(&config_dir),
+                r,
+                &connection,
+                fixture,
+                visibility_grant.id,
+                grant.id,
+            );
+        }
         return;
     }
 
@@ -1649,4 +1666,362 @@ fn native_http_write_attestor_child() {
         issue_claimed_file_write_authority(&resolved, &ctx, d, lease, dispatch, &pins, &mut signer)
     })
     .unwrap();
+}
+
+struct NoFileFixture;
+impl FileRuntime for NoFileFixture {
+    fn available(&self, _: &InventoryResource) -> bool {
+        false
+    }
+    fn open(&self, _: &InventoryResource) -> Result<Channel, DeliveryError> {
+        Err(DeliveryError::Transport)
+    }
+}
+
+struct TerminalFixtureObserver {
+    resource: Uuid,
+    connector: Uuid,
+    generation: u64,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+impl TerminalObserver for TerminalFixtureObserver {
+    fn bind_dispatch(&mut self, d: &ReadDispatch) -> bool {
+        let b = &d.lease.binding;
+        b.resource == self.resource
+            && b.connector == self.connector
+            && b.connector_generation == self.generation
+    }
+    fn independently_closed(&mut self, _: &ReadDispatch, _: &read_wire::SignedReply) -> bool {
+        false
+    }
+}
+impl Drop for TerminalFixtureObserver {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+struct TerminalHttpProvider {
+    fixture: std::sync::Arc<HttpFixture>,
+    grant: Uuid,
+    listener: std::sync::Mutex<Option<std::os::unix::net::UnixListener>>,
+    finished: std::sync::Mutex<Option<std::sync::mpsc::Sender<bool>>>,
+}
+impl arcum_control::native_terminal_unix::TerminalAuthorityProvider for TerminalHttpProvider {
+    fn fresh_terminal(
+        &self,
+        resource: &InventoryResource,
+    ) -> Result<arcum_control::native_files::unix_runtime::AuthorityMaterial, DeliveryError> {
+        use arcum_connector::{
+            file_attestor::{issue_claimed_terminal_authority, TerminalAttestorPins},
+            terminal_stream::AttestedTerminal,
+        };
+        use arcum_control::native_files::unix_runtime::AuthorityMaterial;
+        use std::num::NonZeroU32;
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+        let f = self.fixture.clone();
+        if *resource != f.resource {
+            return Err(DeliveryError::Transport);
+        }
+        let uid = unsafe { libc::geteuid() };
+        if uid == 0 {
+            return Err(DeliveryError::Transport);
+        }
+        let pid = NonZeroU32::new(std::process::id()).ok_or(DeliveryError::Transport)?;
+        let listener = self
+            .listener
+            .lock()
+            .map_err(|_| DeliveryError::Transport)?
+            .take()
+            .ok_or(DeliveryError::Transport)?;
+        let finished = self
+            .finished
+            .lock()
+            .map_err(|_| DeliveryError::Transport)?
+            .take()
+            .ok_or(DeliveryError::Transport)?;
+        let n = epoch();
+        let observation = HostObservation {
+            id: Uuid::new_v4(),
+            ship: resource.ship_id,
+            resource: resource.id,
+            connector: f.connector,
+            generation: f.generation,
+            host_identity: f.host,
+            observed_at: n,
+            expires: n + 120,
+        };
+        let signature = f.device.sign(&observation_bytes(&observation)).to_bytes();
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker_stop = stop.clone();
+        let obs = observation.clone();
+        let worker = f.clone();
+        let grant = self.grant;
+        std::thread::spawn(move || {
+            let result = (|| -> Result<(), WorkerError> {
+                let deadline = Instant::now() + Duration::from_secs(90);
+                let stream = loop {
+                    if worker_stop.load(Ordering::Acquire) || Instant::now() >= deadline {
+                        return Err(WorkerError::Authority);
+                    }
+                    match listener.accept() {
+                        Ok((s, _)) => break s,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(10))
+                        }
+                        Err(_) => return Err(WorkerError::Wire),
+                    }
+                };
+                let routes =
+                    arcum_store::route_registry::RouteRegistry::validate(vec![worker.route])
+                        .map_err(|_| WorkerError::Authority)?;
+                let registry =
+                    ShipRuntimeRegistry::open(&routes, worker.route.scope, &worker.connection)
+                        .map_err(|_| WorkerError::Authority)?;
+                let ctx = registry
+                    .select_member(worker.user)
+                    .map_err(|_| WorkerError::Authority)?;
+                let relations = HashSet::new();
+                let cat = Catalog {
+                    types: &worker.types,
+                    relations: &relations,
+                    tools: &worker.tools,
+                    issuers: &worker.issuers,
+                };
+                let pins = TerminalAttestorPins {
+                    authority: FileAttestorPins {
+                        dispatcher_key: worker.dispatcher.verifying_key().to_bytes(),
+                        dispatcher_expires_at: obs.expires,
+                        worker_key: worker.device.verifying_key().to_bytes(),
+                    },
+                    ship: obs.ship,
+                    resource: obs.resource,
+                    connector: obs.connector,
+                    generation: obs.generation,
+                    grant,
+                    tool: worker.tools[0].id,
+                };
+                let mut signer = SignerKey(worker.attestor.clone());
+                let attestor_public = signer.0.verifying_key().to_bytes();
+                let device = Device {
+                    ship: obs.ship,
+                    resource: obs.resource,
+                    connector: obs.connector,
+                    generation: obs.generation,
+                    host_identity: obs.host_identity,
+                    public_key: pins.authority.worker_key,
+                    journal: &worker.journal,
+                    file_root: None,
+                    write_root: None,
+                };
+                let proof = NativeProof(|d: &ReadDispatch, l: &[u8; 64], s: &[u8; 64]| {
+                    let resolved = registry
+                        .resolve_operation(
+                            &ctx,
+                            &cat,
+                            &ReadQuery {
+                                resource: obs.resource,
+                                tool: worker.tools[0].id,
+                                grant,
+                                job: d.lease.binding.job,
+                                operation: &d.operation,
+                                observation: &obs,
+                                observation_signature: &signature,
+                                independent_host_identity: obs.host_identity,
+                                allocation: None,
+                                now: epoch(),
+                            },
+                        )
+                        .map_err(|_| WorkerError::Authority)?;
+                    issue_claimed_terminal_authority(&resolved, &ctx, d, l, s, &pins, &mut signer)
+                });
+                let loader = AttestedAuthorityLoader::new(
+                    proof,
+                    attestor_public,
+                    pins.authority.worker_key,
+                )?;
+                let mut session = AttestedTerminal::accept(
+                    stream,
+                    &device,
+                    loader,
+                    Command::new("/bin/cat"),
+                    uid,
+                    pid,
+                )
+                .map_err(|_| WorkerError::Authority)?;
+                while !worker_stop.load(Ordering::Acquire) && Instant::now() < deadline {
+                    match session.step() {
+                        Ok(true) => std::thread::sleep(Duration::from_millis(50)),
+                        Ok(false) => break,
+                        Err(_) if worker_stop.load(Ordering::Acquire) => break,
+                        Err(_) => return Err(WorkerError::Authority),
+                    }
+                }
+                session.close();
+                Ok(())
+            })();
+            let _ = finished.send(result.is_ok());
+        });
+        Ok(AuthorityMaterial {
+            worker_pid: pid,
+            observation,
+            signature,
+            issuer: Box::new(HttpSigningKey(f.issuer.clone())),
+            dispatch: Box::new(HttpSigningKey(f.dispatcher.clone())),
+            observer: Box::new(TerminalFixtureObserver {
+                resource: f.resource.id,
+                connector: f.connector,
+                generation: f.generation,
+                stop,
+            }),
+        })
+    }
+}
+
+fn exercise_terminal_http(path: &Path, fixture: HttpFixture, visibility: Uuid, grant: Uuid) {
+    use arcum_control::{
+        native_files::unix_runtime::RoutePin,
+        native_peer_channel::UnixPeerRoute,
+        native_runtime::serve_native_with_runtimes,
+        native_terminal_unix::{ScopedUnixTerminalRuntime, TerminalRoute},
+    };
+    use std::{
+        io::Write,
+        os::unix::{
+            fs::{OpenOptionsExt, PermissionsExt},
+            net::UnixListener,
+        },
+        sync::{mpsc, Arc, Mutex},
+    };
+    let uid = unsafe { libc::geteuid() };
+    assert_ne!(uid, 0);
+    let socket = fixture.journal.join("terminal.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let pin = RoutePin {
+        resource: fixture.resource.clone(),
+        connector: fixture.connector,
+        generation: fixture.generation,
+        independent_host: fixture.host,
+        observation_key: fixture.device.verifying_key().to_bytes(),
+        issuer_key: fixture.issuer.verifying_key().to_bytes(),
+        dispatch_key: fixture.dispatcher.verifying_key().to_bytes(),
+        channel: UnixPeerRoute::new(socket, uid, Duration::from_secs(10)).unwrap(),
+    };
+    let worker_key = fixture.device.verifying_key().to_bytes();
+    let fixture = Arc::new(fixture);
+    let (finished, done) = mpsc::channel();
+    let provider = Arc::new(TerminalHttpProvider {
+        fixture: fixture.clone(),
+        grant,
+        listener: Mutex::new(Some(listener)),
+        finished: Mutex::new(Some(finished)),
+    });
+    let terminal = Arc::new(
+        ScopedUnixTerminalRuntime::new([TerminalRoute { pin, worker_key }], provider).unwrap(),
+    );
+    let session = path.join("sessions.json");
+    let config = path.join("bridge.json");
+    let protected = |p: &Path, value: serde_json::Value| {
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(p)
+            .unwrap();
+        writeln!(f, "{value}").unwrap();
+    };
+    let raw = arcum_domain::generate_connector_key().to_bytes();
+    let alternate = arcum_domain::generate_connector_key().to_bytes();
+    let token = hex::encode(raw);
+    let second = hex::encode(alternate);
+    let expires = epoch() + 480;
+    protected(
+        &session,
+        serde_json::json!({"sessions":[
+            {"user":fixture.user,"ship":fixture.resource.ship_id,"hash":arcum_domain::token_hash(&raw),"expires":expires,"active":true},
+            {"user":fixture.user,"ship":fixture.resource.ship_id,"hash":arcum_domain::token_hash(&alternate),"expires":expires,"active":true}
+        ]}),
+    );
+    let sock = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = sock.local_addr().unwrap();
+    protected(
+        &config,
+        serde_json::json!({"bind":addr,"https_origin":ORIGIN,"route":fixture.route,"connection":fixture.connection,
+        "sessions":session,"types":fixture.types,"relations":[],"tools":fixture.tools,"issuers":fixture.issuers}),
+    );
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    drop(sock);
+    let server = rt.spawn(async move {
+        serve_native_with_runtimes(&config, Arc::new(NoFileFixture), terminal).await
+    });
+    let until = Instant::now() + Duration::from_secs(20);
+    while std::net::TcpStream::connect(addr).is_err() {
+        assert!(!server.is_finished() && Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let headers = format!("Cookie: __Host-arcum-v4={token}\r\nOrigin: {ORIGIN}\r\n");
+    let other = format!("Cookie: __Host-arcum-v4={second}\r\nOrigin: {ORIGIN}\r\n");
+    let open=serde_json::json!({"resource":fixture.resource.id,"visibility":visibility,"tool":fixture.tools[0].id,"grant":grant,"cols":80,"rows":24}).to_string();
+    let root = "/v4/ship/console/";
+    let send = |route: &str, h: &str, body: &str| {
+        post(addr, &format!("{root}{route}"), "application/json", h, body)
+    };
+    assert!(send("open", &format!("Origin: {ORIGIN}\r\n"), &open).starts_with("HTTP/1.1 401 "));
+    assert!(send(
+        "open",
+        &format!("Cookie: __Host-arcum-v4={token}\r\nOrigin: https://wrong.invalid\r\n"),
+        &open
+    )
+    .starts_with("HTTP/1.1 403 "));
+    let response = send("open", &headers, &open);
+    assert!(
+        response.starts_with("HTTP/1.1 200 "),
+        "open: {}",
+        response.lines().next().unwrap_or("")
+    );
+    let opened: serde_json::Value =
+        serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let id = opened["session"].as_str().unwrap();
+    let poll = serde_json::json!({"session":id,"input":null}).to_string();
+    assert!(send("exchange", &other, &poll).starts_with("HTTP/1.1 403 "));
+    let input=serde_json::json!({"session":id,"input":{"type":"input","bytes":b"native-http-console-fixture\n"}}).to_string();
+    let mut response = send("exchange", &headers, &input);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let mut output = Vec::new();
+    loop {
+        assert!(
+            response.starts_with("HTTP/1.1 200 "),
+            "exchange: {}",
+            response.lines().next().unwrap_or("")
+        );
+        let row: serde_json::Value =
+            serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(row["closed"], false);
+        output.extend(serde_json::from_value::<Vec<u8>>(row["bytes"].clone()).unwrap());
+        if output
+            .windows(b"native-http-console-fixture".len())
+            .any(|b| b == b"native-http-console-fixture")
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "PTY output timeout");
+        response = send("exchange", &headers, &poll);
+    }
+    let resize = serde_json::json!({"session":id,"input":{"type":"resize","cols":100,"rows":30}})
+        .to_string();
+    assert!(send("exchange", &headers, &resize).starts_with("HTTP/1.1 200 "));
+    let close = serde_json::json!({"session":id}).to_string();
+    assert!(send("close", &headers, &close).starts_with("HTTP/1.1 200 "));
+    assert!(send("exchange", &headers, &poll).starts_with("HTTP/1.1 409 "));
+    assert!(done.recv_timeout(Duration::from_secs(20)).unwrap());
+    server.abort();
+    println!("PASS native authenticated Console HTTP open/input/output/resize/close and exact credential isolation; same-host non-root PTY, no closure claim");
 }
