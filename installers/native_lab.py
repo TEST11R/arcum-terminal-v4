@@ -172,10 +172,26 @@ def create_state(prefix, state, ship, master, bind, origin, catalog):
     return state
 
 
-def managed(prefix, state):
+def pacing_environment(path):
+    """Validate an explicitly provisioned private same-UID pacing directory."""
+    if path is None:
+        return {}
+    path = Path(path)
+    if not path.is_absolute() or path.resolve(strict=True) != path:
+        raise ValueError("canonical absolute pacing directory required")
+    m = path.lstat()
+    if (not stat.S_ISDIR(m.st_mode) or m.st_uid != os.geteuid()
+            or m.st_mode & 0o077):
+        raise ValueError("private caller-owned pacing directory required")
+    trusted_parent(path / "ledger")
+    return {"ARCUM_SSDB_PACING_DIR": str(path)}
+
+
+def managed(prefix, state, pacing_dir=None):
     state = trusted_parent(state)
     if state.resolve(strict=True) != state or state.stat().st_uid != os.geteuid() or state.stat().st_mode & 0o077:
         raise ValueError("private state required")
+    pacing = pacing_environment(pacing_dir)
     cfg = private_read(state / "bridge.json")
     conn, commercial = connections(state)
     if (cfg.get("connection") != str(conn) or cfg.get("sessions") != str(state / "auth" / "sessions.json")
@@ -186,7 +202,7 @@ def managed(prefix, state):
         verify_state_release(prefix, state)
         with engine_process(prefix, state) as engine:
             binary = prefix / "bin" / "arcum-operations"
-            env = {**NATIVE_ENV, "ARCUM_NATIVE_BRIDGE_CONFIG": str(state / "bridge.json")}
+            env = {**NATIVE_ENV, **pacing, "ARCUM_NATIVE_BRIDGE_CONFIG": str(state / "bridge.json")}
             bridge = subprocess.Popen([str(binary)], env=env, stdin=subprocess.DEVNULL,
                                       start_new_session=True)
             try:
@@ -217,6 +233,7 @@ def main():
             a.add_argument(name)
         a.add_argument('--expect-version')
         a.add_argument('--expect-source-revision')
+        a.add_argument('--pacing-dir', help='Existing private shared caller pacing directory')
         if command == "install":
             a.add_argument("--ship", required=True)
             a.add_argument("--master", required=True)
@@ -239,7 +256,7 @@ def main():
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)
     try:
-        managed(prefix, state)
+        managed(prefix, state, args.pacing_dir)
     except KeyboardInterrupt:
         pass
 

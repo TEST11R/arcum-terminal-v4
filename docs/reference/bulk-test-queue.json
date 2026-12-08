@@ -1187,6 +1187,22 @@
       "status": "failed",
       "log": "/data/arcum-lab/pacing-correct.4Ea145/result.log",
       "elapsed_seconds": 146.39
+    },
+    {
+      "ids": [
+        "T4-PACE-SHARED-01"
+      ],
+      "scope": "Same f209319 fixture binaries on durable root-disk ext4 private state under /var/lib, runtime pacing directory under /run, same-host non-root worker and attestor, authenticated HTTP write and exact contents passed. 21.90s. Separate /var/tmp attempt refused during startup; durable slow attached disk and cross-host qualification still pending.",
+      "exit": 0,
+      "log": "/var/lib/arcum-dw.AAU5CH/result.log"
+    },
+    {
+      "ids": [
+        "T4-PACE-SHARED-01"
+      ],
+      "scope": "Installer explicit private shared-pacing directory validation, opt-in and unsafe path refusal: 3 local Python unit tests passed.",
+      "exit": 0,
+      "log": "/data/arcum-lab/installer-pacing.Ddg2rq/tests/test_native_pacing.py"
     }
   ]
 }
