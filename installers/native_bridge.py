@@ -145,7 +145,7 @@ def revoke(path, ship, user):
     return count
 
 
-def launch(bundle, prefix, key, config):
+def launch(bundle, prefix, key, config, *, expected_version=None, expected_source_revision=None):
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise ValueError("Linux x86_64 lab required")
     prefix = trusted_parent(prefix)
@@ -156,9 +156,10 @@ def launch(bundle, prefix, key, config):
     session_rows(Path(cfg["sessions"]), canonical_uuid(cfg["route"]["scope"]["tenant"]))
     if config.is_relative_to(prefix) or Path(cfg["sessions"]).is_relative_to(prefix):
         raise ValueError("runtime configuration must remain outside the signed stage")
+    pins = dict(expected_version=expected_version, expected_source_revision=expected_source_revision)
     if not prefix.exists() and not prefix.is_symlink():
-        stage(bundle, prefix, key)
-    verify_stage(bundle, prefix, key)
+        stage(bundle, prefix, key, **pins)
+    verify_stage(bundle, prefix, key, **pins)
     # Replace this foreground process; no shell, system service, or legacy
     # settings. The signed binary performs native route and config validation.
     binary = prefix / "bin" / "arcum-operations"
@@ -184,6 +185,8 @@ def main():
     p = sub.add_parser("launch")
     for name in ("bundle", "prefix", "key", "config"):
         p.add_argument(name)
+    p.add_argument('--expect-version')
+    p.add_argument('--expect-source-revision')
     a = parser.parse_args()
     if a.action == "init-sessions":
         init(a.path)
@@ -194,7 +197,8 @@ def main():
     elif a.action == "revoke-user":
         print("Revoked sessions:", revoke(a.path, a.ship, a.user))
     else:
-        launch(a.bundle, a.prefix, a.key, a.config)
+        launch(a.bundle, a.prefix, a.key, a.config, expected_version=a.expect_version,
+               expected_source_revision=a.expect_source_revision)
 
 
 if __name__ == "__main__":

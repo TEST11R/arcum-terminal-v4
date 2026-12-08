@@ -13,6 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'installers'))
 import bundle
 import install
+import native_lab
 
 
 class SignedBundleTests(unittest.TestCase):
@@ -38,6 +39,57 @@ class SignedBundleTests(unittest.TestCase):
         with self.assertRaises((OSError, ValueError, subprocess.SubprocessError)):
             bundle.stage(self.target, self.prefix, key or self.pub)
         self.assertFalse(self.prefix.exists())
+
+    def test_versioned_bundle_requires_exact_requested_version(self):
+        target = self.root / 'versioned'
+        revision = 'a' * 40
+        bundle.pack(self.build, target, self.key, version='4.2.0', source_revision=revision)
+        with self.assertRaisesRegex(ValueError, 'requested version'):
+            bundle.stage(target, self.prefix, self.pub, expected_version='4.1.0')
+        self.assertFalse(self.prefix.exists())
+        with self.assertRaisesRegex(ValueError, 'requested version'):
+            bundle.verify_bundle(self.target, self.pub, expected_version='4.2.0')
+        bundle.verify_bundle(target, self.pub, expected_version='4.2.0')
+        bundle.stage(target, self.prefix, self.pub, expected_version='4.2.0')
+        bundle.verify_stage(target, self.prefix, self.pub, expected_version='4.2.0')
+        manifest = json.loads((self.prefix / 'manifest.json').read_text())
+        self.assertEqual((manifest['format'], manifest['version'], manifest['source_revision']),
+                         (2, '4.2.0', revision))
+
+    def test_exact_source_pin_and_native_release_binding(self):
+        target = self.root / 'versioned'
+        revision = 'a' * 40
+        bundle.pack(self.build, target, self.key, version='4.2.0', source_revision=revision)
+        with self.assertRaisesRegex(ValueError, 'requested source revision'):
+            bundle.verify_bundle(self.target, self.pub, expected_source_revision=revision)
+        with self.assertRaisesRegex(ValueError, 'requested source revision'):
+            bundle.stage(target, self.prefix, self.pub, expected_source_revision='b' * 40)
+        self.assertFalse(self.prefix.exists())
+        bundle.stage(target, self.prefix, self.pub, expected_source_revision=revision)
+        with self.assertRaisesRegex(ValueError, 'requested source revision'):
+            bundle.verify_stage(target, self.prefix, self.pub, expected_source_revision='b' * 40)
+        bundle.verify_stage(target, self.prefix, self.pub, expected_source_revision=revision)
+        state = self.root / 'state'
+        state.mkdir(mode=0o700)
+        # Exercise binding logic independently from trusted directory-chain checks.
+        with patch.object(native_lab, 'private_read', side_effect=lambda p: json.loads(p.read_text())):
+            with self.assertRaises(FileNotFoundError):
+                native_lab.verify_state_release(self.prefix, state)
+            record = native_lab.release_binding(self.prefix)
+            (state / 'release.json').write_text(json.dumps(record))
+            native_lab.verify_state_release(self.prefix, state)
+            record['manifest_sha256'] = '0' * 64
+            (state / 'release.json').write_text(json.dumps(record))
+            with self.assertRaisesRegex(ValueError, 'different signed release'):
+                native_lab.verify_state_release(self.prefix, state)
+
+    def test_version_and_revision_must_be_supplied_together(self):
+        target = self.root / 'invalid-release'
+        for version, revision in [('4.2.0', None), (None, 'a' * 40), ('4.2', 'a' * 40)]:
+            with self.subTest(version=version, revision=revision):
+                with self.assertRaises(ValueError):
+                    bundle.pack(self.build, target, self.key, version=version, source_revision=revision)
+                self.assertFalse(target.exists())
 
     def test_signed_round_trip(self):
         self.assertEqual(bundle.stage(self.target, self.prefix, self.pub), self.prefix)

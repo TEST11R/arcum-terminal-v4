@@ -376,7 +376,12 @@
         "stage": "python3 installers/bundle.py stage BUNDLE PREFIX TRUSTED_PUBLIC_KEY",
         "signature": "Ed25519",
         "synthetic_fixtures": true,
-        "production": false
+        "production": false,
+        "versioned_manifest_format": 2,
+        "versioned_pack_flags": "--version MAJOR.MINOR.PATCH --source-revision SOURCE_SHA",
+        "version_check_flag": "--expect-version MAJOR.MINOR.PATCH",
+        "source_revision_check_flag": "--expect-source-revision SOURCE_SHA",
+        "native_state_release_binding": "release.json: exact signed manifest digest"
       }
     },
     "inherited_evidence_only": true,
@@ -535,10 +540,33 @@
       "concurrent_native_operations_per_listener": 4,
       "browser_reopen_refreshes_workspace": true,
       "route": "POST /v4/ship/files",
-      "copy_candidate": {"route":"POST /v4/ship/files/copy","scope":"two distinct resources in the same Ship","maximum_bytes":2048,"destination":"create only","response":["copied_bytes","source_job","destination_job"],"browser_action":true},
-      "move_candidate": {"route":"POST /v4/ship/files/move","scope":"two distinct resources in the same Ship","maximum_bytes":2048,"source_removal":["confirmed","unconfirmed"],"browser_action":true},
+      "copy_candidate": {
+        "route": "POST /v4/ship/files/copy",
+        "scope": "two distinct resources in the same Ship",
+        "maximum_bytes": 2048,
+        "destination": "create only",
+        "response": [
+          "copied_bytes",
+          "source_job",
+          "destination_job"
+        ],
+        "browser_action": true
+      },
+      "move_candidate": {
+        "route": "POST /v4/ship/files/move",
+        "scope": "two distinct resources in the same Ship",
+        "maximum_bytes": 2048,
+        "source_removal": [
+          "confirmed",
+          "unconfirmed"
+        ],
+        "browser_action": true
+      },
       "asset": "GET /v4/server-files.js",
-      "file_identity": {"stat_response":"identity","remove_request":"optional signed expected_identity"},
+      "file_identity": {
+        "stat_response": "identity",
+        "remove_request": "optional signed expected_identity"
+      },
       "workspace_field": "file_manager: bool; true only with qualified runtime and candidate tools",
       "operations": [
         "directory_list",
@@ -576,15 +604,46 @@
       "explicit_close_releases_master": true,
       "idle_expiry_releases_master": true,
       "trusted_idle_revalidation": true,
-      "browser_frame_limits": {"input_bytes":8192,"output_bytes":32768,"pending_input_bytes":65536,"pending_output_bytes":262144,"pending_events":128},
+      "browser_frame_limits": {
+        "input_bytes": 8192,
+        "output_bytes": 32768,
+        "pending_input_bytes": 65536,
+        "pending_output_bytes": 262144,
+        "pending_events": 128
+      },
       "async_transport_lifecycle": "serialized sends/resizes; fail-closed on rejection, invalid output or queue overflow; late connections closed",
-      "session_wire": {"magic":"ATV4","header_bytes":33,"nonce_bytes":16,"sequence":"zero-based per direction","input_bytes":8192,"output_bytes":32768,"pending_input_bytes":65536,"pending_events":128,"send_deadline_ms":5000,"explicit_close_notice":"one empty local notice; not independent job closure","transport":"qualified authenticated packet channel required"},
-      "local_unix_stream_candidate": {"peer":"trusted non-root kernel UID","io":"nonblocking fragmented ATV4 frames","frame_deadline_ms":5000,"buffer":"one input and one output frame","idle_and_backpressure":"fresh trusted authority required each step","authority_lookup_failure":"close PTY and socket; no cached fallback or retry","closure":"immediate local descriptor release; independent evidence still required"},
+      "session_wire": {
+        "magic": "ATV4",
+        "header_bytes": 33,
+        "nonce_bytes": 16,
+        "sequence": "zero-based per direction",
+        "input_bytes": 8192,
+        "output_bytes": 32768,
+        "pending_input_bytes": 65536,
+        "pending_events": 128,
+        "send_deadline_ms": 5000,
+        "explicit_close_notice": "one empty local notice; not independent job closure",
+        "transport": "qualified authenticated packet channel required"
+      },
+      "local_unix_stream_candidate": {
+        "peer": "trusted non-root kernel UID",
+        "io": "nonblocking fragmented ATV4 frames",
+        "frame_deadline_ms": 5000,
+        "buffer": "one input and one output frame",
+        "idle_and_backpressure": "fresh trusted authority required each step",
+        "authority_lookup_failure": "close PTY and socket; no cached fallback or retry",
+        "closure": "immediate local descriptor release; independent evidence still required"
+      },
       "live_transport_mounted": false
     }
   },
   "native_server_enrollment_candidate": {
-    "agent_http_response": {"claim_status": 200, "observe_status": 204, "redirects": "refused", "diagnostics": "status-only; no response body or token"},
+    "agent_http_response": {
+      "claim_status": 200,
+      "observe_status": 204,
+      "redirects": "refused",
+      "diagnostics": "status-only; no response body or token"
+    },
     "production": false,
     "commands": [
       "pull.sh HTTPS_ORIGIN TOKEN",
@@ -610,7 +669,14 @@
     "linked_predecessor_revocation": "new linked tokens transition to REVOKED atomically with generation replacement; legacy replay rejected by generation fence",
     "disposable_native_rotation_test_passed": true
   },
-  "native_exact_key_read": {"operation":"bounded Match on unique key","native_requests_per_lookup":1,"max_matches":2,"accept_at_most":1,"fence_recheck_required":true,"schema_or_authority_change":false},
+  "native_exact_key_read": {
+    "operation": "bounded Match on unique key",
+    "native_requests_per_lookup": 1,
+    "max_matches": 2,
+    "accept_at_most": 1,
+    "fence_recheck_required": true,
+    "schema_or_authority_change": false
+  },
   "native_login_reliability": {
     "get": "/v4/session",
     "post": "/v4/session",

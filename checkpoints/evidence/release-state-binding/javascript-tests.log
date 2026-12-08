@@ -1,0 +1,15 @@
+
+> arcum-server-components@0.1.0 test
+> node test.mjs && node bridge-read-test.mjs && node terminal-wire-test.mjs
+
+File Manager helper checks passed.
+File Manager idle and reopen checks passed.
+File Manager request deadline checks passed.
+Bridge read timeout, stalled body, proxy timeout, safe tabs and stale selection checks passed.
+Superseded dashboard and inventory request cancellation passed.
+Resource operation history refresh checks passed.
+Inventory module mapping and authorization display checks passed.
+Unsupported resource versions cannot inherit Server v1 module tabs or stale module metadata.
+Signed observation expiry display checks passed.
+ATV4 browser codec and packet transport tests passed
+Stalled-send deadline and immediate disconnect regressions passed
