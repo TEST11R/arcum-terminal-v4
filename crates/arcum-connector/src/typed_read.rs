@@ -972,11 +972,12 @@ mod file_operation_tests {
             v["entries"],
             serde_json::json!([{"name":"docs","kind":"directory"},{"name":"link","kind":"symlink"}])
         );
+        assert_eq!(bounded_file(&dir, "docs/original.txt", 0, 1024).unwrap(), data);
         let v: serde_json::Value =
             serde_json::from_slice(&directory_list(&dir, Some("docs"), 32).unwrap()).unwrap();
         assert_eq!(
             v["entries"],
-            serde_json::json!([{"name":"report.txt","kind":"file"}])
+            serde_json::json!([{"name":"original.txt","kind":"file"},{"name":"report.txt","kind":"file"}])
         );
     }
 }
