@@ -204,6 +204,13 @@
       "status": "pending",
       "environment": "isolated local Linux sandbox",
       "source_revision": "0ce59f7a0de2bf9814692ac995dcda58650b5a44"
+    },
+    {
+      "id": "T4-G03",
+      "work": "Confirm private copy response correlates the authorized source and destination jobs with their entries in the scoped operation history",
+      "requires": "T4-G01 two-resource native fixture",
+      "status": "pending",
+      "environment": "isolated Linux sandbox"
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",

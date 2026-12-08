@@ -113,6 +113,21 @@ pub fn execute(
     ctx: &ShipContext,
     r: Request<'_>,
 ) -> Result<Vec<u8>, DeliveryError> {
+    execute_with_job(runtime, registry, catalog, ctx, r).map(|completed| completed.bytes)
+}
+
+pub(crate) struct CompletedFile {
+    pub(crate) job: Uuid,
+    pub(crate) bytes: Vec<u8>,
+}
+
+pub(crate) fn execute_with_job(
+    runtime: &dyn FileRuntime,
+    registry: &ShipRuntimeRegistry,
+    catalog: &Catalog<'_>,
+    ctx: &ShipContext,
+    r: Request<'_>,
+) -> Result<CompletedFile, DeliveryError> {
     if r.resource.resource_type.id != "server"
         || !is_file_operation(r.operation.kind())
         || !runtime.available(r.resource)
@@ -194,7 +209,10 @@ pub fn execute(
     if now()? >= access_expires {
         return Err(DeliveryError::Clock);
     }
-    Ok(result.reply.output)
+    Ok(CompletedFile {
+        job,
+        bytes: result.reply.output,
+    })
 }
 
 #[cfg(test)]

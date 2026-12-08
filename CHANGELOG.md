@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Return both native job IDs when a cross-resource copy succeeds.
+
 - Add a File Manager destination picker and native route for authorized create-only copies of small files between two resources in one Ship.
 
 - Bound concurrent native File Manager operations to four per listener.

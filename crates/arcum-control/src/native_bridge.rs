@@ -690,12 +690,12 @@ fn run_file(
     account: VerifiedAccount,
     request: &FileBody,
     before: &FileAuthorization,
-) -> Result<Vec<u8>, StatusCode> {
+) -> Result<crate::native_files::CompletedFile, StatusCode> {
     let runtime = bridge
         .files
         .as_ref()
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    let output = crate::native_files::execute(
+    let output = crate::native_files::execute_with_job(
         runtime.runtime.provider().as_ref(),
         &bridge.registry,
         &bridge.catalog(),
@@ -746,7 +746,7 @@ async fn files(
 ) -> Result<Response, StatusCode> {
     let account = account(auth)?;
     let permit = admit_file_worker(&bridge, &headers)?;
-    let bytes = tokio::task::spawn_blocking(move || {
+    let completed = tokio::task::spawn_blocking(move || {
         // Keep the slot until native processing ends, even if HTTP disconnects.
         let _permit = permit;
         let before = authorize_file(&bridge, account, &request, StatusCode::FORBIDDEN)?;
@@ -754,7 +754,7 @@ async fn files(
     })
     .await
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
-    Ok(private(serde_json::json!({"bytes":bytes})))
+    Ok(private(serde_json::json!({"bytes":completed.bytes})))
 }
 
 #[derive(Deserialize)]
@@ -785,7 +785,7 @@ async fn copy_file(
     if request.source.resource == request.destination.resource {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let copied = tokio::task::spawn_blocking(move || {
+    let (copied, source_job, destination_job) = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let source = FileBody {
             resource: request.source.resource,
@@ -823,22 +823,24 @@ async fn copy_file(
         if source_before.context != destination_before.context {
             return Err(StatusCode::CONFLICT);
         }
-        let bytes = run_file(&bridge, account, &source, &source_before)?;
-        if bytes.len() > MAX_FILE_CREATE as usize {
+        let read = run_file(&bridge, account, &source, &source_before)?;
+        if read.bytes.len() > MAX_FILE_CREATE as usize {
             return Err(StatusCode::PAYLOAD_TOO_LARGE);
         }
-        let destination = create(bytes);
+        let destination = create(read.bytes);
         let destination_current =
             authorize_file(&bridge, account, &destination, StatusCode::FORBIDDEN)?;
         if !destination_before.matches(&destination_current) {
             return Err(StatusCode::CONFLICT);
         }
-        run_file(&bridge, account, &destination, &destination_current)?;
-        Ok::<_, StatusCode>(destination.payload.len())
+        let written = run_file(&bridge, account, &destination, &destination_current)?;
+        Ok::<_, StatusCode>((destination.payload.len(), read.job, written.job))
     })
     .await
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
-    Ok(private(serde_json::json!({"copied_bytes":copied})))
+    Ok(private(
+        serde_json::json!({"copied_bytes":copied,"source_job":source_job,"destination_job":destination_job}),
+    ))
 }
 
 #[cfg(test)]
