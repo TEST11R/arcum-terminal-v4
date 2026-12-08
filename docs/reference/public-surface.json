@@ -657,6 +657,15 @@
         "program": "trusted local deployment only",
         "runtime_mounted": false,
         "independent_closure_qualified": false
+      },
+      "independent_attestation_candidate": {
+        "wire": "AFP1",
+        "request_kind": 5,
+        "reply_kind": 6,
+        "scope": "exact brought-in terminal claim; distinct signer and exact enrolled device key",
+        "refresh": "new signed proof for each scheduled step; no cached fallback",
+        "initial_open_deadline_ms": 5000,
+        "live_transport_mounted": false
       }
     }
   },

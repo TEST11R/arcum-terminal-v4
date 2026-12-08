@@ -1015,6 +1015,21 @@ impl ResolvedRead {
         lease_signature: &[u8; 64],
         worker_key: &[u8; 32],
     ) -> Result<CurrentAuthority, StoreError> {
+        Ok(self
+            .claimed_terminal_snapshot(ctx, dispatch, lease_signature, worker_key)?
+            .current)
+    }
+
+    /// Terminal-specific native snapshot. The returned material is the same
+    /// exact resource/tool/host policy shape as other attestation snapshots.
+    /// No file scope, new claim or renewal is authorized here.
+    pub fn claimed_terminal_snapshot(
+        &self,
+        ctx: &ShipContext,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+        worker_key: &[u8; 32],
+    ) -> Result<ClaimedFileSnapshot, StoreError> {
         if self.connection.allocation.is_some()
             || self.resource.resource_type.id != "server"
             || self.operation != dispatch.operation
@@ -1034,7 +1049,15 @@ impl ResolvedRead {
         if now < input.now || now >= current.valid_until || now >= dispatch.lease.expires_at {
             return Err(StoreError::Denied);
         }
-        Ok(current)
+        Ok(ClaimedFileSnapshot {
+            current,
+            resource: self.resource.clone(),
+            qualified_tool: self.qualified_tool.clone(),
+            tool: self.tool.clone(),
+            connection: self.connection.clone(),
+            policy: self.execution.clone(),
+            checked_at: now,
+        })
     }
 
     /// Exact native snapshot for a provisioned file attestation service.

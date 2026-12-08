@@ -29,18 +29,21 @@ struct Query {
 enum ProofScope {
     Read,
     Write,
+    Terminal,
 }
 impl ProofScope {
     fn request_kind(self) -> u8 {
         match self {
             Self::Read => 1,
             Self::Write => 3,
+            Self::Terminal => 5,
         }
     }
     fn response_kind(self) -> u8 {
         match self {
             Self::Read => 2,
             Self::Write => 4,
+            Self::Terminal => 6,
         }
     }
     fn permits(self, d: &ReadDispatch) -> bool {
@@ -53,6 +56,10 @@ impl ProofScope {
                             | OperationKind::FileRead
                             | OperationKind::FileStat
                     )
+            }
+            Self::Terminal => {
+                d.lease.binding.capability == Capability::TerminalOpen
+                    && d.operation.kind() == OperationKind::TerminalOpen
             }
             Self::Write => {
                 d.lease.binding.capability == Capability::FilesWrite
@@ -260,6 +267,24 @@ impl<S: Read + Write> AuthorityProofSource for OneShotWriteProofChannel<S> {
         fetch_scoped(&mut self.0, ProofScope::Write, d, l, s)
     }
 }
+/// One exchange exclusively for a terminal claim. Revalidation requires a
+/// new authenticated channel and never repeats an uncertain exchange.
+pub struct OneShotTerminalProofChannel<S>(Option<S>);
+impl<S: Read + Write> OneShotTerminalProofChannel<S> {
+    pub fn from_verified_stream(stream: S) -> Self {
+        Self(Some(stream))
+    }
+}
+impl<S: Read + Write> AuthorityProofSource for OneShotTerminalProofChannel<S> {
+    fn fetch_proof(
+        &mut self,
+        d: &ReadDispatch,
+        l: &[u8; 64],
+        s: &[u8; 64],
+    ) -> Result<AttestedLocalAuthority, WorkerError> {
+        fetch_scoped(&mut self.0, ProofScope::Terminal, d, l, s)
+    }
+}
 fn fetch_scoped<S: Read + Write>(
     slot: &mut Option<S>,
     scope: ProofScope,
@@ -307,6 +332,18 @@ pub fn serve_write_only_one(
     ) -> Result<AttestedLocalAuthority, WorkerError>,
 ) -> Result<(), WorkerError> {
     serve_scoped_one(stream, ProofScope::Write, issue)
+}
+/// Separate terminal-only signer endpoint. Read and write proof frames
+/// cannot reach this callback and terminal frames cannot reach theirs.
+pub fn serve_terminal_only_one(
+    stream: &mut (impl Read + Write),
+    issue: impl FnOnce(
+        &ReadDispatch,
+        &[u8; 64],
+        &[u8; 64],
+    ) -> Result<AttestedLocalAuthority, WorkerError>,
+) -> Result<(), WorkerError> {
+    serve_scoped_one(stream, ProofScope::Terminal, issue)
 }
 fn serve_scoped_one(
     stream: &mut (impl Read + Write),
@@ -416,6 +453,26 @@ pub fn serve_write_only_unix(
         std::time::Duration::from_secs(10),
     )?;
     serve_write_only_one(&mut channel, issue)
+}
+
+#[cfg(target_os = "linux")]
+pub fn serve_terminal_only_unix(
+    stream: &mut std::os::unix::net::UnixStream,
+    expected: &FileAttestorPeer,
+    issue: impl FnOnce(
+        &ReadDispatch,
+        &[u8; 64],
+        &[u8; 64],
+    ) -> Result<AttestedLocalAuthority, WorkerError>,
+) -> Result<(), WorkerError> {
+    if !expected.matches(stream) {
+        return Err(WorkerError::Authority);
+    }
+    let mut channel = DeadlineUnixStream::new(
+        stream.try_clone().map_err(|_| WorkerError::Wire)?,
+        std::time::Duration::from_secs(10),
+    )?;
+    serve_terminal_only_one(&mut channel, issue)
 }
 
 /// One exchange, one monotonic deadline, no socket reuse after failure.
@@ -537,6 +594,22 @@ impl OneShotWriteProofChannel<DeadlineUnixStream> {
     }
 }
 
+#[cfg(target_os = "linux")]
+impl OneShotTerminalProofChannel<DeadlineUnixStream> {
+    pub fn from_unix_peer(
+        stream: std::os::unix::net::UnixStream,
+        expected: &FileAttestorPeer,
+        timeout: std::time::Duration,
+    ) -> Result<Self, WorkerError> {
+        if !expected.matches(&stream) {
+            return Err(WorkerError::Authority);
+        }
+        Ok(Self::from_verified_stream(DeadlineUnixStream::new(
+            stream, timeout,
+        )?))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -630,6 +703,69 @@ mod tests {
                 Err(WorkerError::Wire)
             ));
         }
+    }
+
+    #[test]
+    fn terminal_proof_scope_is_separate() {
+        use crate::file_attestor::proof_test_dispatch;
+        use arcum_domain::typed_read::ReadRequest;
+        let terminal = proof_test_dispatch(ReadRequest::TerminalOpen { cols: 80, rows: 24 });
+        let read = proof_test_dispatch(ReadRequest::DirectoryList {
+            path: None,
+            max_entries: 4,
+        });
+        let query = |d: &ReadDispatch| Query {
+            dispatch: d.clone(),
+            lease_signature: vec![1; 64],
+            dispatch_signature: vec![2; 64],
+        };
+        let wire = |d: &ReadDispatch, kind| {
+            let mut c = std::io::Cursor::new(Vec::new());
+            send(&mut c, kind, &query(d), MAX_QUERY).unwrap();
+            c.set_position(0);
+            c
+        };
+        assert!(query(&terminal).pins(ProofScope::Terminal).is_ok());
+        assert!(query(&terminal).pins(ProofScope::Read).is_err());
+        assert!(query(&terminal).pins(ProofScope::Write).is_err());
+        assert!(query(&read).pins(ProofScope::Terminal).is_err());
+        assert!(
+            serve_read_only_one(&mut wire(&terminal, 5), |_, _, _| panic!(
+                "terminal reached read signer"
+            ))
+            .is_err()
+        );
+        assert!(
+            serve_write_only_one(&mut wire(&terminal, 3), |_, _, _| panic!(
+                "terminal reached write signer"
+            ))
+            .is_err()
+        );
+        assert!(
+            serve_terminal_only_one(&mut wire(&read, 5), |_, _, _| panic!(
+                "read reached terminal signer"
+            ))
+            .is_err()
+        );
+        let mut reached = false;
+        assert!(matches!(
+            serve_terminal_only_one(&mut wire(&terminal, 5), |d, l, s| {
+                assert_eq!(d, &terminal);
+                assert_eq!(l, &[1; 64]);
+                assert_eq!(s, &[2; 64]);
+                reached = true;
+                Err(WorkerError::Authority)
+            }),
+            Err(WorkerError::Authority)
+        ));
+        assert!(reached);
+        let mut channel =
+            OneShotTerminalProofChannel::from_verified_stream(std::io::Cursor::new(Vec::new()));
+        assert!(channel.fetch_proof(&read, &[1; 64], &[2; 64]).is_err());
+        assert!(matches!(
+            channel.fetch_proof(&terminal, &[1; 64], &[2; 64]),
+            Err(WorkerError::Authority)
+        ));
     }
 
     #[test]

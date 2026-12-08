@@ -92,7 +92,7 @@ pub fn issue_claimed_file_authority(
         lease_signature,
         dispatch_signature,
         pins,
-        false,
+        AttestationScope::Read,
         signer,
     )
 }
@@ -119,9 +119,77 @@ pub fn issue_claimed_file_write_authority(
         lease_signature,
         dispatch_signature,
         &pins.authority,
-        true,
+        AttestationScope::Write,
         signer,
     )
+}
+
+/// Independent terminal attestor pins. No grant or device is selected by
+/// a caller; the exact provisioned scope must match the claimed operation.
+pub struct TerminalAttestorPins {
+    pub authority: FileAttestorPins,
+    pub ship: Uuid,
+    pub resource: Uuid,
+    pub connector: Uuid,
+    pub generation: u64,
+    pub grant: Uuid,
+    pub tool: Uuid,
+}
+impl TerminalAttestorPins {
+    fn permits(&self, dispatch: &ReadDispatch) -> bool {
+        let b = &dispatch.lease.binding;
+        ![
+            self.ship,
+            self.resource,
+            self.connector,
+            self.grant,
+            self.tool,
+        ]
+        .iter()
+        .any(Uuid::is_nil)
+            && self.generation != 0
+            && b.ship == self.ship
+            && b.resource == self.resource
+            && b.connector == self.connector
+            && b.connector_generation == self.generation
+            && b.grant == self.grant
+            && b.tool == self.tool
+            && b.capability == Capability::TerminalOpen
+            && dispatch.operation.kind() == OperationKind::TerminalOpen
+    }
+}
+
+/// This terminal-only entry point requires the independent signer and a
+/// freshly resolved authenticated member on each proof request, including
+/// idle revalidation. No file permission or execution dispatch is created.
+pub fn issue_claimed_terminal_authority(
+    resolved: &ResolvedRead,
+    actor: &ShipContext,
+    dispatch: &ReadDispatch,
+    lease_signature: &[u8; 64],
+    dispatch_signature: &[u8; 64],
+    pins: &TerminalAttestorPins,
+    signer: &mut impl FileAttestorSigner,
+) -> Result<AttestedLocalAuthority, WorkerError> {
+    if !pins.permits(dispatch) {
+        return Err(WorkerError::Authority);
+    }
+    issue_file_authority(
+        resolved,
+        actor,
+        dispatch,
+        lease_signature,
+        dispatch_signature,
+        &pins.authority,
+        AttestationScope::Terminal,
+        signer,
+    )
+}
+
+enum AttestationScope {
+    Read,
+    Write,
+    Terminal,
 }
 
 fn issue_file_authority(
@@ -131,7 +199,7 @@ fn issue_file_authority(
     lease_signature: &[u8; 64],
     dispatch_signature: &[u8; 64],
     pins: &FileAttestorPins,
-    write: bool,
+    scope: AttestationScope,
     signer: &mut impl FileAttestorSigner,
 ) -> Result<AttestedLocalAuthority, WorkerError> {
     let attestor = signer.public_key();
@@ -151,10 +219,14 @@ fn issue_file_authority(
         dispatch_signature,
     )
     .map_err(|_| WorkerError::Signature)?;
-    let snapshot = if write {
-        resolved.claimed_file_write_snapshot(actor, dispatch, lease_signature, &pins.worker_key)
-    } else {
-        resolved.claimed_file_snapshot(actor, dispatch, lease_signature)
+    let snapshot = match scope {
+        AttestationScope::Write => {
+            resolved.claimed_file_write_snapshot(actor, dispatch, lease_signature, &pins.worker_key)
+        }
+        AttestationScope::Read => resolved.claimed_file_snapshot(actor, dispatch, lease_signature),
+        AttestationScope::Terminal => {
+            resolved.claimed_terminal_snapshot(actor, dispatch, lease_signature, &pins.worker_key)
+        }
     }
     .map_err(|_| WorkerError::Authority)?;
     let (authority, resource, qualified_tool, tool, connection, policy, checked_at) =

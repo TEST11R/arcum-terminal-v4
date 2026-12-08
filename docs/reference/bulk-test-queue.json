@@ -311,6 +311,24 @@
         "--exact",
         "--nocapture"
       ]
+    },
+    {
+      "id": "T4-TAT01",
+      "work": "Actual independent native terminal attestor process, successful AFP1 5/6 exchange, peer identity, repeated fresh proof and loss revocation through actual PTY; cross-host transport and browser separate",
+      "status": "pending",
+      "requires": "Qualified deployment composition and native proof service; no cached authority",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-connector",
+        "--features",
+        "live",
+        "--",
+        "--include-ignored",
+        "--test-threads=1"
+      ]
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",
@@ -886,6 +904,16 @@
       "source_revision": "4d13228b56801948c05f0288b86d407937e85ac9",
       "scope": "Disposable real Chromium scripted HTTP fixture only",
       "log": "/data/arcum-lab/shellway-transfer-q/transfer-expanded.log"
+    }
+  ],
+  "executed_checks": [
+    {
+      "ids": [
+        "T4-TAT01"
+      ],
+      "scope": "Partial actual VPS direct build and local component regressions only: 13 connector tests passed, including actual PTY and independent signed fixture proof outage; native terminal claim 1 passed. Not a mounted independent-process or cross-host qualification.",
+      "exit": 0,
+      "log": "/data/arcum-lab/terminal-attested-runtime-20261208/connector.log"
     }
   ]
 }
