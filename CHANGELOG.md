@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prevent replay of an uncertain cross-resource transfer through the same File Manager dialog; clear stale entries and require a fresh listing. Add real Chromium transfer coverage.
+
 - Add a File Manager cross-resource move candidate with conditional source removal after verified destination creation.
 
 - Add a signed file identity condition for native removal.
