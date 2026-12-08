@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add explicitly scoped native file-write authority snapshot, independent write-only attestor and separate private proof frame kinds; preserve read-only compatibility and exact generation/grant/lease fencing. Add native and connector regressions; no production activation.
+
 - Prevent replay of an uncertain cross-resource transfer through the same File Manager dialog; clear stale entries and require a fresh listing. Add real Chromium transfer coverage.
 
 - Add a File Manager cross-resource move candidate with conditional source removal after verified destination creation.

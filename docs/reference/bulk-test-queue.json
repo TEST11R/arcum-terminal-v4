@@ -24,6 +24,8 @@
         "--locked",
         "-p",
         "arcum-store",
+        "--features",
+        "live",
         "--test",
         "mapper_live",
         "native_current_claimed_file_authority",
@@ -43,6 +45,8 @@
         "--locked",
         "-p",
         "arcum-connector",
+        "--features",
+        "live",
         "--test",
         "native_file_fast_browser_flow",
         "native_disposable_file_flow",
@@ -60,10 +64,12 @@
         "cargo",
         "test",
         "--workspace",
-        "--locked"
+        "--locked",
+        "--features",
+        "arcum-control/live,arcum-connector/live,arcum-store/live"
       ],
       "status": "pending",
-      "requires": "Isolated engine and test environment per developer reference."
+      "requires": "Isolated engine and full live-test environment per developer reference; explicitly run ignored non-root tests separately. Zero-test runs do not qualify a gate."
     },
     {
       "id": "T4-B05",
@@ -250,6 +256,46 @@
       "requires": "Two enrolled resources with exact stat/read/create/remove grants",
       "work": "Qualify same-Ship cross-resource move: require signed source identity, retain source on failed or uncertain create, refuse replaced source, report partial success, verify returned native jobs, reject stale grants and manual replay without overwriting destination",
       "source_revision": "b2550dbf22c2c420748b681bd0d6e377b2e33a86"
+    },
+    {
+      "id": "T4-W01",
+      "work": "Native claimed file-write authority: valid exact worker, read-path denial, wrong worker key, forged/substituted dispatch and cancellation",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-store",
+        "--features",
+        "live",
+        "--test",
+        "mapper_live",
+        "native_current_claimed_file_write_authority",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "status": "pending",
+      "requires": "Pinned disposable native engine and short non-production ARCUM_MAP_LAB."
+    },
+    {
+      "id": "T4-W02",
+      "work": "Independent read/write proof scopes and exact provisioned write pins",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-connector",
+        "--lib"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "T4-W03",
+      "work": "Provision and qualify separately authenticated write worker and write attestor for actual HTTP file writes and cross-resource transfer",
+      "status": "pending",
+      "requires": "Exact write grant, enrolled write ceiling, separate protected worker/attestor custody and disposable private file root. No production activation."
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",
@@ -752,6 +798,32 @@
       ],
       "exit": 0,
       "log": "/data/arcum-lab/shellway-transfer-q/transfer-expanded.log"
+    },
+    {
+      "ids": [
+        "T4-W01",
+        "T4-W02"
+      ],
+      "scope": "Shellway srv22075 staged source, locked offline all-targets type check only; no tests executed",
+      "command": [
+        "cargo",
+        "check",
+        "--offline",
+        "--locked",
+        "-p",
+        "arcum-store",
+        "-p",
+        "arcum-connector",
+        "-p",
+        "arcum-control",
+        "--all-targets",
+        "--features",
+        "arcum-store/live,arcum-connector/live",
+        "-j",
+        "2"
+      ],
+      "exit": 0,
+      "log": "/data/arcum-lab/independent-write-attestation-c805d396/check.log"
     }
   ],
   "local_environment": {

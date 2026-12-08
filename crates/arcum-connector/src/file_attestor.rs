@@ -1,9 +1,14 @@
 //! Trusted authority-service library. Do not provision its signer in a
 //! connector or in any web-facing handler. The worker only gets its public key.
 use crate::read_worker::{AttestedLocalAuthority, LocalAuthority, WorkerError};
-use arcum_domain::{ship::ShipContext, typed_read::ReadDispatch};
+use arcum_domain::{
+    execution_authority::Capability,
+    ship::ShipContext,
+    typed_read::{OperationKind, ReadDispatch},
+};
 use arcum_store::ship_authority::runtime_registry::ResolvedRead;
 use std::time::SystemTime;
+use uuid::Uuid;
 
 pub trait FileAttestorSigner {
     fn public_key(&self) -> [u8; 32];
@@ -14,6 +19,51 @@ pub struct FileAttestorPins {
     pub dispatcher_key: [u8; 32],
     pub dispatcher_expires_at: u64,
     pub worker_key: [u8; 32],
+}
+
+/// Operator-provisioned write attestor scope. Each exact grant/tool pair
+/// is provisioned independently; none of these pins come from request bytes.
+pub struct FileWriteAttestorPins {
+    pub authority: FileAttestorPins,
+    pub ship: Uuid,
+    pub resource: Uuid,
+    pub connector: Uuid,
+    pub generation: u64,
+    pub grant: Uuid,
+    pub tool: Uuid,
+    pub operation: OperationKind,
+}
+
+impl FileWriteAttestorPins {
+    fn permits(&self, dispatch: &ReadDispatch) -> bool {
+        let b = &dispatch.lease.binding;
+        ![
+            self.ship,
+            self.resource,
+            self.connector,
+            self.grant,
+            self.tool,
+        ]
+        .iter()
+        .any(Uuid::is_nil)
+            && self.generation != 0
+            && b.ship == self.ship
+            && b.resource == self.resource
+            && b.connector == self.connector
+            && b.connector_generation == self.generation
+            && b.grant == self.grant
+            && b.tool == self.tool
+            && b.capability == Capability::FilesWrite
+            && dispatch.operation.kind() == self.operation
+            && matches!(
+                self.operation,
+                OperationKind::FileCreate
+                    | OperationKind::DirectoryCreate
+                    | OperationKind::FileMove
+                    | OperationKind::FileReplace
+                    | OperationKind::FileRemove
+            )
+    }
 }
 
 fn now() -> Result<u64, WorkerError> {
@@ -35,6 +85,55 @@ pub fn issue_claimed_file_authority(
     pins: &FileAttestorPins,
     signer: &mut impl FileAttestorSigner,
 ) -> Result<AttestedLocalAuthority, WorkerError> {
+    issue_file_authority(
+        resolved,
+        actor,
+        dispatch,
+        lease_signature,
+        dispatch_signature,
+        pins,
+        false,
+        signer,
+    )
+}
+
+/// Write-specific service entry point. The existing read attestor can never
+/// authorize a mutation. A separately provisioned write service must pin the
+/// current enrolled worker, exact Ship/resource/generation and grant/tool.
+pub fn issue_claimed_file_write_authority(
+    resolved: &ResolvedRead,
+    actor: &ShipContext,
+    dispatch: &ReadDispatch,
+    lease_signature: &[u8; 64],
+    dispatch_signature: &[u8; 64],
+    pins: &FileWriteAttestorPins,
+    signer: &mut impl FileAttestorSigner,
+) -> Result<AttestedLocalAuthority, WorkerError> {
+    if !pins.permits(dispatch) {
+        return Err(WorkerError::Authority);
+    }
+    issue_file_authority(
+        resolved,
+        actor,
+        dispatch,
+        lease_signature,
+        dispatch_signature,
+        &pins.authority,
+        true,
+        signer,
+    )
+}
+
+fn issue_file_authority(
+    resolved: &ResolvedRead,
+    actor: &ShipContext,
+    dispatch: &ReadDispatch,
+    lease_signature: &[u8; 64],
+    dispatch_signature: &[u8; 64],
+    pins: &FileAttestorPins,
+    write: bool,
+    signer: &mut impl FileAttestorSigner,
+) -> Result<AttestedLocalAuthority, WorkerError> {
     let attestor = signer.public_key();
     let issuer = resolved.lease_issuer_key();
     let keys = [attestor, issuer, pins.dispatcher_key, pins.worker_key];
@@ -52,10 +151,14 @@ pub fn issue_claimed_file_authority(
         dispatch_signature,
     )
     .map_err(|_| WorkerError::Signature)?;
-    let (authority, resource, qualified_tool, tool, connection, policy, checked_at) = resolved
-        .claimed_file_snapshot(actor, dispatch, lease_signature)
-        .map_err(|_| WorkerError::Authority)?
-        .into_parts();
+    let snapshot = if write {
+        resolved.claimed_file_write_snapshot(actor, dispatch, lease_signature, &pins.worker_key)
+    } else {
+        resolved.claimed_file_snapshot(actor, dispatch, lease_signature)
+    }
+    .map_err(|_| WorkerError::Authority)?;
+    let (authority, resource, qualified_tool, tool, connection, policy, checked_at) =
+        snapshot.into_parts();
     let expires_at = checked_at
         .saturating_add(5)
         .min(dispatch.lease.expires_at)
@@ -87,4 +190,98 @@ pub fn issue_claimed_file_authority(
         return Err(WorkerError::Clock);
     }
     Ok(proof)
+}
+
+#[cfg(test)]
+pub(crate) fn proof_test_dispatch(
+    operation: arcum_domain::typed_read::ReadRequest,
+) -> ReadDispatch {
+    use arcum_domain::execution_authority::{Actor, Binding, Lease};
+    let id = Uuid::new_v4;
+    let capability = operation.capability();
+    ReadDispatch {
+        lease: Lease {
+            binding: Binding {
+                ship: id(),
+                actor_kind: Actor::Member,
+                actor: id(),
+                membership_or_delegation: id(),
+                authority_revision: 1,
+                grant: id(),
+                grant_revision: 1,
+                policy_revision: 1,
+                resource: id(),
+                resource_revision: 1,
+                connector: id(),
+                connector_generation: 1,
+                issuer: id(),
+                issuer_generation: 1,
+                tool: id(),
+                tool_version: 1,
+                adapter: id(),
+                adapter_version: 1,
+                capability,
+                operation_digest: [9; 32],
+                job: id(),
+            },
+            nonce: id(),
+            issued_at: 100,
+            expires_at: 130,
+        },
+        operation,
+        request: id(),
+        job_revision: 2,
+        claimed_at: 101,
+    }
+}
+
+#[cfg(test)]
+mod write_tests {
+    use super::*;
+    use arcum_domain::typed_read::ReadRequest;
+
+    #[test]
+    fn write_attestor_requires_exact_provisioned_binding_and_kind() {
+        let d = proof_test_dispatch(ReadRequest::FileCreate {
+            path: "fixture".into(),
+            length: 0,
+            content_digest: arcum_domain::execution_authority::operation_digest(&[]),
+        });
+        let b = &d.lease.binding;
+        let mut pins = FileWriteAttestorPins {
+            authority: FileAttestorPins {
+                dispatcher_key: [1; 32],
+                dispatcher_expires_at: 200,
+                worker_key: [2; 32],
+            },
+            ship: b.ship,
+            resource: b.resource,
+            connector: b.connector,
+            generation: b.connector_generation,
+            grant: b.grant,
+            tool: b.tool,
+            operation: OperationKind::FileCreate,
+        };
+        assert!(pins.permits(&d));
+        let mut wrong = d.clone();
+        wrong.lease.binding.grant = Uuid::new_v4();
+        assert!(!pins.permits(&wrong));
+        wrong = d.clone();
+        wrong.lease.binding.connector_generation += 1;
+        assert!(!pins.permits(&wrong));
+        wrong = d.clone();
+        wrong.lease.binding.resource = Uuid::new_v4();
+        assert!(!pins.permits(&wrong));
+        wrong = d.clone();
+        wrong.lease.binding.tool = Uuid::new_v4();
+        assert!(!pins.permits(&wrong));
+        wrong = d.clone();
+        wrong.lease.binding.capability = Capability::FilesRead;
+        assert!(!pins.permits(&wrong));
+        pins.operation = OperationKind::FileRemove;
+        assert!(!pins.permits(&d));
+        pins.operation = OperationKind::FileCreate;
+        pins.ship = Uuid::nil();
+        assert!(!pins.permits(&d));
+    }
 }

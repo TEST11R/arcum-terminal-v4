@@ -714,13 +714,63 @@ impl ShipLeaseStore {
         dispatch: &ReadDispatch,
         lease_signature: &[u8; 64],
     ) -> Result<CurrentAuthority, StoreError> {
+        let capability = dispatch.operation.capability();
+        if !capability.read_only() {
+            return Err(StoreError::Denied);
+        }
+        self.claimed_member_authority(ctx, input, dispatch, lease_signature, capability, None)
+    }
+
+    /// Separate write-only attestation entry point. Native grant, generation,
+    /// exact claim, lease and slot checks are shared with the read path.
+    pub(super) fn claimed_file_write_member_authority(
+        &self,
+        ctx: &ShipContext,
+        input: &ExecutionInput<'_>,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+        worker_key: &[u8; 32],
+    ) -> Result<CurrentAuthority, StoreError> {
+        use arcum_domain::typed_read::OperationKind;
+        if worker_key == &[0; 32]
+            || !matches!(
+                dispatch.operation.kind(),
+                OperationKind::FileCreate
+                    | OperationKind::DirectoryCreate
+                    | OperationKind::FileMove
+                    | OperationKind::FileReplace
+                    | OperationKind::FileRemove
+            )
+        {
+            return Err(StoreError::Denied);
+        }
+        self.claimed_member_authority(
+            ctx,
+            input,
+            dispatch,
+            lease_signature,
+            Capability::FilesWrite,
+            Some(worker_key),
+        )
+    }
+
+    fn claimed_member_authority(
+        &self,
+        ctx: &ShipContext,
+        input: &ExecutionInput<'_>,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+        capability: Capability,
+        worker_key: Option<&[u8; 32]>,
+    ) -> Result<CurrentAuthority, StoreError> {
         let b = &dispatch.lease.binding;
         if b.actor_kind != Actor::Member
             || b.actor != ctx.user_id()
             || b.membership_or_delegation != ctx.membership_id()
             || b.job != input.job
             || b.grant != input.grant
-            || !b.capability.read_only()
+            || b.capability != capability
+            || dispatch.operation.capability() != capability
             || dispatch
                 .operation
                 .canonical_bytes()
@@ -747,7 +797,9 @@ impl ShipLeaseStore {
             return Err(StoreError::Denied);
         }
         let resolved = self.resolve_member(&snap, ctx, input, Some(input.job))?;
-        if resolved.generation.public_key != job.connector_key {
+        if resolved.generation.public_key != job.connector_key
+            || worker_key.is_some_and(|key| key != &job.connector_key)
+        {
             return Err(StoreError::Denied);
         }
         self.slot(&snap, &job.lease)?;

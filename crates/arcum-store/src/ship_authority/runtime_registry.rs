@@ -1015,21 +1015,65 @@ impl ResolvedRead {
         dispatch: &ReadDispatch,
         lease_signature: &[u8; 64],
     ) -> Result<ClaimedFileSnapshot, StoreError> {
+        self.claimed_file_snapshot_for(ctx, dispatch, lease_signature, None)
+    }
+
+    /// Separate opt-in write attestation. Only bounded member filesystem
+    /// operations on a brought-in Server, with the exact enrolled worker key.
+    /// Does not claim or replay a job, and never grants shell/service access.
+    pub fn claimed_file_write_snapshot(
+        &self,
+        ctx: &ShipContext,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+        worker_key: &[u8; 32],
+    ) -> Result<ClaimedFileSnapshot, StoreError> {
+        self.claimed_file_snapshot_for(ctx, dispatch, lease_signature, Some(worker_key))
+    }
+
+    fn claimed_file_snapshot_for(
+        &self,
+        ctx: &ShipContext,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+        write_worker_key: Option<&[u8; 32]>,
+    ) -> Result<ClaimedFileSnapshot, StoreError> {
         use arcum_domain::typed_read::OperationKind;
+        let allowed = match write_worker_key {
+            None => matches!(
+                self.operation.kind(),
+                OperationKind::DirectoryList | OperationKind::FileRead | OperationKind::FileStat
+            ),
+            Some(_) => matches!(
+                self.operation.kind(),
+                OperationKind::FileCreate
+                    | OperationKind::DirectoryCreate
+                    | OperationKind::FileMove
+                    | OperationKind::FileReplace
+                    | OperationKind::FileRemove
+            ),
+        };
         if self.connection.allocation.is_some()
             || self.resource.resource_type.id != "server"
             || self.operation != dispatch.operation
-            || !matches!(
-                self.operation.kind(),
-                OperationKind::DirectoryList | OperationKind::FileRead | OperationKind::FileStat
-            )
+            || !allowed
         {
             return Err(StoreError::Denied);
         }
         let input = self.input()?;
-        let current =
-            self.store
-                .claimed_read_member_authority(ctx, &input, dispatch, lease_signature)?;
+        let current = match write_worker_key {
+            None => {
+                self.store
+                    .claimed_read_member_authority(ctx, &input, dispatch, lease_signature)?
+            }
+            Some(key) => self.store.claimed_file_write_member_authority(
+                ctx,
+                &input,
+                dispatch,
+                lease_signature,
+                key,
+            )?,
+        };
         let checked_at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| StoreError::Denied)?

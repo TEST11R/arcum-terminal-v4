@@ -25,15 +25,53 @@ struct Query {
     lease_signature: Vec<u8>,
     dispatch_signature: Vec<u8>,
 }
+#[derive(Clone, Copy)]
+enum ProofScope {
+    Read,
+    Write,
+}
+impl ProofScope {
+    fn request_kind(self) -> u8 {
+        match self {
+            Self::Read => 1,
+            Self::Write => 3,
+        }
+    }
+    fn response_kind(self) -> u8 {
+        match self {
+            Self::Read => 2,
+            Self::Write => 4,
+        }
+    }
+    fn permits(self, d: &ReadDispatch) -> bool {
+        match self {
+            Self::Read => {
+                d.lease.binding.capability == Capability::FilesRead
+                    && matches!(
+                        d.operation.kind(),
+                        OperationKind::DirectoryList
+                            | OperationKind::FileRead
+                            | OperationKind::FileStat
+                    )
+            }
+            Self::Write => {
+                d.lease.binding.capability == Capability::FilesWrite
+                    && matches!(
+                        d.operation.kind(),
+                        OperationKind::FileCreate
+                            | OperationKind::DirectoryCreate
+                            | OperationKind::FileMove
+                            | OperationKind::FileReplace
+                            | OperationKind::FileRemove
+                    )
+            }
+        }
+    }
+}
 impl Query {
-    fn pins(&self) -> Result<([u8; 64], [u8; 64]), WorkerError> {
+    fn pins(&self, scope: ProofScope) -> Result<([u8; 64], [u8; 64]), WorkerError> {
         let d = &self.dispatch;
-        if d.lease.binding.capability != Capability::FilesRead
-            || !matches!(
-                d.operation.kind(),
-                OperationKind::DirectoryList | OperationKind::FileRead | OperationKind::FileStat
-            )
-        {
+        if !scope.permits(d) {
             return Err(WorkerError::Authority);
         }
         d.signing_bytes().map_err(|_| WorkerError::Authority)?;
@@ -200,19 +238,47 @@ impl<S: Read + Write> AuthorityProofSource for OneShotProofChannel<S> {
         l: &[u8; 64],
         s: &[u8; 64],
     ) -> Result<AttestedLocalAuthority, WorkerError> {
-        let mut stream = self.0.take().ok_or(WorkerError::Authority)?;
-        let q = Query {
-            dispatch: d.clone(),
-            lease_signature: l.to_vec(),
-            dispatch_signature: s.to_vec(),
-        };
-        q.pins()?;
-        send(&mut stream, 1, &q, MAX_QUERY)?;
-        let wire: Proof = recv(&mut stream, 2, MAX_PROOF)?;
-        let proof = AttestedLocalAuthority::try_from(wire)?;
-        proof.signing_bytes(d)?;
-        Ok(proof)
+        fetch_scoped(&mut self.0, ProofScope::Read, d, l, s)
     }
+}
+
+/// Separate, explicitly provisioned mutation channel. It cannot send a read
+/// query and uses different frame kinds; older/read-only endpoints refuse it.
+pub struct OneShotWriteProofChannel<S>(Option<S>);
+impl<S: Read + Write> OneShotWriteProofChannel<S> {
+    pub fn from_verified_stream(stream: S) -> Self {
+        Self(Some(stream))
+    }
+}
+impl<S: Read + Write> AuthorityProofSource for OneShotWriteProofChannel<S> {
+    fn fetch_proof(
+        &mut self,
+        d: &ReadDispatch,
+        l: &[u8; 64],
+        s: &[u8; 64],
+    ) -> Result<AttestedLocalAuthority, WorkerError> {
+        fetch_scoped(&mut self.0, ProofScope::Write, d, l, s)
+    }
+}
+fn fetch_scoped<S: Read + Write>(
+    slot: &mut Option<S>,
+    scope: ProofScope,
+    d: &ReadDispatch,
+    l: &[u8; 64],
+    s: &[u8; 64],
+) -> Result<AttestedLocalAuthority, WorkerError> {
+    let mut stream = slot.take().ok_or(WorkerError::Authority)?;
+    let q = Query {
+        dispatch: d.clone(),
+        lease_signature: l.to_vec(),
+        dispatch_signature: s.to_vec(),
+    };
+    q.pins(scope)?;
+    send(&mut stream, scope.request_kind(), &q, MAX_QUERY)?;
+    let wire: Proof = recv(&mut stream, scope.response_kind(), MAX_PROOF)?;
+    let proof = AttestedLocalAuthority::try_from(wire)?;
+    proof.signing_bytes(d)?;
+    Ok(proof)
 }
 
 /// Serve one read-only claim request from a previously authenticated listener.
@@ -226,11 +292,41 @@ pub fn serve_read_only_one(
         &[u8; 64],
     ) -> Result<AttestedLocalAuthority, WorkerError>,
 ) -> Result<(), WorkerError> {
-    let q: Query = recv(stream, 1, MAX_QUERY)?;
-    let (l, s) = q.pins()?;
+    serve_scoped_one(stream, ProofScope::Read, issue)
+}
+
+/// Mutation attestation must be mounted separately with its own trusted
+/// write-scoped signer callback. Neither payload bytes nor root paths travel
+/// in this channel; the exact lease and operation digest bind those inputs.
+pub fn serve_write_only_one(
+    stream: &mut (impl Read + Write),
+    issue: impl FnOnce(
+        &ReadDispatch,
+        &[u8; 64],
+        &[u8; 64],
+    ) -> Result<AttestedLocalAuthority, WorkerError>,
+) -> Result<(), WorkerError> {
+    serve_scoped_one(stream, ProofScope::Write, issue)
+}
+fn serve_scoped_one(
+    stream: &mut (impl Read + Write),
+    scope: ProofScope,
+    issue: impl FnOnce(
+        &ReadDispatch,
+        &[u8; 64],
+        &[u8; 64],
+    ) -> Result<AttestedLocalAuthority, WorkerError>,
+) -> Result<(), WorkerError> {
+    let q: Query = recv(stream, scope.request_kind(), MAX_QUERY)?;
+    let (l, s) = q.pins(scope)?;
     let proof = issue(&q.dispatch, &l, &s)?;
     proof.signing_bytes(&q.dispatch)?;
-    send(stream, 2, &Proof::from(proof), MAX_PROOF)
+    send(
+        stream,
+        scope.response_kind(),
+        &Proof::from(proof),
+        MAX_PROOF,
+    )
 }
 
 /// Kernel identity expected on the private local attestor socket. Both
@@ -298,6 +394,28 @@ pub fn serve_read_only_unix(
         std::time::Duration::from_secs(10),
     )?;
     serve_read_only_one(&mut channel, issue)
+}
+
+/// The write service uses the same exact independently supervised Unix
+/// peer identity and monotonic exchange bound as the read-only service.
+#[cfg(target_os = "linux")]
+pub fn serve_write_only_unix(
+    stream: &mut std::os::unix::net::UnixStream,
+    expected: &FileAttestorPeer,
+    issue: impl FnOnce(
+        &ReadDispatch,
+        &[u8; 64],
+        &[u8; 64],
+    ) -> Result<AttestedLocalAuthority, WorkerError>,
+) -> Result<(), WorkerError> {
+    if !expected.matches(stream) {
+        return Err(WorkerError::Authority);
+    }
+    let mut channel = DeadlineUnixStream::new(
+        stream.try_clone().map_err(|_| WorkerError::Wire)?,
+        std::time::Duration::from_secs(10),
+    )?;
+    serve_write_only_one(&mut channel, issue)
 }
 
 /// One exchange, one monotonic deadline, no socket reuse after failure.
@@ -389,6 +507,22 @@ impl Drop for DeadlineUnixStream {
 impl OneShotProofChannel<DeadlineUnixStream> {
     /// The client authenticates the independently supervised attestor as
     /// well as the server authenticating its worker. No caller-selected peer.
+    pub fn from_unix_peer(
+        stream: std::os::unix::net::UnixStream,
+        expected: &FileAttestorPeer,
+        timeout: std::time::Duration,
+    ) -> Result<Self, WorkerError> {
+        if !expected.matches(&stream) {
+            return Err(WorkerError::Authority);
+        }
+        Ok(Self::from_verified_stream(DeadlineUnixStream::new(
+            stream, timeout,
+        )?))
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl OneShotWriteProofChannel<DeadlineUnixStream> {
     pub fn from_unix_peer(
         stream: std::os::unix::net::UnixStream,
         expected: &FileAttestorPeer,
@@ -496,5 +630,79 @@ mod tests {
                 Err(WorkerError::Wire)
             ));
         }
+    }
+
+    #[test]
+    fn read_and_write_proof_frames_are_separate_and_one_shot() {
+        use crate::file_attestor::proof_test_dispatch;
+        use arcum_domain::typed_read::ReadRequest;
+        let read = proof_test_dispatch(ReadRequest::DirectoryList {
+            path: None,
+            max_entries: 4,
+        });
+        let write = proof_test_dispatch(ReadRequest::FileCreate {
+            path: "fixture".into(),
+            length: 0,
+            content_digest: arcum_domain::execution_authority::operation_digest(&[]),
+        });
+        let unsupported = proof_test_dispatch(ReadRequest::HostFacts);
+        let query = |d: &ReadDispatch| Query {
+            dispatch: d.clone(),
+            lease_signature: vec![1; 64],
+            dispatch_signature: vec![2; 64],
+        };
+        assert!(query(&read).pins(ProofScope::Read).is_ok());
+        assert!(query(&write).pins(ProofScope::Write).is_ok());
+        assert!(query(&write).pins(ProofScope::Read).is_err());
+        assert!(query(&read).pins(ProofScope::Write).is_err());
+        assert!(query(&unsupported).pins(ProofScope::Read).is_err());
+        assert!(query(&unsupported).pins(ProofScope::Write).is_err());
+
+        let wire = |d: &ReadDispatch, kind| {
+            let mut c = std::io::Cursor::new(Vec::new());
+            send(&mut c, kind, &query(d), MAX_QUERY).unwrap();
+            c.set_position(0);
+            c
+        };
+        assert!(matches!(
+            serve_read_only_one(&mut wire(&write, 3), |_, _, _| panic!(
+                "write reached read attestor"
+            )),
+            Err(WorkerError::Wire)
+        ));
+        assert!(matches!(
+            serve_write_only_one(&mut wire(&read, 1), |_, _, _| panic!(
+                "read reached write attestor"
+            )),
+            Err(WorkerError::Wire)
+        ));
+        assert!(matches!(
+            serve_write_only_one(&mut wire(&read, 3), |_, _, _| panic!(
+                "disguised read reached write attestor"
+            )),
+            Err(WorkerError::Authority)
+        ));
+        let mut called = false;
+        assert!(matches!(
+            serve_write_only_one(&mut wire(&write, 3), |d, l, s| {
+                called = true;
+                assert_eq!(d, &write);
+                assert_eq!(*l, [1; 64]);
+                assert_eq!(*s, [2; 64]);
+                Err(WorkerError::Authority)
+            }),
+            Err(WorkerError::Authority)
+        ));
+        assert!(called);
+        let mut client =
+            OneShotWriteProofChannel::from_verified_stream(std::io::Cursor::new(Vec::new()));
+        assert!(matches!(
+            client.fetch_proof(&read, &[1; 64], &[2; 64]),
+            Err(WorkerError::Authority)
+        ));
+        assert!(matches!(
+            client.fetch_proof(&write, &[1; 64], &[2; 64]),
+            Err(WorkerError::Authority)
+        ));
     }
 }

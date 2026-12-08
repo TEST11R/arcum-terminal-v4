@@ -1056,6 +1056,15 @@ fn native_install_token_rotation_and_replay() {
 
 #[test]
 fn native_current_claimed_file_authority() {
+    native_current_claimed_file_authority_for(false);
+}
+
+#[test]
+fn native_current_claimed_file_write_authority() {
+    native_current_claimed_file_authority_for(true);
+}
+
+fn native_current_claimed_file_authority_for(write: bool) {
     use arcum_domain::{
         common_authority::Target, enrollment::InstallClaim, execution_authority::Capability,
     };
@@ -1206,11 +1215,16 @@ fn native_current_claimed_file_authority() {
     let access = ShipAccessStore::open(&routes, r.scope, &connection).unwrap();
     let runtime = ShipRuntimeRegistry::open(&routes, r.scope, &connection).unwrap();
     let enrollment = ShipEnrollmentStore::open(&routes, r.scope, &connection).unwrap();
+    let capability = if write {
+        Capability::FilesWrite
+    } else {
+        Capability::FilesRead
+    };
     let device = arcum_domain::generate_connector_key();
     let issuer_key = arcum_domain::generate_connector_key();
     let issued = now();
     let token = enrollment
-        .issue_install(&ctx, None, true, false, issued + 600, issued)
+        .issue_install(&ctx, None, true, write, issued + 600, issued)
         .unwrap();
     let mut c = InstallClaim {
         token,
@@ -1239,7 +1253,11 @@ fn native_current_claimed_file_authority() {
         version: 1,
         adapter: uid(),
         adapter_version: 1,
-        kind: OperationKind::DirectoryList,
+        kind: if write {
+            OperationKind::FileCreate
+        } else {
+            OperationKind::DirectoryList
+        },
         active: true,
     }];
     let issuers = [Issuer {
@@ -1295,7 +1313,7 @@ fn native_current_claimed_file_authority() {
                 policies: vec![ExecutionPolicy {
                     ship,
                     resource: rid,
-                    capability: Capability::FilesRead,
+                    capability,
                     revision: 1,
                     policy_revision: ctx.policy_revision(),
                     max_lease_seconds: 120,
@@ -1316,7 +1334,7 @@ fn native_current_claimed_file_authority() {
         policy_revision: ctx.policy_revision(),
         revision: 1,
         target: Target::Ship,
-        capabilities: vec![Capability::FilesRead],
+        capabilities: vec![capability],
         expires: now() + 600,
         active: true,
     };
@@ -1331,7 +1349,7 @@ fn native_current_claimed_file_authority() {
                 id: uid(),
                 user,
                 target: Target::Resource(rid),
-                capability: Capability::FilesRead,
+                capability,
                 expires: now() + 480,
             },
             now(),
@@ -1355,9 +1373,17 @@ fn native_current_claimed_file_authority() {
         Err(StoreError::Denied)
     ));
 
-    let op = ReadRequest::DirectoryList {
-        path: None,
-        max_entries: 8,
+    let op = if write {
+        ReadRequest::FileCreate {
+            path: "write-fixture.txt".into(),
+            length: 0,
+            content_digest: arcum_domain::execution_authority::operation_digest(&[]),
+        }
+    } else {
+        ReadRequest::DirectoryList {
+            path: None,
+            max_entries: 8,
+        }
     };
     let job = uid();
     let resolve = || {
@@ -1374,7 +1400,7 @@ fn native_current_claimed_file_authority() {
         };
         let sig = arcum_domain::sign_connector(&device, &observation_bytes(&host));
         runtime
-            .resolve_read(
+            .resolve_operation(
                 &ctx,
                 &cat,
                 &ReadQuery {
@@ -1393,7 +1419,8 @@ fn native_current_claimed_file_authority() {
             .unwrap()
     };
     // Refusing to sign must not consume the job, nonce or concurrency slot.
-    let refused = resolve().admit_member_signed(&ctx, |_, _| Err::<(Lease, [u8; 64]), _>(StoreError::Denied));
+    let refused =
+        resolve().admit_member_signed(&ctx, |_, _| Err::<(Lease, [u8; 64]), _>(StoreError::Denied));
     assert!(matches!(refused, Err(StoreError::Denied)));
     // The trusted signer receives the fresh fenced authority and clock, not
     // a client-supplied binding or a timestamp from before native reads.
@@ -1412,32 +1439,57 @@ fn native_current_claimed_file_authority() {
     let lease = admitted.lease;
     assert!(lease.issued_at <= now());
     let dispatch = resolve().claim_member(&ctx, uid(), &sig).unwrap();
-    let checked = resolve()
-        .authorize_claimed_member_read(&ctx, &dispatch, &sig)
-        .unwrap();
-    assert_eq!(checked.binding, lease.binding);
-    let (snap, record, pin, tool, bound, policy, checked_at) = resolve()
-        .claimed_file_snapshot(&ctx, &dispatch, &sig)
-        .unwrap()
-        .into_parts();
+    let worker_key = device.verifying_key().to_bytes();
+    let snapshot = |d: &arcum_domain::typed_read::ReadDispatch, signature: &[u8; 64]| {
+        if write {
+            resolve().claimed_file_write_snapshot(&ctx, d, signature, &worker_key)
+        } else {
+            resolve().claimed_file_snapshot(&ctx, d, signature)
+        }
+    };
+    let (snap, record, pin, tool, bound, policy, checked_at) =
+        snapshot(&dispatch, &sig).unwrap().into_parts();
+    if write {
+        assert!(matches!(
+            resolve().claimed_file_snapshot(&ctx, &dispatch, &sig),
+            Err(StoreError::Denied)
+        ));
+        assert!(matches!(
+            resolve().authorize_claimed_member_read(&ctx, &dispatch, &sig),
+            Err(StoreError::Denied)
+        ));
+        assert!(matches!(
+            resolve().claimed_file_write_snapshot(&ctx, &dispatch, &sig, &[99; 32]),
+            Err(StoreError::Denied)
+        ));
+    } else {
+        assert!(matches!(
+            resolve().claimed_file_write_snapshot(&ctx, &dispatch, &sig, &worker_key),
+            Err(StoreError::Denied)
+        ));
+        let checked = resolve()
+            .authorize_claimed_member_read(&ctx, &dispatch, &sig)
+            .unwrap();
+        assert_eq!(checked.binding, lease.binding);
+    }
     assert_eq!(snap.binding, lease.binding);
     assert_eq!(record.id, rid);
     assert_eq!(pin, tools[0]);
     assert_eq!(tool.id, tools[0].id);
     assert_eq!(bound.connector, connector);
     assert_eq!(bound.generation, generation);
-    assert_eq!(policy.capability, Capability::FilesRead);
+    assert_eq!(policy.capability, capability);
     assert!(checked_at >= dispatch.claimed_at && checked_at < lease.expires_at);
     let mut substituted = dispatch.clone();
     substituted.request = uid();
     assert!(matches!(
-        resolve().authorize_claimed_member_read(&ctx, &substituted, &sig),
+        snapshot(&substituted, &sig),
         Err(StoreError::Denied)
     ));
     let mut forged = sig;
     forged[0] ^= 1;
     assert!(matches!(
-        resolve().authorize_claimed_member_read(&ctx, &dispatch, &forged),
+        snapshot(&dispatch, &forged),
         Err(StoreError::Denied)
     ));
     let lease_store = runtime.lease_store();
@@ -1467,10 +1519,7 @@ fn native_current_claimed_file_authority() {
         resolve().authorize_claimed_member_read(&ctx, &dispatch, &sig),
         Err(StoreError::Denied)
     ));
-    assert!(matches!(
-        resolve().claimed_file_snapshot(&ctx, &dispatch, &sig),
-        Err(StoreError::Denied)
-    ));
+    assert!(matches!(snapshot(&dispatch, &sig), Err(StoreError::Denied)));
     println!(
         "PASS SSDB claimed snapshot; substituted dispatch, forged lease and cancelled job denied"
     );
