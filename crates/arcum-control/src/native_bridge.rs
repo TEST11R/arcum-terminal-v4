@@ -848,6 +848,53 @@ async fn move_resource_file(
     .await
 }
 
+// Separate the destination recheck from source dispatch so a failed
+// recheck cannot accidentally become an unconfirmed removal attempt.
+fn remove_after_destination_recheck<T>(
+    recheck: impl FnOnce() -> Result<(), StatusCode>,
+    remove: impl FnOnce() -> Option<T>,
+) -> Result<Option<T>, StatusCode> {
+    recheck()?;
+    Ok(remove())
+}
+
+#[cfg(test)]
+#[test]
+fn move_removal_requires_fresh_destination_before_dispatch() {
+    for status in [
+        StatusCode::UNAUTHORIZED,
+        StatusCode::FORBIDDEN,
+        StatusCode::CONFLICT,
+        StatusCode::SERVICE_UNAVAILABLE,
+    ] {
+        assert_eq!(
+            remove_after_destination_recheck(
+                || Err(status),
+                || -> Option<()> { panic!("source removal dispatched after destination denial") }
+            ),
+            Err(status)
+        );
+    }
+    let checked = std::cell::Cell::new(false);
+    assert_eq!(
+        remove_after_destination_recheck(
+            || {
+                checked.set(true);
+                Ok(())
+            },
+            || {
+                assert!(checked.get());
+                Some(7)
+            },
+        ),
+        Ok(Some(7))
+    );
+    assert_eq!(
+        remove_after_destination_recheck(|| Ok(()), || None::<()>),
+        Ok(None)
+    );
+}
+
 async fn transfer_file(
     bridge: Arc<NativeBridge>,
     account: VerifiedAccount,
@@ -964,10 +1011,29 @@ async fn transfer_file(
                 expected_identity: Some(snapshot.identity),
             };
             let current = authorize_file(&bridge, account, &removal, StatusCode::FORBIDDEN);
-            let removed = current
-                .ok()
-                .filter(|current| original.matches(current))
-                .and_then(|current| run_file(&bridge, account, &removal, &current).ok());
+            let removed = match current {
+                Ok(current) if original.matches(&current) => {
+                    // Source authorization may have taken long enough for the
+                    // destination binding or grant to change. Refuse removal
+                    // before dispatch if that authority no longer matches.
+                    remove_after_destination_recheck(
+                        || {
+                            let guard = authorize_file(
+                                &bridge,
+                                account,
+                                &destination,
+                                StatusCode::CONFLICT,
+                            )?;
+                            if !destination_current.matches(&guard) {
+                                return Err(StatusCode::CONFLICT);
+                            }
+                            Ok(())
+                        },
+                        || run_file(&bridge, account, &removal, &current).ok(),
+                    )?
+                }
+                _ => None,
+            };
             let destination_after =
                 authorize_file(&bridge, account, &destination, StatusCode::CONFLICT)?;
             if !destination_current.matches(&destination_after) {
