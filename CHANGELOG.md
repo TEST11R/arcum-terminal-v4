@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reduce live native Bridge read pressure: load the exact operating-policy row in one bounded unique-key Match; only load organization data when the selected inventory or operation grant actually targets a group. Preserve full group revision/assignment validation, current member/grant/lease checks and the final native fence. No engine, mode, grant, runtime activation or schema change.
+
 - Add explicitly scoped native file-write authority snapshot, independent write-only attestor and separate private proof frame kinds; preserve read-only compatibility and exact generation/grant/lease fencing. Add native and connector regressions; no production activation.
 
 - Prevent replay of an uncertain cross-resource transfer through the same File Manager dialog; clear stale entries and require a fresh listing. Add real Chromium transfer coverage.

@@ -133,15 +133,30 @@ impl ShipRuntimeRegistry {
             .find(|r| r.value.record.id == id && r.value.active)
             .ok_or(StoreError::Denied)?;
         let resource = current.value.record.clone();
-        let all: Vec<_> = resources.iter().map(|r| r.value.record.clone()).collect();
-        let org = access.organization(snap, ctx, &all)?;
+        // Group membership is relevant only to group-targeted authority.
+        // Ship/resource grants are exact independently of organizational labels.
+        // Preserve the full organization validation whenever an eligible tool
+        // or the visibility grant depends on a group.
+        let needs_org = matches!(visibility_grant.target, Target::Group { .. })
+            || grants.iter().any(|g| {
+                matches!(g.target, Target::Group { .. })
+                    && catalog.tools.iter().any(|t| {
+                        cap(t) == g.capability && t.supports(&resource.resource_type, cap(t))
+                    })
+            });
+        let org = if needs_org {
+            let all: Vec<_> = resources.iter().map(|r| r.value.record.clone()).collect();
+            Some(access.organization(snap, ctx, &all)?)
+        } else {
+            None
+        };
         let matches = |target: Target| match target {
             Target::Ship => true,
             Target::Resource(r) => r == id,
             Target::Group {
                 id: group,
                 revision,
-            } => {
+            } => org.as_ref().is_some_and(|org| {
                 org.collections().iter().any(|c| {
                     c.id == group && c.kind == CollectionKind::Group && c.revision == revision
                 }) && org.assignments().iter().any(|a| {
@@ -149,7 +164,7 @@ impl ShipRuntimeRegistry {
                         && a.kind == CollectionKind::Group
                         && a.resource_id == id
                 })
-            }
+            }),
         };
         if !matches(visibility_grant.target) {
             return Err(StoreError::Denied);
