@@ -1151,6 +1151,26 @@
       "scope": "Direct Rust compile and actual native SSDB same-host claim to ATO4 to signed native proof and real non-root PTY; cancellation leaves native job CancelRequested. Single process fixture with distinct keys, not browser or independent host.",
       "exit": 0,
       "log": "/data/arcum-lab/terminal-attested-runtime-20261208/e2e.log"
+    },
+    {
+      "ids": [
+        "T4-PACE-SHARED-01"
+      ],
+      "source_revision": "f209319c34d0a57a4bc9f06e3440ea39b66961b6",
+      "scope": "Same-host isolated stock SSDB, shared pacing, real authenticated native HTTP FileCreate; exact contents and receipt confirmed; RAM-backed fixture only. Remaining disk, reboot and cross-host checks open.",
+      "exit": 0,
+      "log": "/run/arcum-write.kdBxoF/result.log",
+      "elapsed_seconds": 16.53
+    },
+    {
+      "ids": [
+        "T4-PACE-SHARED-01"
+      ],
+      "source_revision": "f209319c34d0a57a4bc9f06e3440ea39b66961b6",
+      "scope": "Same binaries on disk-backed disposable fixture; HTTP 503; no confirmed write.",
+      "status": "failed",
+      "log": "/data/arcum-lab/pacing-correct.4Ea145/result.log",
+      "elapsed_seconds": 146.39
     }
   ]
 }
