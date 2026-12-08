@@ -157,3 +157,6 @@ python3 installers/bundle.py verify-stage BUNDLE PREFIX TRUSTED_PUBLIC_KEY --exp
 ```
 
 The installer prints the authenticated product version and source revision, also available in `PREFIX/manifest.json`. `--expect-version` rejects other versions and older unversioned bundles before publishing a prefix. Use a fresh prefix for each installed version. An existing prefix requires its original bundle to verify. The source revision records the packer's build input claim. Native service activation and data migration require separate qualification.
+
+
+Versioned release restart binding: signed bundle verification, staging and native lab/Bridge launch accept `--expect-source-revision SOURCE_SHA` alongside `--expect-version`. Fresh native laboratory state records the SHA-256 of the authenticated manifest in a private `release.json`; restart checks that exact binding before starting the engine. Existing unversioned laboratory state without a binding retains legacy behavior; versioned bundles cannot implicitly adopt it. No migration or production activation is implied.

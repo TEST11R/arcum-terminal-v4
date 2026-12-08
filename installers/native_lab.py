@@ -6,6 +6,7 @@ No existing database adoption, migration, production service or public bind.
 """
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,7 +17,8 @@ import time
 import uuid
 from native_bridge import (trusted_parent, private_read, replace_private,
                            canonical_uuid, session_rows, issue)
-from bundle import stage, verify_stage
+from bundle import stage, verify_stage, bounded
+from install import lab_manifest
 from install import locked_parent
 
 POLICY = ("wake_window_ms=60000", "wake_maximum=1000", "records=4096",
@@ -25,14 +27,32 @@ COLUMNS = ("!text", "text", "text", "text", "text", "integer")
 NATIVE_ENV = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
 
 
-def verify_prefix(bundle, prefix, key):
+def verify_prefix(bundle, prefix, key, *, expected_version=None, expected_source_revision=None):
     prefix = trusted_parent(prefix)
+    pins = dict(expected_version=expected_version, expected_source_revision=expected_source_revision)
     if not prefix.exists() and not prefix.is_symlink():
-        stage(bundle, prefix, key)
-    verify_stage(bundle, prefix, key)
+        stage(bundle, prefix, key, **pins)
+    verify_stage(bundle, prefix, key, **pins)
     if prefix.stat().st_uid != os.geteuid() or prefix.stat().st_mode & 0o077:
         raise ValueError("private staged prefix required")
     return prefix
+
+
+def release_binding(prefix):
+    raw = bounded(prefix / 'manifest.json', 65536)
+    manifest = lab_manifest(raw)
+    return {'format': 1, 'manifest_sha256': hashlib.sha256(raw).hexdigest(),
+            'version': manifest.get('version'), 'source_revision': manifest.get('source_revision')}
+
+
+def verify_state_release(prefix, state):
+    expected = release_binding(prefix)
+    path = state / 'release.json'
+    if not path.exists() and not path.is_symlink() and expected['version'] is None:
+        # Preserve the pre-format-2 laboratory restart contract only.
+        return
+    if private_read(path) != expected:
+        raise ValueError('native state belongs to a different signed release; no implicit migration')
 
 
 def run(binary, *args, capture=False):
@@ -148,6 +168,7 @@ def create_state(prefix, state, ship, master, bind, origin, catalog):
                    "connection": str(conn), "sessions": str(sessions), **registry,
                    "commercial": {"route": commercial, "connection": str(commercial_conn)}}
             replace_private(state / "bridge.json", cfg, lock)
+            replace_private(state / "release.json", release_binding(prefix), lock)
     return state
 
 
@@ -162,6 +183,7 @@ def managed(prefix, state):
         raise ValueError("state/route mismatch")
     session_rows(state / "auth" / "sessions.json", canonical_uuid(cfg["route"]["scope"]["tenant"]))
     with locked_parent(state / "bridge.json", ".run-lock"):
+        verify_state_release(prefix, state)
         with engine_process(prefix, state) as engine:
             binary = prefix / "bin" / "arcum-operations"
             env = {**NATIVE_ENV, "ARCUM_NATIVE_BRIDGE_CONFIG": str(state / "bridge.json")}
@@ -193,6 +215,8 @@ def main():
         a = sub.add_parser(command)
         for name in ("bundle", "prefix", "key", "state"):
             a.add_argument(name)
+        a.add_argument('--expect-version')
+        a.add_argument('--expect-source-revision')
         if command == "install":
             a.add_argument("--ship", required=True)
             a.add_argument("--master", required=True)
@@ -204,7 +228,9 @@ def main():
         p.error("Linux x86_64 lab required")
     if args.command == "install" and not os.isatty(1):
         p.error("fresh install requires interactive stdout for the initial session")
-    prefix = verify_prefix(args.bundle, args.prefix, args.key)
+    prefix = verify_prefix(args.bundle, args.prefix, args.key,
+                           expected_version=args.expect_version,
+                           expected_source_revision=args.expect_source_revision)
     state = Path(args.state).absolute()
     if args.command == "install":
         state = create_state(prefix, state, args.ship, args.master, args.bind, args.origin, args.catalog)

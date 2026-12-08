@@ -378,6 +378,8 @@
         "versioned_manifest_format": 2,
         "versioned_pack_flags": "--version MAJOR.MINOR.PATCH --source-revision SOURCE_SHA",
         "version_check_flag": "--expect-version MAJOR.MINOR.PATCH",
+        "source_revision_check_flag": "--expect-source-revision SOURCE_SHA",
+        "native_state_release_binding": "release.json: exact signed manifest digest",
         "synthetic_fixtures": true,
         "production": false
       }
