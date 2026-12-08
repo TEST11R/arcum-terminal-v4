@@ -1020,6 +1020,50 @@
       "exit": 0,
       "log": "/workspace/scratch/terminal-local-native-pty.log",
       "log_sha256": "b8da033df15dcee38735472f22727d2126bc215e028c7fe9074d95e3fe617e0e"
+    },
+    {
+      "ids": [
+        "T4-U01"
+      ],
+      "source_revision": "874af1732fd3bb3d5408b18a7ac13471263322c6",
+      "scope": "Disposable Linux file operations including identity-conditional removal passed.",
+      "baseline_instrumented": false,
+      "exit": 0,
+      "log": "/workspace/scratch/terminal-local-file-identity.log",
+      "log_sha256": "613670c15caa2aa3a32833fb21faa24c17539cd84de212d841aafafb1cbaf901"
+    },
+    {
+      "ids": [
+        "T4-U01"
+      ],
+      "source_revision": "874af1732fd3bb3d5408b18a7ac13471263322c6",
+      "scope": "Chromium signed in over pinned loopback HTTPS, listed, previewed and downloaded exact native SSDB-backed bytes. Separate native write returned 503.",
+      "baseline_instrumented": false,
+      "exit": 101,
+      "log": "/workspace/scratch/terminal-local-native-file-http.log",
+      "log_sha256": "f7ba65e9f5d15859bcf31f20d03aa7b9943a58d763f9d23c4f388f12a911a6b7"
+    },
+    {
+      "ids": [
+        "T4-U01"
+      ],
+      "source_revision": "874af1732fd3bb3d5408b18a7ac13471263322c6",
+      "scope": "Fresh isolated write retry also returned 503. The fixture destination file existed.",
+      "baseline_instrumented": false,
+      "exit": 101,
+      "log": "/workspace/scratch/terminal-local-native-file-write-retry.log",
+      "log_sha256": "e499912186de3d0f905ae8a25f8b4a0bc06375482f909038cee464a42d8fb510"
+    },
+    {
+      "ids": [
+        "T4-U01"
+      ],
+      "source_revision": "874af1732fd3bb3d5408b18a7ac13471263322c6",
+      "scope": "Temporary diagnostic located SSDB rejection during post-execution receipt verification. The temporary code was restored. No write was replayed against the same fixture.",
+      "baseline_instrumented": true,
+      "exit": 101,
+      "log": "/workspace/scratch/terminal-native-write-phase-diagnostic.log",
+      "log_sha256": "28a4db156196e33e4b7c57f1b13b5761b567a286f97fb24fa0791527af448c2e"
     }
   ],
   "local_environment": {
