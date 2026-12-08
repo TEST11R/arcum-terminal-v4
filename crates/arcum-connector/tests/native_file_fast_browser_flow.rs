@@ -109,6 +109,15 @@ fn route(tenant: Uuid, e: &Endpoint) -> RackRoute {
 
 #[test]
 fn native_disposable_file_flow() {
+    disposable_file_flow(false);
+}
+
+#[test]
+fn native_disposable_file_write_http_flow() {
+    disposable_file_flow(true);
+}
+
+fn disposable_file_flow(write: bool) {
     use arcum_domain::{
         common_authority::Target, enrollment::InstallClaim, execution_authority::Capability,
     };
@@ -262,8 +271,13 @@ fn native_disposable_file_flow() {
     let device = arcum_domain::generate_connector_key();
     let issuer_key = arcum_domain::generate_connector_key();
     let issued = now();
+    let capability = if write {
+        Capability::FilesWrite
+    } else {
+        Capability::FilesRead
+    };
     let token = enrollment
-        .issue_install(&ctx, None, true, false, issued + 600, issued)
+        .issue_install(&ctx, None, true, write, issued + 600, issued)
         .unwrap();
     let mut c = InstallClaim {
         token,
@@ -287,7 +301,11 @@ fn native_disposable_file_flow() {
     let types = HashSet::from([resource_type.clone()]);
     let relations = HashSet::new();
     let tools = [
-        OperationKind::DirectoryList,
+        if write {
+            OperationKind::FileCreate
+        } else {
+            OperationKind::DirectoryList
+        },
         OperationKind::FileStat,
         OperationKind::FileRead,
     ]
@@ -353,7 +371,7 @@ fn native_disposable_file_flow() {
                 policies: vec![ExecutionPolicy {
                     ship,
                     resource: rid,
-                    capability: Capability::FilesRead,
+                    capability,
                     revision: 1,
                     policy_revision: ctx.policy_revision(),
                     max_lease_seconds: 120,
@@ -374,7 +392,7 @@ fn native_disposable_file_flow() {
         policy_revision: ctx.policy_revision(),
         revision: 1,
         target: Target::Ship,
-        capabilities: vec![Capability::FilesRead, Capability::InventoryRead],
+        capabilities: vec![capability, Capability::InventoryRead],
         expires: now() + 600,
         active: true,
     };
@@ -389,14 +407,21 @@ fn native_disposable_file_flow() {
                 id: uid(),
                 user,
                 target: Target::Resource(rid),
-                capability: Capability::FilesRead,
+                capability,
                 expires: now() + 480,
             },
             now(),
         )
         .unwrap();
 
-    if let Some(config_dir) = std::env::var_os("ARCUM_FILE_HTTP_CONFIG") {
+    let config_dir = if write {
+        Some(
+            std::env::var_os("ARCUM_FILE_HTTP_WRITE_CONFIG").expect("ARCUM_FILE_HTTP_WRITE_CONFIG"),
+        )
+    } else {
+        std::env::var_os("ARCUM_FILE_HTTP_CONFIG")
+    };
+    if let Some(config_dir) = config_dir {
         let visibility_grant = access
             .issue_member_grant(
                 &ctx,
@@ -446,6 +471,7 @@ fn native_disposable_file_flow() {
                 attestor: arcum_domain::generate_connector_key(),
                 file_root,
                 journal,
+                write_grant: write.then_some(grant.id),
             },
             visibility_grant.id,
             grant.id,
@@ -678,6 +704,7 @@ impl DispatchSigner for HttpSigningKey {
 // The trusted delivery hook pins it before the socket is connected.
 struct FixtureWorker {
     child: Option<Child>,
+    attestor: Option<Child>,
     bound: Option<arcum_control::native_delivery::LocalWorkerClosure>,
     path: PathBuf,
 }
@@ -688,6 +715,10 @@ impl Drop for FixtureWorker {
             .take()
             .or_else(|| self.bound.take().map(|b| b.into_child()))
         {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        if let Some(mut child) = self.attestor.take() {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -718,9 +749,24 @@ impl TerminalObserver for FixtureWorker {
         }
     }
     fn independently_closed(&mut self, d: &ReadDispatch, reply: &read_wire::SignedReply) -> bool {
-        self.bound
+        if !self
+            .bound
             .as_mut()
             .is_some_and(|bound| bound.independently_closed(d, reply))
+        {
+            return false;
+        }
+        let Some(child) = self.attestor.as_mut() else {
+            return true;
+        };
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return status.success(),
+                Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+                _ => return false,
+            }
+        }
     }
 }
 
@@ -850,6 +896,7 @@ struct HttpFixture {
     attestor: SigningKey,
     file_root: PathBuf,
     journal: PathBuf,
+    write_grant: Option<Uuid>,
 }
 impl FileRuntime for HttpFixture {
     fn available(&self, r: &InventoryResource) -> bool {
@@ -886,6 +933,7 @@ impl FileRuntime for HttpFixture {
             .join(format!("w-{}", &Uuid::new_v4().simple().to_string()[..8]));
         let mut supervised = FixtureWorker {
             child: None,
+            attestor: None,
             bound: None,
             path,
         };
@@ -893,63 +941,67 @@ impl FileRuntime for HttpFixture {
             .mode(0o700)
             .create(&supervised.path)
             .map_err(|_| DeliveryError::Transport)?;
-        let file = supervised.path.join("worker.json");
-        let f = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&file)
+        if let Some(grant) = self.write_grant {
+            self.start_write_children(&mut supervised, &observed, signature, grant)?;
+        } else {
+            let file = supervised.path.join("worker.json");
+            let f = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&file)
+                .map_err(|_| DeliveryError::Transport)?;
+            serde_json::to_writer(
+                &f,
+                &ChildFixture {
+                    resource: self.resource.clone(),
+                    route: self.route,
+                    connection: self.connection.clone(),
+                    user: self.user,
+                    types: self.types.clone(),
+                    tools: self.tools.clone(),
+                    issuers: self.issuers.clone(),
+                    observation: observed.clone(),
+                    observation_signature: signature.to_vec(),
+                    dispatcher_public: self.dispatcher.verifying_key().to_bytes(),
+                    device_seed: self.device.to_bytes(),
+                    attestor_seed: self.attestor.to_bytes(),
+                    file_root: self.file_root.clone(),
+                    journal: self.journal.clone(),
+                },
+            )
             .map_err(|_| DeliveryError::Transport)?;
-        serde_json::to_writer(
-            &f,
-            &ChildFixture {
-                resource: self.resource.clone(),
-                route: self.route,
-                connection: self.connection.clone(),
-                user: self.user,
-                types: self.types.clone(),
-                tools: self.tools.clone(),
-                issuers: self.issuers.clone(),
-                observation: observed.clone(),
-                observation_signature: signature.to_vec(),
-                dispatcher_public: self.dispatcher.verifying_key().to_bytes(),
-                device_seed: self.device.to_bytes(),
-                attestor_seed: self.attestor.to_bytes(),
-                file_root: self.file_root.clone(),
-                journal: self.journal.clone(),
-            },
-        )
-        .map_err(|_| DeliveryError::Transport)?;
-        (&f).flush().map_err(|_| DeliveryError::Transport)?;
-        drop(f);
-        let exe = std::env::current_exe().map_err(|_| DeliveryError::Transport)?;
-        supervised.child = Some(
-            Command::new(exe)
-                .args([
-                    "--ignored",
-                    "--exact",
-                    "native_http_worker_child",
-                    "--nocapture",
-                ])
-                .env("ARCUM_NATIVE_FILE_CHILD_FIXTURE", &file)
-                .stdin(Stdio::null())
-                .spawn()
-                .map_err(|_| DeliveryError::Transport)?,
-        );
-        let until = Instant::now() + Duration::from_secs(4);
-        while !supervised.path.join("ready").is_file() {
-            if Instant::now() >= until
-                || supervised
-                    .child
-                    .as_mut()
-                    .ok_or(DeliveryError::Transport)?
-                    .try_wait()
-                    .map_err(|_| DeliveryError::Transport)?
-                    .is_some()
-            {
-                return Err(DeliveryError::Transport);
+            (&f).flush().map_err(|_| DeliveryError::Transport)?;
+            drop(f);
+            let exe = std::env::current_exe().map_err(|_| DeliveryError::Transport)?;
+            supervised.child = Some(
+                Command::new(exe)
+                    .args([
+                        "--ignored",
+                        "--exact",
+                        "native_http_worker_child",
+                        "--nocapture",
+                    ])
+                    .env("ARCUM_NATIVE_FILE_CHILD_FIXTURE", &file)
+                    .stdin(Stdio::null())
+                    .spawn()
+                    .map_err(|_| DeliveryError::Transport)?,
+            );
+            let until = Instant::now() + Duration::from_secs(4);
+            while !supervised.path.join("ready").is_file() {
+                if Instant::now() >= until
+                    || supervised
+                        .child
+                        .as_mut()
+                        .ok_or(DeliveryError::Transport)?
+                        .try_wait()
+                        .map_err(|_| DeliveryError::Transport)?
+                        .is_some()
+                {
+                    return Err(DeliveryError::Transport);
+                }
+                std::thread::sleep(Duration::from_millis(10));
             }
-            std::thread::sleep(Duration::from_millis(10));
         }
         let pid = supervised
             .child
@@ -1018,7 +1070,13 @@ fn exercise_http(
     };
     let slot = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = slot.local_addr().unwrap();
-    let runner = std::env::var_os("ARCUM_FILE_BROWSER_RUNNER");
+    let write = fixture.write_grant.is_some();
+    let root = fixture.file_root.clone();
+    let runner = if write {
+        None
+    } else {
+        std::env::var_os("ARCUM_FILE_BROWSER_RUNNER")
+    };
     let https = runner
         .as_ref()
         .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
@@ -1040,8 +1098,25 @@ fn exercise_http(
             "relations":[], "tools":fixture.tools, "issuers":fixture.issuers
         }),
     );
+    let payload = if write {
+        b"native separate write fixture".to_vec()
+    } else {
+        Vec::new()
+    };
+    let operation = if write {
+        ReadRequest::FileCreate {
+            path: "created.txt".into(),
+            length: payload.len() as u32,
+            content_digest: arcum_domain::execution_authority::operation_digest(&payload),
+        }
+    } else {
+        ReadRequest::DirectoryList {
+            path: None,
+            max_entries: 8,
+        }
+    };
     let req = serde_json::json!({"resource":fixture.resource.id, "visibility":visibility, "tool":fixture.tools[0].id,
-        "grant":grant, "operation":ReadRequest::DirectoryList {path:None,max_entries:8}}).to_string();
+        "grant":grant, "operation":operation, "payload":payload}).to_string();
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -1146,10 +1221,272 @@ fn exercise_http(
         serde_json::from_str(valid.split_once("\r\n\r\n").unwrap().1).unwrap();
     let bytes: Vec<u8> = serde_json::from_value(payload["bytes"].clone()).unwrap();
     let listing: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(
-        listing["entries"],
-        serde_json::json!([{"name":"owner-fixture.txt","kind":"file"}])
-    );
+    if write {
+        assert_eq!(listing["created"], true);
+        assert_eq!(
+            fs::read(root.join("created.txt")).unwrap(),
+            b"native separate write fixture"
+        );
+        println!("PASS native HTTP write via independent worker and attestor children");
+    } else {
+        assert_eq!(
+            listing["entries"],
+            serde_json::json!([{"name":"owner-fixture.txt","kind":"file"}])
+        );
+    }
     server.abort();
     println!("PASS native login, TLS-proxy origin contract, anonymous/wrong-origin denial, and signed typed directory listing over loopback HTTP to a separate kernel-verified worker process");
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WriteWorkerFixture {
+    observation: HostObservation,
+    device_seed: [u8; 32],
+    attestor_key: [u8; 32],
+    file_root: PathBuf,
+    journal: PathBuf,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WriteAttestorFixture {
+    route: RackRoute,
+    connection: PathBuf,
+    user: Uuid,
+    types: HashSet<ResourceType>,
+    tools: Vec<ReadTool>,
+    issuers: Vec<Issuer>,
+    observation: HostObservation,
+    signature: Vec<u8>,
+    dispatcher_key: [u8; 32],
+    worker_key: [u8; 32],
+    attestor_seed: [u8; 32],
+    worker_pid: u32,
+    grant: Uuid,
+    tool: Uuid,
+}
+
+fn protected_config<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), DeliveryError> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|_| DeliveryError::Transport)?;
+    serde_json::to_writer(file, value).map_err(|_| DeliveryError::Transport)
+}
+fn start_fixture_child(test: &str, env: &str, config: &Path) -> Result<Child, DeliveryError> {
+    Command::new(std::env::current_exe().map_err(|_| DeliveryError::Transport)?)
+        .args(["--ignored", "--exact", test, "--nocapture"])
+        .env(env, config)
+        .stdin(Stdio::null())
+        .spawn()
+        .map_err(|_| DeliveryError::Transport)
+}
+fn wait_fixture_ready(child: &mut Child, marker: &Path) -> Result<(), DeliveryError> {
+    let until = Instant::now() + Duration::from_secs(4);
+    while !marker.is_file() {
+        if Instant::now() >= until
+            || child
+                .try_wait()
+                .map_err(|_| DeliveryError::Transport)?
+                .is_some()
+        {
+            return Err(DeliveryError::Transport);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+impl HttpFixture {
+    fn start_write_children(
+        &self,
+        supervisor: &mut FixtureWorker,
+        observation: &HostObservation,
+        signature: [u8; 64],
+        grant: Uuid,
+    ) -> Result<(), DeliveryError> {
+        let worker = supervisor.path.join("write-worker.json");
+        protected_config(
+            &worker,
+            &WriteWorkerFixture {
+                observation: observation.clone(),
+                device_seed: self.device.to_bytes(),
+                attestor_key: self.attestor.verifying_key().to_bytes(),
+                file_root: self.file_root.clone(),
+                journal: self.journal.clone(),
+            },
+        )?;
+        supervisor.child = Some(start_fixture_child(
+            "native_http_write_worker_child",
+            "ARCUM_NATIVE_WRITE_WORKER",
+            &worker,
+        )?);
+        let child = supervisor.child.as_mut().ok_or(DeliveryError::Transport)?;
+        wait_fixture_ready(child, &supervisor.path.join("ready"))?;
+        let worker_pid = child.id();
+        let attestor = supervisor.path.join("write-attestor.json");
+        protected_config(
+            &attestor,
+            &WriteAttestorFixture {
+                route: self.route,
+                connection: self.connection.clone(),
+                user: self.user,
+                types: self.types.clone(),
+                tools: self.tools.clone(),
+                issuers: self.issuers.clone(),
+                observation: observation.clone(),
+                signature: signature.to_vec(),
+                dispatcher_key: self.dispatcher.verifying_key().to_bytes(),
+                worker_key: self.device.verifying_key().to_bytes(),
+                attestor_seed: self.attestor.to_bytes(),
+                worker_pid,
+                grant,
+                tool: self.tools[0].id,
+            },
+        )?;
+        supervisor.attestor = Some(start_fixture_child(
+            "native_http_write_attestor_child",
+            "ARCUM_NATIVE_WRITE_ATTESTOR",
+            &attestor,
+        )?);
+        let child = supervisor
+            .attestor
+            .as_mut()
+            .ok_or(DeliveryError::Transport)?;
+        wait_fixture_ready(child, &supervisor.path.join("attestor.ready"))?;
+        protected_config(&supervisor.path.join("attestor.pid"), &child.id())?;
+        Ok(())
+    }
+}
+
+#[test]
+#[ignore = "isolated supervisor child"]
+fn native_http_write_worker_child() {
+    use arcum_connector::file_authority_channel::{FileAttestorPeer, OneShotWriteProofChannel};
+    use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+    let config =
+        PathBuf::from(std::env::var_os("ARCUM_NATIVE_WRITE_WORKER").expect("supervisor config"));
+    let cfg: WriteWorkerFixture = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    fs::remove_file(&config).unwrap();
+    let uid = unsafe { libc::geteuid() };
+    assert_ne!(uid, 0);
+    let sock = config.with_file_name("worker.sock");
+    let listener = UnixListener::bind(&sock).unwrap();
+    fs::set_permissions(&sock, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(config.with_file_name("ready"), b"ready").unwrap();
+    let (mut worker, _) = listener.accept().unwrap();
+    worker
+        .set_read_timeout(Some(Duration::from_secs(27)))
+        .unwrap();
+    worker
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let pid: u32 =
+        serde_json::from_slice(&fs::read(config.with_file_name("attestor.pid")).unwrap()).unwrap();
+    let peer = FileAttestorPeer::new(uid, pid).unwrap();
+    let channel = OneShotWriteProofChannel::from_unix_peer(
+        UnixStream::connect(config.with_file_name("attestor.sock")).unwrap(),
+        &peer,
+        Duration::from_secs(10),
+    )
+    .unwrap();
+    let device = SigningKey::from_bytes(&cfg.device_seed);
+    let public_key = device.verifying_key().to_bytes();
+    let descriptor = Device {
+        ship: cfg.observation.ship,
+        resource: cfg.observation.resource,
+        connector: cfg.observation.connector,
+        generation: cfg.observation.generation,
+        host_identity: cfg.observation.host_identity,
+        public_key,
+        journal: &cfg.journal,
+        file_root: None,
+        write_root: Some(&cfg.file_root),
+    };
+    let mut loader = AttestedAuthorityLoader::new(channel, cfg.attestor_key, public_key).unwrap();
+    serve_unix(
+        &mut worker,
+        uid,
+        &descriptor,
+        &mut loader,
+        &mut WorkerKey(device),
+    )
+    .unwrap();
+}
+
+#[test]
+#[ignore = "isolated supervisor child"]
+fn native_http_write_attestor_child() {
+    use arcum_connector::{
+        file_attestor::{issue_claimed_file_write_authority, FileWriteAttestorPins},
+        file_authority_channel::{serve_write_only_unix, FileAttestorPeer},
+    };
+    use arcum_domain::typed_read::OperationKind;
+    use arcum_store::{route_registry::RouteRegistry, ship_authority::runtime_registry::ReadQuery};
+    use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+    let config =
+        PathBuf::from(std::env::var_os("ARCUM_NATIVE_WRITE_ATTESTOR").expect("supervisor config"));
+    let cfg: WriteAttestorFixture = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    fs::remove_file(&config).unwrap();
+    let uid = unsafe { libc::geteuid() };
+    assert_ne!(uid, 0);
+    let peer = FileAttestorPeer::new(uid, cfg.worker_pid).unwrap();
+    let sock = config.with_file_name("attestor.sock");
+    let listener = UnixListener::bind(&sock).unwrap();
+    fs::set_permissions(&sock, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(config.with_file_name("attestor.ready"), b"ready").unwrap();
+    let (mut worker, _) = listener.accept().unwrap();
+    let route = RouteRegistry::validate(vec![cfg.route]).unwrap();
+    let registry = ShipRuntimeRegistry::open(&route, cfg.route.scope, &cfg.connection).unwrap();
+    let relations = HashSet::new();
+    let cat = Catalog {
+        types: &cfg.types,
+        relations: &relations,
+        tools: &cfg.tools,
+        issuers: &cfg.issuers,
+    };
+    let signature: [u8; 64] = cfg.signature.try_into().unwrap();
+    let pins = FileWriteAttestorPins {
+        authority: FileAttestorPins {
+            dispatcher_key: cfg.dispatcher_key,
+            dispatcher_expires_at: cfg.observation.expires,
+            worker_key: cfg.worker_key,
+        },
+        ship: cfg.observation.ship,
+        resource: cfg.observation.resource,
+        connector: cfg.observation.connector,
+        generation: cfg.observation.generation,
+        grant: cfg.grant,
+        tool: cfg.tool,
+        operation: OperationKind::FileCreate,
+    };
+    let mut signer = SignerKey(SigningKey::from_bytes(&cfg.attestor_seed));
+    serve_write_only_unix(&mut worker, &peer, |d, lease, dispatch| {
+        let ctx = registry
+            .select_member(cfg.user)
+            .map_err(|_| WorkerError::Authority)?;
+        let resolved = registry
+            .resolve_operation(
+                &ctx,
+                &cat,
+                &ReadQuery {
+                    resource: pins.resource,
+                    tool: pins.tool,
+                    grant: pins.grant,
+                    job: d.lease.binding.job,
+                    operation: &d.operation,
+                    observation: &cfg.observation,
+                    observation_signature: &signature,
+                    independent_host_identity: cfg.observation.host_identity,
+                    allocation: None,
+                    now: epoch(),
+                },
+            )
+            .map_err(|_| WorkerError::Authority)?;
+        issue_claimed_file_write_authority(&resolved, &ctx, d, lease, dispatch, &pins, &mut signer)
+    })
+    .unwrap();
 }

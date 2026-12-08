@@ -295,7 +295,22 @@
       "id": "T4-W03",
       "work": "Provision and qualify separately authenticated write worker and write attestor for actual HTTP file writes and cross-resource transfer",
       "status": "pending",
-      "requires": "Exact write grant, enrolled write ceiling, separate protected worker/attestor custody and disposable private file root. No production activation."
+      "requires": "Exact write grant, enrolled write ceiling, separate protected worker/attestor custody and disposable private file root. No production activation. Set ARCUM_SSDB_BIN, ARCUM_MAP_LAB and ARCUM_FILE_HTTP_WRITE_CONFIG to isolated paths and run under non-root UID. Cross-resource qualification is separate.",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-connector",
+        "--features",
+        "live",
+        "--test",
+        "native_file_fast_browser_flow",
+        "native_disposable_file_write_http_flow",
+        "--",
+        "--exact",
+        "--nocapture"
+      ]
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",
@@ -824,6 +839,28 @@
       ],
       "exit": 0,
       "log": "/data/arcum-lab/independent-write-attestation-c805d396/check.log"
+    },
+    {
+      "ids": [
+        "T4-W03"
+      ],
+      "scope": "Separate-process HTTP FileCreate fixture compiled; no execution result",
+      "command": [
+        "cargo",
+        "check",
+        "--offline",
+        "--locked",
+        "-p",
+        "arcum-connector",
+        "--features",
+        "live",
+        "--test",
+        "native_file_fast_browser_flow",
+        "-j",
+        "2"
+      ],
+      "exit": 0,
+      "log": "/data/arcum-lab/independent-write-attestation-c805d396/write-http-check.log"
     }
   ],
   "local_environment": {
