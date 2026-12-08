@@ -1006,6 +1006,37 @@ impl ResolvedRead {
             .claimed_read_member_authority(ctx, &self.input()?, dispatch, lease_signature)
     }
 
+    /// Revalidate an exact already-claimed terminal operation, including its
+    /// current device key. This is not a second dispatch or a lease renewal.
+    pub fn authorize_claimed_member_terminal(
+        &self,
+        ctx: &ShipContext,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+        worker_key: &[u8; 32],
+    ) -> Result<CurrentAuthority, StoreError> {
+        if self.connection.allocation.is_some()
+            || self.resource.resource_type.id != "server"
+            || self.operation != dispatch.operation
+            || self.operation.capability() != Capability::TerminalOpen
+        {
+            return Err(StoreError::Denied);
+        }
+        let input = self.input()?;
+        let current = self.store.claimed_terminal_member_authority(
+            ctx,
+            &input,
+            dispatch,
+            lease_signature,
+            worker_key,
+        )?;
+        let now = resolution_time()?;
+        if now < input.now || now >= current.valid_until || now >= dispatch.lease.expires_at {
+            return Err(StoreError::Denied);
+        }
+        Ok(current)
+    }
+
     /// Exact native snapshot for a provisioned file attestation service.
     /// Never authorize a stored dispatch to run again. Limited to member file
     /// reads; no writes, terminal, service mutation, MCP or rental operations.

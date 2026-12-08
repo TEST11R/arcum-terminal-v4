@@ -627,7 +627,7 @@
         "transport": "qualified authenticated packet channel required"
       },
       "local_unix_stream_candidate": {
-        "peer": "trusted non-root kernel UID",
+        "peer": "trusted non-root kernel UID and exact nonzero PID",
         "io": "nonblocking fragmented ATV4 frames",
         "frame_deadline_ms": 5000,
         "buffer": "one input and one output frame",
@@ -635,7 +635,29 @@
         "authority_lookup_failure": "close PTY and socket; no cached fallback or retry",
         "closure": "immediate local descriptor release; independent evidence still required"
       },
-      "live_transport_mounted": false
+      "live_transport_mounted": false,
+      "claimed_open_candidate": {
+        "operation": "terminal_open",
+        "discriminator": 13,
+        "dimensions": {
+          "cols": [
+            1,
+            500
+          ],
+          "rows": [
+            1,
+            200
+          ]
+        },
+        "open_wire": "ATO4",
+        "max_open_body_bytes": 16384,
+        "scope": "brought-in Server; exact member grant and enrolled device key; independent signed native claim",
+        "finite_dispatch": "refused",
+        "local_nonce": "durably consumed before non-root PTY spawn",
+        "program": "trusted local deployment only",
+        "runtime_mounted": false,
+        "independent_closure_qualified": false
+      }
     }
   },
   "native_server_enrollment_candidate": {

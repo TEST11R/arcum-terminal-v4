@@ -20,10 +20,15 @@ pub enum OperationKind {
     FileReplace,
     FileRemove,
     FileCreate,
+    TerminalOpen,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "operation", deny_unknown_fields, rename_all = "snake_case")]
 pub enum OperationRequest {
+    TerminalOpen {
+        cols: u16,
+        rows: u16,
+    },
     HostFacts,
     ServerMetrics,
     ServerDescribe {
@@ -77,6 +82,7 @@ pub enum Error {
 impl OperationRequest {
     pub fn kind(&self) -> OperationKind {
         match self {
+            Self::TerminalOpen { .. } => OperationKind::TerminalOpen,
             Self::HostFacts => OperationKind::HostFacts,
             Self::ServerMetrics => OperationKind::ServerMetrics,
             Self::ServerDescribe { .. } => OperationKind::ServerDescribe,
@@ -93,6 +99,7 @@ impl OperationRequest {
     }
     pub fn capability(&self) -> Capability {
         match self.kind() {
+            OperationKind::TerminalOpen => Capability::TerminalOpen,
             OperationKind::HostFacts
             | OperationKind::ServerMetrics
             | OperationKind::ServerDescribe
@@ -134,6 +141,14 @@ impl OperationRequest {
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, Error> {
         let mut b = b"arcum-v4/connector-read/v1\0".to_vec();
         match self {
+            Self::TerminalOpen { cols, rows } => {
+                if !(1..=500).contains(cols) || !(1..=200).contains(rows) {
+                    return Err(Error::Invalid);
+                }
+                b.push(13);
+                b.extend_from_slice(&cols.to_be_bytes());
+                b.extend_from_slice(&rows.to_be_bytes());
+            }
             Self::HostFacts => b.push(1),
             Self::ServerMetrics => b.push(6),
             Self::ServerDescribe { revision } => {
@@ -312,6 +327,9 @@ impl OperationTool {
             && self.adapter_version != 0
             && &self.resource_type == resource_type
             && match self.kind {
+                OperationKind::TerminalOpen => {
+                    resource_type.id == "server" && capability == Capability::TerminalOpen
+                }
                 OperationKind::FileCreate
                 | OperationKind::DirectoryCreate
                 | OperationKind::FileMove

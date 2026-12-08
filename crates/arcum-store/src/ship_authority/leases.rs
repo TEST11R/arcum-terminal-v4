@@ -754,6 +754,29 @@ impl ShipLeaseStore {
         )
     }
 
+    /// Streaming terminal admission is separate from file and read attestation.
+    pub(super) fn claimed_terminal_member_authority(
+        &self,
+        ctx: &ShipContext,
+        input: &ExecutionInput<'_>,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+        worker_key: &[u8; 32],
+    ) -> Result<CurrentAuthority, StoreError> {
+        if worker_key == &[0; 32] || !matches!(dispatch.operation, ReadRequest::TerminalOpen { .. })
+        {
+            return Err(StoreError::Denied);
+        }
+        self.claimed_member_authority(
+            ctx,
+            input,
+            dispatch,
+            lease_signature,
+            Capability::TerminalOpen,
+            Some(worker_key),
+        )
+    }
+
     fn claimed_member_authority(
         &self,
         ctx: &ShipContext,

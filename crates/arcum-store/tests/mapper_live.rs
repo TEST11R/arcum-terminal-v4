@@ -1056,15 +1056,20 @@ fn native_install_token_rotation_and_replay() {
 
 #[test]
 fn native_current_claimed_file_authority() {
-    native_current_claimed_file_authority_for(false);
+    native_current_claimed_file_authority_for(false, false);
 }
 
 #[test]
 fn native_current_claimed_file_write_authority() {
-    native_current_claimed_file_authority_for(true);
+    native_current_claimed_file_authority_for(true, false);
 }
 
-fn native_current_claimed_file_authority_for(write: bool) {
+#[test]
+fn native_current_claimed_terminal_authority() {
+    native_current_claimed_file_authority_for(true, true);
+}
+
+fn native_current_claimed_file_authority_for(write: bool, terminal: bool) {
     use arcum_domain::{
         common_authority::Target, enrollment::InstallClaim, execution_authority::Capability,
     };
@@ -1215,7 +1220,9 @@ fn native_current_claimed_file_authority_for(write: bool) {
     let access = ShipAccessStore::open(&routes, r.scope, &connection).unwrap();
     let runtime = ShipRuntimeRegistry::open(&routes, r.scope, &connection).unwrap();
     let enrollment = ShipEnrollmentStore::open(&routes, r.scope, &connection).unwrap();
-    let capability = if write {
+    let capability = if terminal {
+        Capability::TerminalOpen
+    } else if write {
         Capability::FilesWrite
     } else {
         Capability::FilesRead
@@ -1253,7 +1260,9 @@ fn native_current_claimed_file_authority_for(write: bool) {
         version: 1,
         adapter: uid(),
         adapter_version: 1,
-        kind: if write {
+        kind: if terminal {
+            OperationKind::TerminalOpen
+        } else if write {
             OperationKind::FileCreate
         } else {
             OperationKind::DirectoryList
@@ -1373,7 +1382,9 @@ fn native_current_claimed_file_authority_for(write: bool) {
         Err(StoreError::Denied)
     ));
 
-    let op = if write {
+    let op = if terminal {
+        ReadRequest::TerminalOpen { cols: 80, rows: 24 }
+    } else if write {
         ReadRequest::FileCreate {
             path: "write-fixture.txt".into(),
             length: 0,
@@ -1440,6 +1451,61 @@ fn native_current_claimed_file_authority_for(write: bool) {
     assert!(lease.issued_at <= now());
     let dispatch = resolve().claim_member(&ctx, uid(), &sig).unwrap();
     let worker_key = device.verifying_key().to_bytes();
+    if terminal {
+        let current =
+            || resolve().authorize_claimed_member_terminal(&ctx, &dispatch, &sig, &worker_key);
+        assert_eq!(current().unwrap().binding, lease.binding);
+        assert!(matches!(
+            resolve().authorize_claimed_member_terminal(&ctx, &dispatch, &sig, &[99; 32]),
+            Err(StoreError::Denied)
+        ));
+        assert!(matches!(
+            resolve().authorize_claimed_member_read(&ctx, &dispatch, &sig),
+            Err(StoreError::Denied)
+        ));
+        assert!(matches!(
+            resolve().claimed_file_write_snapshot(&ctx, &dispatch, &sig, &worker_key),
+            Err(StoreError::Denied)
+        ));
+        let mut changed = dispatch.clone();
+        changed.operation = ReadRequest::TerminalOpen { cols: 81, rows: 24 };
+        assert!(matches!(
+            resolve().authorize_claimed_member_terminal(&ctx, &changed, &sig, &worker_key),
+            Err(StoreError::Denied)
+        ));
+        let mut forged = sig;
+        forged[0] ^= 1;
+        assert!(matches!(
+            resolve().authorize_claimed_member_terminal(&ctx, &dispatch, &forged, &worker_key),
+            Err(StoreError::Denied)
+        ));
+        let lease_store = runtime.lease_store();
+        let (before_cancel, fence) = lease_store.inspect(&ctx, job, false).unwrap();
+        let cancel = lease_store
+            .request_cancel(
+                &ctx,
+                fence,
+                uid(),
+                &CancelGrant {
+                    id: uid(),
+                    ship,
+                    membership: mid,
+                    membership_revision: ctx.membership_revision(),
+                    policy_revision: ctx.policy_revision(),
+                    job,
+                    revision: 1,
+                    expires: now() + 60,
+                    active: true,
+                },
+                before_cancel.revision,
+                now(),
+            )
+            .unwrap();
+        assert_eq!(cancel.phase, Phase::CancelRequested);
+        assert!(matches!(current(), Err(StoreError::Denied)));
+        println!("PASS native terminal claim, exact dimensions, wrong device, forged signature, separate file/read denial and cancellation");
+        return;
+    }
     let snapshot = |d: &arcum_domain::typed_read::ReadDispatch, signature: &[u8; 64]| {
         if write {
             resolve().claimed_file_write_snapshot(&ctx, d, signature, &worker_key)

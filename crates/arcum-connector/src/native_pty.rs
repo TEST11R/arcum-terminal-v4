@@ -504,7 +504,13 @@ mod tests {
         .unwrap();
         let (a, mut peer) = UnixStream::pair().unwrap();
         peer.set_nonblocking(true).unwrap();
-        let mut driver = TerminalStream::new(local, a, unsafe { libc::geteuid() }).unwrap();
+        let mut driver = TerminalStream::new(
+            local,
+            a,
+            unsafe { libc::geteuid() },
+            std::num::NonZeroU32::new(std::process::id()).unwrap(),
+        )
+        .unwrap();
         let mut tx = Codec::new(Direction::ToConnector, nonce).unwrap();
         let mut packet = Vec::new();
         tx.write(&mut packet, &Frame::Input(b"stream-fixture\n".to_vec()))
@@ -545,7 +551,13 @@ mod tests {
         .unwrap();
         let (a, mut peer) = UnixStream::pair().unwrap();
         peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-        let mut supervised = TerminalStream::new(local, a, unsafe { libc::geteuid() }).unwrap();
+        let mut supervised = TerminalStream::new(
+            local,
+            a,
+            unsafe { libc::geteuid() },
+            std::num::NonZeroU32::new(std::process::id()).unwrap(),
+        )
+        .unwrap();
         assert!(supervised
             .step_with_authority(|| Ok((c.clone(), n)))
             .unwrap());

@@ -53,13 +53,13 @@ pub struct ReadResult {
     pub bytes: Vec<u8>,
     pub digest: [u8; 32],
 }
-fn unix_now() -> Result<u64, ReadError> {
+pub(crate) fn unix_now() -> Result<u64, ReadError> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|t| t.as_secs())
         .map_err(|_| ReadError::Stale)
 }
-fn root_dir(path: &Path, strict_private: bool) -> Result<File, ReadError> {
+pub(crate) fn root_dir(path: &Path, strict_private: bool) -> Result<File, ReadError> {
     if !path.is_absolute()
         || path == Path::new("/")
         || path.canonicalize().map_err(|_| ReadError::Io)? != path
@@ -83,7 +83,7 @@ fn root_dir(path: &Path, strict_private: bool) -> Result<File, ReadError> {
 /// Never re-execute a nonce, including after a crash following the durable claim.
 /// The directory is dedicated per device generation and must be kept in protected
 /// local custody across restarts and upgrades. No automatic pruning.
-fn claim_nonce(dir: &File, dispatch: &ReadDispatch) -> Result<(), ReadError> {
+pub(crate) fn claim_nonce(dir: &File, dispatch: &ReadDispatch) -> Result<(), ReadError> {
     let name = CString::new(dispatch.lease.nonce.to_string()).map_err(|_| ReadError::Denied)?;
     let fd = unsafe {
         libc::openat(
@@ -595,18 +595,15 @@ pub fn execute(
         &[],
     )
 }
-/// Operation entry point: mutation is available only with a qualified exact
-/// FilesWrite tool, non-read-only authority and independent private root.
-pub fn execute_operation(
+/// Shared exact pin validation for the finite and streaming adapters. The
+/// independently sourced current authority is not taken from the dispatch.
+pub(crate) fn verify_dispatch_pin(
     dispatch: &ReadDispatch,
     lease_signature: &[u8; 64],
     dispatch_signature: &[u8; 64],
     pin: &ReadPin<'_>,
-    journal: &Path,
-    file_root: Option<&Path>,
-    write_root: Option<&Path>,
     payload: &[u8],
-) -> Result<ReadResult, ReadError> {
+) -> Result<u64, ReadError> {
     dispatch
         .operation
         .validate_payload(payload)
@@ -679,8 +676,29 @@ pub fn execute_operation(
     {
         return Err(ReadError::Denied);
     }
+    Ok(now)
+}
+
+/// Operation entry point: mutation is available only with a qualified exact
+/// FilesWrite tool, non-read-only authority and independent private root.
+pub fn execute_operation(
+    dispatch: &ReadDispatch,
+    lease_signature: &[u8; 64],
+    dispatch_signature: &[u8; 64],
+    pin: &ReadPin<'_>,
+    journal: &Path,
+    file_root: Option<&Path>,
+    write_root: Option<&Path>,
+    payload: &[u8],
+) -> Result<ReadResult, ReadError> {
+    if matches!(dispatch.operation, ReadRequest::TerminalOpen { .. }) {
+        return Err(ReadError::Unsupported);
+    }
+    verify_dispatch_pin(dispatch, lease_signature, dispatch_signature, pin, payload)?;
+    let b = &dispatch.lease.binding;
     let journal_dir = root_dir(journal, true)?;
     let root = match &dispatch.operation {
+        ReadRequest::TerminalOpen { .. } => return Err(ReadError::Unsupported),
         ReadRequest::HostFacts
         | ReadRequest::ServerMetrics
         | ReadRequest::ServerDescribe { .. }
@@ -721,6 +739,7 @@ pub fn execute_operation(
         return Err(ReadError::Stale);
     }
     let output = match &dispatch.operation {
+        ReadRequest::TerminalOpen { .. } => return Err(ReadError::Unsupported),
         ReadRequest::HostFacts => host_facts()?,
         ReadRequest::ServerMetrics => crate::server::metrics()?,
         ReadRequest::ServerDescribe { revision } => {
@@ -900,7 +919,10 @@ mod file_operation_tests {
             remove_file(&dir, "docs/report.txt", &old, Some(&identity), expires),
             Err(ReadError::Stale)
         ));
-        assert_eq!(bounded_file(&dir, "docs/report.txt", 0, 1024).unwrap(), data);
+        assert_eq!(
+            bounded_file(&dir, "docs/report.txt", 0, 1024).unwrap(),
+            data
+        );
         assert_eq!(
             bounded_file(&dir, "docs/report.txt", data.len() as u64, 32).unwrap(),
             b""
