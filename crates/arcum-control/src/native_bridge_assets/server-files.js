@@ -15,7 +15,7 @@
   const json=bytes=>JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
   function mount(host,view,visibility){
     host.replaceChildren();
-    let path='',active=true,busy=false,serial=0,selected=null,selectedBytes=null,selectedText=null;
+    let path='',active=true,busy=false,listingReady=false,serial=0,selected=null,selectedBytes=null,selectedText=null;
     const abort=new AbortController(), buttons=[];
     const title=make('h2','File Manager'),crumb=make('div','/','fm-path'),message=make('p','','fm-status');
     message.setAttribute('role','status');
@@ -24,25 +24,39 @@
     const up=button('↑ Parent',()=>load(parent(path))),reload=button('Refresh',()=>load(path));
     const newDir=button('+ Folder',()=>create('directory')),newFile=button('+ File',()=>create('file'));
     const upload=make('input');upload.type='file';upload.hidden=true;
-    const pick=button('Upload',()=>upload.click());upload.addEventListener('change',()=>{const f=upload.files[0];upload.value='';if(!f||!active||busy)return;if(f.size>2048){message.textContent='This adapter accepts new files up to 2 KiB.';return;}try{const p=join(path,f.name);run(async seq=>{const bytes=new Uint8Array(await f.arrayBuffer());if(!active||seq!==serial)return;await submitCreate(p,bytes);await mutationDone(seq,'File uploaded.');});}catch(e){message.textContent=e.message;}});
+    const pick=button('Upload',()=>upload.click());upload.addEventListener('change',()=>{const f=upload.files[0];upload.value='';if(!f||!active||busy||!listingReady)return;if(f.size>2048){message.textContent='This adapter accepts new files up to 2 KiB.';return;}try{const p=join(path,f.name);run(async seq=>{const bytes=new Uint8Array(await f.arrayBuffer());if(!active||seq!==serial)return;await submitCreate(p,bytes);await mutationDone(seq,'File uploaded.');});}catch(e){message.textContent=e.message;}});
     const move=button('Rename / move',()=>moveSelected());
     const edit=button('Edit text',()=>changeSelected(false)),remove=button('Delete file',()=>changeSelected(true));
     const download=button('Download',()=>{if(!selected)return;readFile(selected,true);});
     bar.append(up,reload,newDir,newFile,pick,move,edit,remove,download,upload);
     host.append(title,bar,crumb,message,list,preview);
     function update(){
-      up.disabled=busy||!path;reload.disabled=busy||!toolFor(view,'DirectoryList');
-      newDir.disabled=busy||!toolFor(view,'DirectoryCreate')||!toolFor(view,'DirectoryList');newFile.disabled=pick.disabled=busy||!toolFor(view,'FileCreate')||!toolFor(view,'DirectoryList');
+      up.disabled=busy||!path||!toolFor(view,'DirectoryList');reload.disabled=busy||!toolFor(view,'DirectoryList');
+      newDir.disabled=busy||!listingReady||!toolFor(view,'DirectoryCreate')||!toolFor(view,'DirectoryList');newFile.disabled=pick.disabled=busy||!listingReady||!toolFor(view,'FileCreate')||!toolFor(view,'DirectoryList');
       move.disabled=busy||!selected||!toolFor(view,'FileMove')||!toolFor(view,'DirectoryList');
       edit.disabled=busy||!selected||selectedText===null||!toolFor(view,'FileReplace')||!toolFor(view,'DirectoryList');
       remove.disabled=busy||!selected||selectedBytes===null||!toolFor(view,'FileRemove')||!toolFor(view,'DirectoryList');
       download.disabled=busy||!selected||!toolFor(view,'FileRead')||!toolFor(view,'FileStat');
     }
+    function invalidateListing(){
+      listingReady=false;selected=null;selectedBytes=null;selectedText=null;
+      list.replaceChildren();preview.replaceChildren();update();
+    }
     async function request(kind,operation,payload=[]){
+      if(!active)throw Error('File workspace closed.');
       const t=toolFor(view,kind);if(!t)throw Error('Operation is not currently authorized.');
-      const res=await fetch('/v4/ship/files',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',signal:abort.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({resource:view.resource.id,visibility,tool:t.id,grant:t.grants[0],operation,payload:Array.from(payload)})});
-      if(!res.ok)throw Error(res.status===401?'Session expired':res.status===403?'Access denied':res.status===409?'Authority changed; reselect server':'Server operation unavailable or unconfirmed. No automatic retry.');
-      return decode((await res.json()).bytes);
+      const mutating=['DirectoryCreate','FileCreate','FileMove','FileReplace','FileRemove'].includes(kind);
+      if(mutating&&!listingReady)throw Error('Refresh directory before modifying files.');
+      try{
+        const res=await fetch('/v4/ship/files',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',signal:abort.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({resource:view.resource.id,visibility,tool:t.id,grant:t.grants[0],operation,payload:Array.from(payload)})});
+        if(!res.ok)throw Error(res.status===401?'Session expired':res.status===403?'Access denied':res.status===409?'Authority changed; reselect server':'Server operation unavailable or unconfirmed. No automatic retry.');
+        return decode((await res.json()).bytes);
+      }catch(e){
+        // Once a mutation was sent, its result may be uncertain. Do not leave
+        // stale paths, cached bytes or a submit form available for replay.
+        if(mutating&&active){invalidateListing();throw Error(e.message+' Refresh directory before modifying files.');}
+        throw e;
+      }
     }
     async function run(fn){if(busy||!active)return;busy=true;update();message.textContent='Working…';const seq=++serial;try{await fn(seq);}catch(e){if(active&&seq===serial)message.textContent=e.message;}finally{if(active){busy=false;update();}}}
     function render(data){
@@ -52,9 +66,10 @@
         row.append(make('span',e.kind==='directory'?'▣':e.kind==='file'?'▤':'↗','fm-icon'),make('span',e.name),make('span',e.kind,'meta'));
         row.disabled=!['directory','file'].includes(e.kind);row.addEventListener('click',()=>{if(busy)return;if(e.kind==='directory')load(p);else{selected=p;selectedBytes=null;selectedText=null;preview.replaceChildren();for(const r of list.children)r.removeAttribute('aria-current');row.setAttribute('aria-current','true');update();readFile(p,false);}});list.append(row);}
       if(!data.entries.length)list.append(make('p','This directory is empty.','meta'));
+      listingReady=true;
       message.textContent=data.truncated?'Directory preview limited to 32 entries.':data.omitted_names?'Some unsupported names were omitted.':data.entries.length+' entries';
     }
-    async function load(p){return run(async seq=>{const data=json(await request('DirectoryList',{operation:'directory_list',path:p||null,max_entries:32}));if(!active||seq!==serial)return;path=p;crumb.textContent='/'+path;render(data);});}
+    async function load(p){return run(async seq=>{try{const data=json(await request('DirectoryList',{operation:'directory_list',path:p||null,max_entries:32}));if(!active||seq!==serial)return;path=p;crumb.textContent='/'+path;render(data);}catch(e){if(active&&seq===serial)invalidateListing();throw e;}});}
     async function readFile(p,save){return run(async seq=>{
       const read=length=>request('FileRead',{operation:'file_read',path:p,offset:0,length});
       if(save){
@@ -79,9 +94,9 @@
     // A failed listing is not a failed mutation and never triggers a retry.
     async function mutationDone(seq,notice){
       if(!active||seq!==serial)return;
-      selected=null;selectedBytes=null;selectedText=null;preview.replaceChildren();list.replaceChildren();
+      invalidateListing();
       try{const data=json(await request('DirectoryList',{operation:'directory_list',path:path||null,max_entries:32}));if(active&&seq===serial){render(data);message.textContent=notice;}}
-      catch{if(active&&seq===serial)message.textContent=notice+' Directory refresh failed; refresh manually.';}
+      catch{if(active&&seq===serial){invalidateListing();message.textContent=notice+' Directory refresh failed; refresh manually.';}}
     }
     async function submitCreate(p,bytes){if(bytes.length>2048)throw Error('New files are limited to 2 KiB.');const hash=await digest(bytes);if(!active)return;await request('FileCreate',{operation:'file_create',path:p,length:bytes.length,content_digest:hash},bytes);}
     async function createBytes(p,bytes){return run(async seq=>{await submitCreate(p,bytes);await mutationDone(seq,'File created.');});}
@@ -123,7 +138,7 @@
       }catch(err){message.textContent=err.message;}});
     }
     function create(kind){
-      if(busy)return;preview.replaceChildren();const form=make('form',undefined,'fm-create'),name=make('input'),text=make('textarea'),submit=make('button','Create'),cancel=button('Cancel',()=>preview.replaceChildren());name.required=true;name.maxLength=255;name.placeholder=kind==='directory'?'Folder name':'File name';name.setAttribute('aria-label',name.placeholder);text.placeholder='Initial file content';text.setAttribute('aria-label','Initial file content');submit.type='submit';form.append(name);if(kind==='file')form.append(text);form.append(submit,cancel);preview.append(form);name.focus();
+      if(busy||!listingReady)return;preview.replaceChildren();const form=make('form',undefined,'fm-create'),name=make('input'),text=make('textarea'),submit=make('button','Create'),cancel=button('Cancel',()=>preview.replaceChildren());name.required=true;name.maxLength=255;name.placeholder=kind==='directory'?'Folder name':'File name';name.setAttribute('aria-label',name.placeholder);text.placeholder='Initial file content';text.setAttribute('aria-label','Initial file content');submit.type='submit';form.append(name);if(kind==='file')form.append(text);form.append(submit,cancel);preview.append(form);name.focus();
       form.addEventListener('submit',async e=>{e.preventDefault();try{const p=join(path,name.value);if(kind==='file')await createBytes(p,new TextEncoder().encode(text.value));else await run(async seq=>{await request('DirectoryCreate',{operation:'directory_create',path:p});await mutationDone(seq,'Directory created.');});}catch(err){message.textContent=err.message;}});
     }
     update();if(toolFor(view,'DirectoryList'))load('');else message.textContent='Directory browsing is not authorized.';

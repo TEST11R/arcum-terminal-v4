@@ -42,7 +42,7 @@ window.startTerminal=async(mode='normal')=>{
 };
 `;
 const html='<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/bridge.css"><link rel="stylesheet" href="/xterm.css"><script src="/server-files.js" defer></script><script type="module" src="/fixture.mjs"></script></head><body><main style="width:900px"><section id="files"></section><section id="terminal"></section></main></body></html>';
-let failNextList=false;
+let failNextList=false,uncertainWrites=0;
 const server=createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,'http://localhost');
@@ -54,7 +54,7 @@ const server=createServer(async(req,res)=>{
    else if(o.operation==='file_stat'){assert.equal(q.tool,'FileStat');const s=await stat(pathFor(o.path));result=bytes({size_bytes:s.size});}
    else if(o.operation==='file_read'){assert.equal(q.tool,'FileRead');result=bytes((await readFile(pathFor(o.path))).subarray(o.offset,o.offset+o.length));}
    else if(o.operation==='directory_create'){assert.equal(q.tool,'DirectoryCreate');await mkdir(pathFor(o.path));result=bytes({created:true});}
-   else if(o.operation==='file_create'){assert.equal(q.tool,'FileCreate');const b=Buffer.from(q.payload);assert.equal(b.length,o.length);assert.deepEqual(Array.from(createHash('sha256').update('arcum-v4/operation/v1\0').update(b).digest()),o.content_digest);await writeFile(pathFor(o.path),b,{flag:'wx'});result=bytes({created:true});if(o.path.endsWith('/refresh-failed.txt'))failNextList=true;}
+   else if(o.operation==='file_create'){assert.equal(q.tool,'FileCreate');const b=Buffer.from(q.payload);assert.equal(b.length,o.length);assert.deepEqual(Array.from(createHash('sha256').update('arcum-v4/operation/v1\0').update(b).digest()),o.content_digest);await writeFile(pathFor(o.path),b,{flag:'wx'});result=bytes({created:true});if(o.path.endsWith('/refresh-failed.txt'))failNextList=true;if(o.path.endsWith('/uncertain.txt')){uncertainWrites++;res.writeHead(503).end();return;}}
    else if(o.operation==='file_move'){assert.equal(q.tool,'FileMove');await rename(pathFor(o.from),pathFor(o.to));result=bytes({moved:true});}
    else if(o.operation==='file_replace'||o.operation==='file_remove'){
      const replacing=o.operation==='file_replace';assert.equal(q.tool,replacing?'FileReplace':'FileRemove');
@@ -125,6 +125,17 @@ try{
  await clickText('.fm-toolbar button','Refresh');
  await page.waitForFunction(()=>Array.from(document.querySelectorAll('.fm-entry')).some(x=>x.textContent.includes('refresh-failed.txt')));
 
+ await clickText('.fm-toolbar button','+ File');await page.type('.fm-create input','uncertain.txt');await page.type('.fm-create textarea','committed before response failure');
+ await clickText('.fm-create button','Create');
+ await page.waitForFunction(()=>document.querySelector('.fm-status')?.textContent.includes('Refresh directory before modifying files.'));
+ assert.equal(await readFile(join(root,'docs','nested','uncertain.txt'),'utf8'),'committed before response failure');
+ assert.equal(uncertainWrites,1);
+ assert.equal(await page.$eval('.fm-create',e=>e.length),0);
+ assert.equal(await page.$eval('.fm-entry',e=>e.length),0);
+ assert.equal(await page.$eval('.fm-toolbar button',buttons=>buttons.find(b=>b.textContent==='+ File').disabled),true);
+ await clickText('.fm-toolbar button','Refresh');
+ await page.waitForFunction(()=>Array.from(document.querySelectorAll('.fm-entry')).some(x=>x.textContent.includes('uncertain.txt')));
+ assert.equal(uncertainWrites,1);
 
  console.log('Terminal fixture readiness:',await page.evaluate(()=>({url:location.href,fn:typeof window.startTerminal,dispose:typeof window.disposeFile,keys:Object.keys(window).filter(k=>k.includes('Terminal'))})));
  await page.waitForFunction(()=>typeof window.startTerminal==='function');

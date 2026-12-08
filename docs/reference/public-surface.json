@@ -575,6 +575,7 @@
       "live_transport_mounted": false
     }
   },
+  "file_manager_mutation_recovery": {"uncertain_response": "invalidate listing and form; explicit successful listing required before further writes", "automatic_retry": false},
   "native_server_enrollment_candidate": {
     "agent_http_response": {"claim_status": 200, "observe_status": 204, "redirects": "refused", "diagnostics": "status-only; no response body or token"},
     "production": false,
