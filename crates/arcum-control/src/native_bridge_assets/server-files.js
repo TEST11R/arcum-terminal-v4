@@ -75,7 +75,7 @@
       try{
         const signal=AbortSignal.any([abort.signal,deadline.signal]);
         const res=await fetch(url,{credentials:'same-origin',cache:'no-store',redirect:'error',signal,...options});
-        if(!res.ok)throw Error(res.status===401?'Session expired':res.status===403?'Access denied':res.status===409?'Authority changed; reselect server. Check operation history before retrying a write.':res.status===413?'Copy is limited to 2 KiB.':'Server operation unavailable or unconfirmed. No automatic retry.');
+        if(!res.ok)throw Error(res.status===401?'Session expired':res.status===403?'Access denied':res.status===409?'Authority changed; reselect server. Check operation history before retrying a write.':res.status===413?'Transfer is limited to 2 KiB.':'Server operation unavailable or unconfirmed. No automatic retry.');
         return await res.json();
       }catch(error){
         if(deadline.signal.aborted)throw Error('Server operation timed out. Check operation history before trying again.');
@@ -183,6 +183,7 @@
         run(async seq=>{
           submit.disabled=cancel.disabled=action.disabled=target.disabled=destinationPath.disabled=true;
           copyStatus.textContent='Checking destination access…';
+          let posted=false;
           try{
             const destinationView=await fileFetch('/v4/ship/workspace?'+new URLSearchParams({grant:visibility,resource:resource.id}));
             if(!active||seq!==serial)return;
@@ -197,9 +198,11 @@
               request.stat={tool:stat.id,grant:stat.grants[0]};
               request.remove={tool:removeTool.id,grant:removeTool.grants[0]};
             }
+            posted=true;
             const result=await post(moving?'/v4/ship/files/move':'/v4/ship/files/copy',request);
             if(!active||seq!==serial)return;
-            if(!Number.isInteger(result.copied_bytes)||result.copied_bytes<0||result.copied_bytes>2048)throw Error('Transfer outcome could not be confirmed. Check both resources.');
+            if(!Number.isInteger(result?.copied_bytes)||result.copied_bytes<0||result.copied_bytes>2048||
+              (moving&&!['confirmed','unconfirmed'].includes(result.source_removal)))throw Error('Transfer outcome could not be confirmed.');
             dialog.close();
             if(moving){
               const notice=result.source_removal==='confirmed'
@@ -209,7 +212,18 @@
             }else{
               message.textContent='Copied to '+resource.name+'.';
             }
-          }catch(error){if(active&&seq===serial){copyStatus.textContent=error.message;message.textContent='Transfer did not return success.';}}
+          }catch(error){if(active&&seq===serial){
+            if(posted){
+              // A failed response can follow a committed destination write or
+              // source removal. Discard stale entries and require a fresh list
+              // and selection rather than letting this dialog replay the POST.
+              dialog.close();selected=null;selectedBytes=null;selectedText=null;
+              list.replaceChildren();preview.replaceChildren();
+              message.textContent=error.message+' Check both resources and operation history; refresh before a new transfer.';
+            }else{
+              copyStatus.textContent=error.message;message.textContent='Destination access was not confirmed; no transfer submitted.';
+            }
+          }}
           finally{submit.disabled=cancel.disabled=action.disabled=target.disabled=destinationPath.disabled=false;}
         });
       });
