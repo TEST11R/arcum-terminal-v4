@@ -210,7 +210,8 @@
       "work": "Confirm private copy response correlates the authorized source and destination jobs with their entries in the scoped operation history",
       "requires": "T4-G01 two-resource native fixture",
       "status": "pending",
-      "environment": "isolated Linux sandbox"
+      "environment": "isolated Linux sandbox",
+      "source_revision": "821fffc8046213cb8f6978b259de529dcb1ea03a"
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",
@@ -548,6 +549,49 @@
       "exit": 0,
       "log": "/workspace/scratch/arcum-terminal-v4-dec08-check.log",
       "log_sha256": "14037312565dadcc4739e9bb37971c4659a79515278da5c566a15023b787a650"
+    },
+    {
+      "ids": [
+        "T4-G03"
+      ],
+      "source_revision": "821fffc8046213cb8f6978b259de529dcb1ea03a",
+      "scope": "Locked Linux sandbox compilation only. Qualification remains pending.",
+      "command": [
+        "cargo",
+        "+1.89.0",
+        "--config",
+        "/workspace/scratch/arcum-terminal-v4-verified-source.toml",
+        "check",
+        "--locked",
+        "--offline",
+        "--workspace",
+        "--all-targets",
+        "--features",
+        "arcum-control/live,arcum-connector/live,arcum-store/live"
+      ],
+      "exit": 0,
+      "log": "/workspace/scratch/arcum-terminal-v4-install-history-check.log",
+      "log_sha256": "324e5d220f114fbd1171e5fc63133479df492464af96935c35da404163bf9fee"
+    },
+    {
+      "ids": [
+        "T4-G03"
+      ],
+      "source_revision": "821fffc8046213cb8f6978b259de529dcb1ea03a",
+      "scope": "Locked Linux sandbox compilation only. Qualification remains pending.",
+      "command": [
+        "cargo",
+        "+1.89.0",
+        "--config",
+        "/workspace/scratch/arcum-terminal-v4-verified-source.toml",
+        "build",
+        "--locked",
+        "--offline",
+        "--workspace"
+      ],
+      "exit": 0,
+      "log": "/workspace/scratch/arcum-terminal-v4-install-history-build.log",
+      "log_sha256": "794142a4288b2ff44e9be4702202f7c961d0489691254555335093bc5afed348"
     }
   ],
   "local_environment": {
