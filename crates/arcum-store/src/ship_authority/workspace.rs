@@ -47,6 +47,7 @@ pub struct Workspace {
 }
 fn cap(t: &ReadTool) -> Capability {
     match t.kind {
+        ReadKind::TerminalOpen => Capability::TerminalOpen,
         ReadKind::HostFacts
         | ReadKind::ServerMetrics
         | ReadKind::ServerDescribe
