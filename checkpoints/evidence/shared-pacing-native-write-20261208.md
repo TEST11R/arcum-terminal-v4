@@ -2,6 +2,10 @@
 
 Shared caller pacing partial qualification (2026-12-08): exact f209319 source compiled in the prior lab; stock pinned SSDB and independent non-root worker/attestor successfully completed authenticated native HTTP FileCreate, including durable receipt verification and exact file contents, in 16.53s on a RAM-backed disposable fixture under /run on srv22075. Shared ledger recorded 133 reservations, at most 17 in a sliding second and 48 in five seconds. The same binary with a disk-backed fixture returned HTTP 503 in 146.39s without a confirmed write. This is a real native local pass, not durable-storage latency qualification, reboot/invalid-ledger qualification, cross-host execution or live activation. Preserve remaining T4-PACE-SHARED-01 and T4-U01 requirements. No production database, services or permissions changed.
 
+## Ledger wait split, local only
+
+The 6-second proof budget no longer includes the ledger lock wait. A slow lock is not reported as a rate refusal. The engine caps are unchanged. On this sandbox, four `arcum-store` tests passed: invalid magic, a future timestamp, a group-writable directory, a full burst that waits and then reserves one more slot, and a reopen that still sees both reservations. The disk-backed HTTP 503 was not re-run. This does not close T4-PACE-SHARED-01 or T4-U01. No VPS disk, service, or release binary changed.
+
 ## Captured output
 
 ```text

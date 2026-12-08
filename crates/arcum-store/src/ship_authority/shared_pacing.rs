@@ -8,7 +8,7 @@ use crate::{
 };
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
-    os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt},
+    os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -16,6 +16,8 @@ use std::{
 const MAGIC: &[u8; 8] = b"APACE001";
 const SLOTS: usize = WAKE_MAXIMUM as usize;
 const BYTES: usize = MAGIC.len() + SLOTS * 8;
+// File-lock and open latency only. This does not raise the engine budget.
+const IO_WAIT: Duration = Duration::from_secs(30);
 
 fn io_error(_: std::io::Error) -> StoreError {
     StoreError::Contract
@@ -158,10 +160,10 @@ fn wait_ms(sorted: &[u64], now: u64, cap: usize, window: Duration) -> u64 {
 }
 
 pub(super) fn admit(path: &Path) -> Result<(), StoreError> {
-    let deadline = Instant::now() + PROOF_WAIT;
+    let proof_deadline = Instant::now() + PROOF_WAIT;
     loop {
         let f = open(path)?;
-        lock(&f, deadline)?;
+        lock(&f, Instant::now() + IO_WAIT)?;
         validate(&f, path)?;
         if f.metadata().map_err(io_error)?.len() != BYTES as u64 {
             return Err(StoreError::Contract);
@@ -194,11 +196,7 @@ pub(super) fn admit(path: &Path) -> Result<(), StoreError> {
         ));
         let slot = vacant.ok_or(StoreError::Limit)?;
         if delay == 0 {
-            if Instant::now() >= deadline {
-                return Err(StoreError::Limit);
-            }
-            // Reserve before submitting any native request. An interrupted
-            // reservation has no corresponding submitted operation.
+            // A slow lock is not a rate refusal. The reservation is still one slot.
             f.write_all_at(&now.to_le_bytes(), (8 + 8 * slot) as u64)
                 .map_err(io_error)?;
             f.sync_data().map_err(io_error)?;
@@ -206,9 +204,112 @@ pub(super) fn admit(path: &Path) -> Result<(), StoreError> {
         }
         drop(f);
         let wait = Duration::from_millis(delay);
-        if Instant::now() + wait > deadline {
+        if Instant::now() + wait > proof_deadline {
             return Err(StoreError::Limit);
         }
         std::thread::sleep(wait);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn private_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("arcum-pace-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let mut perms = fs::metadata(&dir).unwrap().permissions();
+        perms.set_mode(0o700);
+        fs::set_permissions(&dir, perms).unwrap();
+        dir
+    }
+
+    fn seed(path: &Path, stamps: &[u64]) {
+        let mut bytes = [0u8; BYTES];
+        bytes[..8].copy_from_slice(MAGIC);
+        for (i, at) in stamps.iter().enumerate() {
+            bytes[8 + i * 8..16 + i * 8].copy_from_slice(&at.to_le_bytes());
+        }
+        fs::write(path, bytes).unwrap();
+        let mut perms = fs::metadata(path).unwrap().permissions();
+        perms.set_mode(0o600);
+        fs::set_permissions(path, perms).unwrap();
+    }
+
+    #[test]
+    fn invalid_ledger_and_future_time_are_refused() {
+        let dir = private_dir();
+        let bad = dir.join("bad.pace");
+        fs::write(&bad, vec![0u8; BYTES]).unwrap();
+        let mut perms = fs::metadata(&bad).unwrap().permissions();
+        perms.set_mode(0o600);
+        fs::set_permissions(&bad, perms).unwrap();
+        assert!(matches!(admit(&bad), Err(StoreError::Contract)));
+
+        let future = dir.join("future.pace");
+        let now = clock_ms().unwrap();
+        seed(&future, &[now + 60_000]);
+        assert!(matches!(admit(&future), Err(StoreError::Contract)));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_full_burst_waits_then_reserves_without_raising_the_cap() {
+        let dir = private_dir();
+        let path = dir.join("burst.pace");
+        let now = clock_ms().unwrap();
+        seed(&path, &vec![now; PROOF_BURST]);
+        let started = Instant::now();
+        admit(&path).unwrap();
+        assert!(started.elapsed() >= PROOF_BURST_WINDOW - Duration::from_millis(50));
+        assert!(started.elapsed() < PROOF_WAIT);
+        let bytes = fs::read(&path).unwrap();
+        let reserved = bytes[8..]
+            .chunks_exact(8)
+            .filter(|part| {
+                let mut buf = [0u8; 8];
+                buf.copy_from_slice(part);
+                u64::from_le_bytes(buf) != 0
+            })
+            .count();
+        assert_eq!(reserved, PROOF_BURST + 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reopen_sees_the_previous_reservation() {
+        let dir = private_dir();
+        let path = dir.join("restart.pace");
+        admit(&path).unwrap();
+        admit(&path).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        assert_eq!(&bytes[..8], MAGIC);
+        let used = bytes[8..]
+            .chunks_exact(8)
+            .filter(|part| {
+                let mut buf = [0u8; 8];
+                buf.copy_from_slice(part);
+                u64::from_le_bytes(buf) != 0
+            })
+            .count();
+        assert_eq!(used, 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn group_writable_directory_is_refused() {
+        let dir = private_dir();
+        let mut perms = fs::metadata(&dir).unwrap().permissions();
+        perms.set_mode(0o770);
+        fs::set_permissions(&dir, perms).unwrap();
+        let previous = std::env::var_os("ARCUM_SSDB_PACING_DIR");
+        std::env::set_var("ARCUM_SSDB_PACING_DIR", &dir);
+        let result = configured(([1; 16], [2; 16]));
+        match previous {
+            Some(value) => std::env::set_var("ARCUM_SSDB_PACING_DIR", value),
+            None => std::env::remove_var("ARCUM_SSDB_PACING_DIR"),
+        }
+        assert!(matches!(result, Err(StoreError::Contract)));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
