@@ -374,6 +374,13 @@
         "--workspace",
         "--all-targets"
       ]
+    },
+    {
+      "id": "T4-U01",
+      "source_revision": "8be498d1a942c0aa44614a9036ef32f3b99b644e",
+      "status": "pending",
+      "environment": "local sandbox and two provisioned VPSs",
+      "work": "Qualify the combined source with Bridge on srv22073 and destination on srv22075. Preserve canonical ANP and ZERO gates and verify the embedded runtime path before claiming remote execution."
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",
@@ -924,6 +931,26 @@
       ],
       "exit": 0,
       "log": "/data/arcum-lab/independent-write-attestation-c805d396/write-http-check.log"
+    },
+    {
+      "ids": [
+        "T4-U01"
+      ],
+      "source_revision": "8be498d1a942c0aa44614a9036ef32f3b99b644e",
+      "environment": "local Linux sandbox; Rust 1.89.0; previously verified pinned AMF, ANP and SSDB source inputs as applicable",
+      "scope": "Locked workspace compilation; upstream fixture evidence retained at its original revision",
+      "command": [
+        "cargo",
+        "+1.89.0",
+        "--config",
+        "/workspace/scratch/arcum-terminal-v4-verified-source.toml",
+        "build",
+        "--locked",
+        "--workspace"
+      ],
+      "exit": 0,
+      "log": "/workspace/scratch/arcum-terminal-v4-unified-baseline-build.log",
+      "log_sha256": "1c6a52fb7fbbb2dc7bcbb27fe66bc02b081ecc0cb6ebdf4d66423a990dd25dee"
     }
   ],
   "local_environment": {
