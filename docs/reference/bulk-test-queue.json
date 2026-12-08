@@ -248,7 +248,8 @@
       "status": "pending",
       "environment": "isolated native Bridge fixture",
       "requires": "Two enrolled resources with exact stat/read/create/remove grants",
-      "work": "Qualify same-Ship cross-resource move: require signed source identity, retain source on failed or uncertain create, refuse replaced source, report partial success, verify returned native jobs, reject stale grants and manual replay without overwriting destination"
+      "work": "Qualify same-Ship cross-resource move: require signed source identity, retain source on failed or uncertain create, refuse replaced source, report partial success, verify returned native jobs, reject stale grants and manual replay without overwriting destination",
+      "source_revision": "b2550dbf22c2c420748b681bd0d6e377b2e33a86"
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",
@@ -674,6 +675,49 @@
       "exit": 0,
       "log": "/workspace/scratch/arcum-terminal-v4-file-identity-build.log",
       "log_sha256": "fcbd6715b33941d71bce2e5b71c787a4bcf92224543b44f2af7023972c7ad373"
+    },
+    {
+      "ids": [
+        "T4-G06"
+      ],
+      "source_revision": "b2550dbf22c2c420748b681bd0d6e377b2e33a86",
+      "scope": "Locked local workspace compilation only",
+      "command": [
+        "cargo",
+        "+1.89.0",
+        "--config",
+        "/workspace/scratch/arcum-terminal-v4-verified-source.toml",
+        "check",
+        "--locked",
+        "--offline",
+        "--workspace",
+        "--all-targets",
+        "--features",
+        "arcum-control/live,arcum-connector/live,arcum-store/live"
+      ],
+      "exit": 0,
+      "log": "/workspace/scratch/arcum-terminal-v4-move-check.log",
+      "log_sha256": "dc9cf8df654cdb9df53e38360735cb4dd815c55aafe24116b83be5a014fb3a11"
+    },
+    {
+      "ids": [
+        "T4-G06"
+      ],
+      "source_revision": "b2550dbf22c2c420748b681bd0d6e377b2e33a86",
+      "scope": "Locked local workspace compilation only",
+      "command": [
+        "cargo",
+        "+1.89.0",
+        "--config",
+        "/workspace/scratch/arcum-terminal-v4-verified-source.toml",
+        "build",
+        "--locked",
+        "--offline",
+        "--workspace"
+      ],
+      "exit": 0,
+      "log": "/workspace/scratch/arcum-terminal-v4-move-build.log",
+      "log_sha256": "beb71470de77fdf7384fbc83ca85de50a84906dc3ccb00cad60cde058aebf54e"
     }
   ],
   "local_environment": {
