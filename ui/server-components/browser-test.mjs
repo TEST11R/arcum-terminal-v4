@@ -130,9 +130,9 @@ try{
  await page.waitForFunction(()=>document.querySelector('.fm-status')?.textContent.includes('Refresh directory before modifying files.'));
  assert.equal(await readFile(join(root,'docs','nested','uncertain.txt'),'utf8'),'committed before response failure');
  assert.equal(uncertainWrites,1);
- assert.equal(await page.$eval('.fm-create',e=>e.length),0);
- assert.equal(await page.$eval('.fm-entry',e=>e.length),0);
- assert.equal(await page.$eval('.fm-toolbar button',buttons=>buttons.find(b=>b.textContent==='+ File').disabled),true);
+ assert.equal(await page.$$eval('.fm-create',e=>e.length),0);
+ assert.equal(await page.$$eval('.fm-entry',e=>e.length),0);
+ assert.equal(await page.$$eval('.fm-toolbar button',buttons=>buttons.find(b=>b.textContent==='+ File').disabled),true);
  await clickText('.fm-toolbar button','Refresh');
  await page.waitForFunction(()=>Array.from(document.querySelectorAll('.fm-entry')).some(x=>x.textContent.includes('uncertain.txt')));
  assert.equal(uncertainWrites,1);
