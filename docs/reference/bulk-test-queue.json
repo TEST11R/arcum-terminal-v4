@@ -256,7 +256,8 @@
       "status": "pending",
       "environment": "isolated Chromium Bridge fixture",
       "requires": "T4-G06 native move fixture or an isolated real browser UI fixture with explicit scripted HTTP response cases",
-      "work": "Verify move toolbar and file context actions require source scopes, explain the source removal, send exact grants, distinguish confirmed move and partial copy, refresh source listing once, and never replay a timeout"
+      "work": "Verify move toolbar and file context actions require source scopes, explain the source removal, send exact grants, distinguish confirmed move and partial copy, refresh source listing once, and never replay a timeout",
+      "source_revision": "7737442072d6bff350594564daf462d004a6029d"
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",
@@ -725,6 +726,26 @@
       "exit": 0,
       "log": "/workspace/scratch/arcum-terminal-v4-move-build.log",
       "log_sha256": "beb71470de77fdf7384fbc83ca85de50a84906dc3ccb00cad60cde058aebf54e"
+    },
+    {
+      "ids": [
+        "T4-G07"
+      ],
+      "source_revision": "7737442072d6bff350594564daf462d004a6029d",
+      "scope": "Local workspace compilation and static checks. Browser and native qualification pending.",
+      "command": [
+        "cargo",
+        "+1.89.0",
+        "--config",
+        "/workspace/scratch/arcum-terminal-v4-verified-source.toml",
+        "build",
+        "--locked",
+        "--offline",
+        "--workspace"
+      ],
+      "exit": 0,
+      "log": "/workspace/scratch/arcum-terminal-v4-move-picker-build.log",
+      "log_sha256": "7f0bee261facc4063d85eeffa2a4b7e16bb0fd5baf9a134ef8439dcc8e5ee873"
     }
   ],
   "local_environment": {
