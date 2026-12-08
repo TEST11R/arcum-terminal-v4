@@ -976,6 +976,50 @@
       "result": "Real signed bundle staged, state binding verified, two healthy Bridge restarts, deliberate mismatches rejected. First attempt refused the /tmp directory chain and used a protected home directory on retry.",
       "log": "/workspace/scratch/unified-native-release-smoke-retry.log",
       "log_sha256": "7972c961526a58102b6596c0611faea8b3384afe20f0a39213c335e2d35b6174"
+    },
+    {
+      "ids": [
+        "T4-U01"
+      ],
+      "source_revision": "f85f838b2baf87239b26a21c70ad437f5d6bb359",
+      "scope": "Chromium and Node disposable UI fixtures passed after fixing assertions that require an empty element collection. The PTY in this browser fixture is simulated. The live native path remains open.",
+      "commands": [
+        "npm test",
+        "npm run test:browser"
+      ],
+      "exit": 0,
+      "log": "/workspace/scratch/terminal-consolidated-ui-retry.log",
+      "log_sha256": "a21a6439b070fbf572544bba73923744ea6c27965755ee030ea1b75ca99d29b6"
+    },
+    {
+      "ids": [
+        "T4-U01"
+      ],
+      "source_revision": "59a926d25eed0d59ce7f93da5054807fa9ff8cf4",
+      "scope": "Single-host native SSDB signed admission, independent fresh attestation, real non-root PTY and cancellation. No live browser, canonical ANP or two-host effect acceptance.",
+      "command": [
+        "cargo",
+        "+1.89.0",
+        "--config",
+        "/workspace/scratch/arcum-terminal-v4-verified-source.toml",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "arcum-connector",
+        "--features",
+        "live",
+        "--test",
+        "native_file_fast_browser_flow",
+        "native_terminal_claim_to_attested_pty",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "environment": "ARCUM_SSDB_BIN pinned local release, ARCUM_MAP_LAB a protected disposable directory under the task user home",
+      "exit": 0,
+      "log": "/workspace/scratch/terminal-local-native-pty.log",
+      "log_sha256": "b8da033df15dcee38735472f22727d2126bc215e028c7fe9074d95e3fe617e0e"
     }
   ],
   "local_environment": {
