@@ -48,6 +48,8 @@ pub enum OperationRequest {
     FileRemove {
         path: String,
         expected_digest: [u8; 32],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_identity: Option<[u8; 32]>,
     },
     FileCreate {
         path: String,
@@ -191,6 +193,7 @@ impl OperationRequest {
             Self::FileRemove {
                 path,
                 expected_digest,
+                expected_identity,
             } => {
                 validate_path(path)?;
                 if *expected_digest == [0; 32] {
@@ -200,6 +203,12 @@ impl OperationRequest {
                 b.extend_from_slice(&(path.len() as u32).to_be_bytes());
                 b.extend_from_slice(path.as_bytes());
                 b.extend_from_slice(expected_digest);
+                if let Some(identity) = expected_identity {
+                    if *identity == [0; 32] {
+                        return Err(Error::Invalid);
+                    }
+                    b.extend_from_slice(identity);
+                }
             }
             Self::DirectoryCreate { path } => {
                 validate_path(path)?;
@@ -429,10 +438,20 @@ mod small_mutation_tests {
         let remove = OperationRequest::FileRemove {
             path: "docs/a".into(),
             expected_digest: old,
+            expected_identity: None,
         };
         assert_eq!(remove.capability(), Capability::FilesWrite);
         assert!(remove.validate_payload(&[]).is_ok());
         assert!(remove.validate_payload(b"x").is_err());
         assert_ne!(remove.canonical_bytes(), a.canonical_bytes());
+        let identity = [8; 32];
+        let guarded = OperationRequest::FileRemove {
+            path: "docs/a".into(),
+            expected_digest: old,
+            expected_identity: Some(identity),
+        };
+        let mut expected = remove.canonical_bytes().unwrap();
+        expected.extend_from_slice(&identity);
+        assert_eq!(guarded.canonical_bytes().unwrap(), expected);
     }
 }

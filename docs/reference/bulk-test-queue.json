@@ -212,6 +212,34 @@
       "status": "pending",
       "environment": "isolated Linux sandbox",
       "source_revision": "821fffc8046213cb8f6978b259de529dcb1ea03a"
+    },
+    {
+      "id": "T4-G04",
+      "work": "Conditional delete refuses a same-content replacement inode. The legacy delete encoding remains byte-compatible and the conditional identity is signed.",
+      "status": "pending",
+      "environment": "isolated native Linux sandbox",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-connector",
+        "actual_directory_and_file_operations"
+      ]
+    },
+    {
+      "id": "T4-G05",
+      "work": "Verify signed conditional file identity and backward-compatible legacy delete encoding",
+      "status": "pending",
+      "environment": "isolated Linux sandbox",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-domain",
+        "typed_read"
+      ]
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",

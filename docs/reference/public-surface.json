@@ -537,6 +537,7 @@
       "route": "POST /v4/ship/files",
       "copy_candidate": {"route":"POST /v4/ship/files/copy","scope":"two distinct resources in the same Ship","maximum_bytes":2048,"destination":"create only","response":["copied_bytes","source_job","destination_job"],"browser_action":true},
       "asset": "GET /v4/server-files.js",
+      "file_identity": {"stat_response":"identity","remove_request":"optional signed expected_identity"},
       "workspace_field": "file_manager: bool; true only with qualified runtime and candidate tools",
       "operations": [
         "directory_list",

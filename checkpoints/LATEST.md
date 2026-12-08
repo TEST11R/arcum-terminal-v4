@@ -127,3 +127,5 @@ Parallel observation freshness candidate: shared age and clock-skew validation a
 Signed telemetry publication compares generation and timestamp again while holding the cache lock. A slower native authority lookup can no longer replace a newer published sample. Qualification remains queued.
 
 Successful cross-resource copies return both native job IDs for operation-history correlation. Native qualification is queued.
+
+The connector now supports signed, identity-conditional removal as a prerequisite for cross-resource moves. The workflow and native qualification remain pending.
