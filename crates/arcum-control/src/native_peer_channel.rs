@@ -52,7 +52,7 @@ impl UnixPeerRoute {
         self.open_pinned(None)
     }
 
-    fn open_pinned(&self, expected_pid: Option<NonZeroU32>) -> Result<UnixStream, DeliveryError> {
+    pub(crate) fn open_pinned(&self, expected_pid: Option<NonZeroU32>) -> Result<UnixStream, DeliveryError> {
         let parent = self.socket.parent().ok_or(DeliveryError::Transport)?;
         if fs::canonicalize(parent).map_err(|_| DeliveryError::Transport)? != parent {
             return Err(DeliveryError::Transport);

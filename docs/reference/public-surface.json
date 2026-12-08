@@ -740,5 +740,22 @@
     "default": "process_local",
     "authority_changed": false,
     "live_deployed": false
+  },
+  "native_console_http_candidate": {
+    "routes": [
+      "POST /v4/ship/console/open",
+      "POST /v4/ship/console/exchange",
+      "POST /v4/ship/console/close",
+      "GET /v4/console-assets/{name}"
+    ],
+    "carrier": "deployment supplied TerminalRuntime",
+    "browser_transport": "bounded same-origin sequential HTTP exchanges",
+    "exact_credential_bound": true,
+    "session_limit": 8,
+    "lease_limit_seconds": 120,
+    "live_transport_mounted": false,
+    "remote_qualified": false,
+    "independent_closure_qualified": false,
+    "production": false
   }
 }

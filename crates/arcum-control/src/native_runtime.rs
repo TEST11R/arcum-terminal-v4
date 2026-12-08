@@ -184,7 +184,8 @@ impl Identity for Auth {
                 return Err(bad());
             }
             if same_hash(&s.hash, &hash) && s.active && now < s.expires {
-                found = VerifiedAccount::from_authenticated_account(s.user, s.expires);
+                found = VerifiedAccount::from_authenticated_account(s.user, s.expires)
+                    .map(|account| account.with_session_pin(hash));
             }
         }
         Ok(found)
@@ -403,7 +404,7 @@ async fn liveness() -> Response {
         .into_response()
 }
 pub async fn serve_native(path: &Path) -> io::Result<()> {
-    serve_native_inner(path, None).await
+    serve_native_inner(path, None, None).await
 }
 
 /// Entry point for a trusted deployment composition to mount a previously
@@ -413,12 +414,21 @@ pub async fn serve_native_with_file_runtime(
     path: &Path,
     runtime: Arc<dyn crate::native_files::FileRuntime>,
 ) -> io::Result<()> {
-    serve_native_inner(path, Some(runtime)).await
+    serve_native_inner(path, Some(runtime), None).await
+}
+
+pub async fn serve_native_with_runtimes(
+    path: &Path,
+    files: Arc<dyn crate::native_files::FileRuntime>,
+    terminals: Arc<dyn crate::native_terminal::TerminalRuntime>,
+) -> io::Result<()> {
+    serve_native_inner(path, Some(files), Some(terminals)).await
 }
 
 async fn serve_native_inner(
     path: &Path,
     file_runtime: Option<Arc<dyn crate::native_files::FileRuntime>>,
+    terminal_runtime: Option<Arc<dyn crate::native_terminal::TerminalRuntime>>,
 ) -> io::Result<()> {
     let cfg: Config = read_private(path, 262144)?;
     if !valid_origin(&cfg.https_origin)
@@ -548,6 +558,10 @@ async fn serve_native_inner(
     };
     let bridge = match file_runtime {
         Some(runtime) => bridge.with_file_runtime(runtime, install_origin.clone())?,
+        None => bridge,
+    };
+    let bridge = match terminal_runtime {
+        Some(runtime) => bridge.with_terminal_runtime(runtime, install_origin.clone())?,
         None => bridge,
     };
     let bridge = bridge

@@ -402,6 +402,22 @@
         "--exact",
         "--nocapture"
       ]
+    },
+    {
+      "id": "T4-CONSOLE-HTTP-01",
+      "status": "pending",
+      "work": "Qualify real native browser console with separate worker and independent closure, exact credential scope, input/output, resize and cancellation; connect Mini Horizon cross-host carrier and verify live topology.",
+      "requires": "Qualified runtime provider, canonical ANP/ZERO, signed current terminal proof and full locked build",
+      "command": [
+        "cargo",
+        "check",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "--all-targets",
+        "--features",
+        "live"
+      ]
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",

@@ -1,0 +1,40 @@
+{
+  "versions": {
+    "@xterm/xterm": "6.0.0",
+    "@xterm/addon-fit": "0.11.0"
+  },
+  "assets": {
+    "addon-fit.LICENSE": {
+      "bytes": 1103,
+      "sha256": "e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f"
+    },
+    "addon-fit.mjs": {
+      "bytes": 1967,
+      "sha256": "2d87e1bddc73be9111de8beee5370c3bb7aac9c94e18e6f245f02ca741ef1769"
+    },
+    "terminal-wire.mjs": {
+      "bytes": 5032,
+      "sha256": "4056d9e1f95c4389720f66e5a4a164e384e3683443206655d12da1e7affeab3b"
+    },
+    "terminal.mjs": {
+      "bytes": 5144,
+      "sha256": "96d5a5da6899e725473cb65471a90bff770de9cba0a69e0f69c4e62ea71a61c0"
+    },
+    "xterm.LICENSE": {
+      "bytes": 1261,
+      "sha256": "b569f629d00f2626a8100df2a1798210535621e42164dfd426a6fe5aac7b0ccd"
+    },
+    "xterm.css": {
+      "bytes": 7112,
+      "sha256": "854a7c0fb70e8b1a083c16797ab827299fb18744f5ad34f227b48337e33293c6"
+    },
+    "xterm.mjs": {
+      "bytes": 344970,
+      "sha256": "b336ec65a086c056d4804b3d4c2347da5663d3f23c3f25be866467bd8857ad59"
+    },
+    "terminal-client.mjs": {
+      "bytes": 3353,
+      "sha256": "efc9fb872c5d28da3b27644a1777432c6a6ecf5a5b75f1c05fb6dd7ed0f4336e"
+    }
+  }
+}

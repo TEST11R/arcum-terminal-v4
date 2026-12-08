@@ -38,8 +38,13 @@ use uuid::Uuid;
 pub struct VerifiedAccount {
     user: Uuid,
     expires: u64,
+    session_pin: Option<[u8; 32]>,
 }
 impl VerifiedAccount {
+    pub(crate) fn with_session_pin(mut self, pin: [u8; 32]) -> Self {
+        self.session_pin = Some(pin);
+        self
+    }
     pub(crate) fn user(&self) -> Uuid {
         self.user
     }
@@ -50,7 +55,11 @@ impl VerifiedAccount {
         if user.is_nil() || expires == 0 {
             None
         } else {
-            Some(Self { user, expires })
+            Some(Self {
+                user,
+                expires,
+                session_pin: None,
+            })
         }
     }
 }
@@ -74,6 +83,7 @@ pub struct NativeBridge {
     commercial: Option<ShipCommercial>,
     observations: Option<Arc<crate::native_observation::Hub>>,
     files: Option<FileAccess>,
+    terminals: Option<Arc<TerminalAccess>>,
     install_tokens: Option<(
         arcum_store::ship_authority::enrollment::ShipEnrollmentStore,
         String,
@@ -87,6 +97,7 @@ impl NativeBridge {
             commercial: None,
             observations: None,
             files: None,
+            terminals: None,
             install_tokens: None,
         }
     }
@@ -132,6 +143,22 @@ impl NativeBridge {
         });
         Ok(self)
     }
+    pub fn with_terminal_runtime(
+        mut self,
+        runtime: Arc<dyn crate::native_terminal::TerminalRuntime>,
+        origin: String,
+    ) -> std::io::Result<Self> {
+        if !crate::native_runtime::valid_origin(&origin) {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        self.terminals = Some(Arc::new(TerminalAccess {
+            runtime,
+            origin,
+            slots: Arc::new(tokio::sync::Semaphore::new(TERMINAL_SLOTS)),
+            sessions: std::sync::Mutex::new(std::collections::HashMap::new()),
+        }));
+        Ok(self)
+    }
     fn catalog(&self) -> Catalog<'_> {
         Catalog {
             types: &self.catalog.types,
@@ -144,6 +171,19 @@ impl NativeBridge {
     pub fn router(self) -> Router {
         Router::new()
             .route("/v4/bridge", get(bridge_page))
+            .route("/v4/console-assets/{name}", get(terminal_asset))
+            .route(
+                "/v4/ship/console/open",
+                post(terminal_open).layer(axum::extract::DefaultBodyLimit::max(1024)),
+            )
+            .route(
+                "/v4/ship/console/exchange",
+                post(terminal_exchange).layer(axum::extract::DefaultBodyLimit::max(65536)),
+            )
+            .route(
+                "/v4/ship/console/close",
+                post(terminal_close).layer(axum::extract::DefaultBodyLimit::max(512)),
+            )
             .route("/v4/bridge.js", get(bridge_script))
             .route("/v4/bridge.css", get(bridge_style))
             .route("/v4/server-files.js", get(file_script))
@@ -485,6 +525,7 @@ async fn workspace(
             workspace: arcum_store::ship_authority::workspace::Workspace,
             observation: Option<crate::native_observation::Sample>,
             file_manager: bool,
+            terminal_ready: bool,
         }
         let file_manager = state
             .files
@@ -497,8 +538,20 @@ async fn workspace(
                         arcum_store::ship_authority::workspace::Availability::Candidate
                     )
             });
+        let terminal_ready = state
+            .terminals
+            .as_ref()
+            .is_some_and(|t| t.runtime.available(&v.resource))
+            && v.tools.iter().any(|t| {
+                t.operation == arcum_domain::typed_read::OperationKind::TerminalOpen
+                    && matches!(
+                        t.availability,
+                        arcum_store::ship_authority::workspace::Availability::Candidate
+                    )
+            });
         Ok::<_, StatusCode>(View {
             file_manager,
+            terminal_ready,
             workspace: v,
             observation,
         })
@@ -1157,4 +1210,292 @@ fn file_output_requires_current_exact_tool_and_device() {
     assert_eq!(file_tool_version(&view, &request, 189), None);
     view.server.as_mut().unwrap().connector = Some(Uuid::new_v4());
     assert_ne!(file_device(&view), Some((connector, 7)));
+}
+
+// Bounded browser sessions; only trusted runtime composition can mount them.
+const TERMINAL_SLOTS: usize = 8;
+struct TerminalEntry {
+    owner: Uuid,
+    account_expires: u64,
+    session_pin: [u8; 32],
+    expires: u64,
+    cancelled: Arc<std::sync::atomic::AtomicBool>,
+    session: std::sync::Mutex<crate::native_terminal::Session>,
+    _slot: tokio::sync::OwnedSemaphorePermit,
+}
+struct TerminalAccess {
+    runtime: Arc<dyn crate::native_terminal::TerminalRuntime>,
+    origin: String,
+    slots: Arc<tokio::sync::Semaphore>,
+    sessions: std::sync::Mutex<std::collections::HashMap<Uuid, Arc<TerminalEntry>>>,
+}
+impl TerminalAccess {
+    fn remove(&self, id: Uuid) {
+        if let Ok(mut sessions) = self.sessions.lock() {
+            if let Some(entry) = sessions.remove(&id) {
+                entry
+                    .cancelled
+                    .store(true, std::sync::atomic::Ordering::Release);
+            }
+        }
+    }
+}
+fn terminal_error(e: crate::native_delivery::DeliveryError) -> StatusCode {
+    match e {
+        crate::native_delivery::DeliveryError::Claim(e) => status(e),
+        crate::native_delivery::DeliveryError::Clock => StatusCode::CONFLICT,
+        _ => StatusCode::SERVICE_UNAVAILABLE,
+    }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConsoleOpen {
+    resource: Uuid,
+    visibility: Uuid,
+    tool: Uuid,
+    grant: Uuid,
+    cols: u16,
+    rows: u16,
+}
+async fn terminal_open(
+    State(s): State<Arc<NativeBridge>>,
+    auth: Option<Extension<VerifiedAccount>>,
+    headers: HeaderMap,
+    Json(q): Json<ConsoleOpen>,
+) -> Result<Response, StatusCode> {
+    let a = account(auth)?;
+    let session_pin = a.session_pin.ok_or(StatusCode::FORBIDDEN)?;
+    let t = s.terminals.clone().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    if !same_file_origin(&headers, &t.origin) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if [q.resource, q.visibility, q.tool, q.grant]
+        .iter()
+        .any(Uuid::is_nil)
+        || !(1..=500).contains(&q.cols)
+        || !(1..=200).contains(&q.rows)
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let slot = t
+        .slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let runtime = t.runtime.clone();
+    let session = tokio::task::spawn_blocking(move || {
+        crate::native_terminal::Session::open(
+            runtime.as_ref(),
+            &s.registry,
+            &s.catalog(),
+            crate::native_terminal::OpenRequest {
+                user: a.user,
+                account_expires: a.expires,
+                resource: q.resource,
+                visibility: q.visibility,
+                tool: q.tool,
+                grant: q.grant,
+                cols: q.cols,
+                rows: q.rows,
+            },
+        )
+        .map_err(terminal_error)
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
+    let id = Uuid::new_v4();
+    let expires = session.expires();
+    let delay = expires
+        .checked_sub(now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?)
+        .filter(|x| *x > 0)
+        .ok_or(StatusCode::CONFLICT)?;
+    let cancelled = session.cancel_handle();
+    let entry = Arc::new(TerminalEntry {
+        owner: a.user,
+        account_expires: a.expires,
+        session_pin,
+        expires,
+        cancelled,
+        session: std::sync::Mutex::new(session),
+        _slot: slot,
+    });
+    {
+        let mut sessions = t
+            .sessions
+            .lock()
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        if sessions.contains_key(&id) {
+            return Err(StatusCode::CONFLICT);
+        }
+        sessions.insert(id, entry);
+    }
+    let weak = Arc::downgrade(&t);
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+        if let Some(t) = weak.upgrade() {
+            t.remove(id);
+        }
+    });
+    Ok(private(serde_json::json!({"session":id,"expires":expires})))
+}
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum ConsoleInput {
+    Input { bytes: Vec<u8> },
+    Resize { cols: u16, rows: u16 },
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConsoleExchange {
+    session: Uuid,
+    input: Option<ConsoleInput>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConsoleClose {
+    session: Uuid,
+}
+fn terminal_entry(
+    t: &TerminalAccess,
+    a: VerifiedAccount,
+    id: Uuid,
+) -> Result<Arc<TerminalEntry>, StatusCode> {
+    let entry = t
+        .sessions
+        .lock()
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .get(&id)
+        .cloned()
+        .ok_or(StatusCode::CONFLICT)?;
+    if entry.owner != a.user
+        || entry.account_expires != a.expires
+        || a.session_pin != Some(entry.session_pin)
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if entry.cancelled.load(std::sync::atomic::Ordering::Acquire)
+        || now().is_none_or(|n| n >= entry.expires)
+    {
+        t.remove(id);
+        return Err(StatusCode::CONFLICT);
+    }
+    Ok(entry)
+}
+async fn terminal_exchange(
+    State(s): State<Arc<NativeBridge>>,
+    auth: Option<Extension<VerifiedAccount>>,
+    headers: HeaderMap,
+    Json(q): Json<ConsoleExchange>,
+) -> Result<Response, StatusCode> {
+    use arcum_domain::terminal_wire::{Direction, Frame};
+    let a = account(auth)?;
+    let t = s.terminals.clone().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    if !same_file_origin(&headers, &t.origin) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let entry = terminal_entry(&t, a, q.session)?;
+    let input = q.input.map(|v| match v {
+        ConsoleInput::Input { bytes } => Frame::Input(bytes),
+        ConsoleInput::Resize { cols, rows } => Frame::Resize { cols, rows },
+    });
+    if input
+        .as_ref()
+        .is_some_and(|v| v.validate(Direction::ToConnector).is_err())
+    {
+        t.remove(q.session);
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let result = tokio::task::spawn_blocking(move || {
+        let mut session = entry.session.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+        if entry.cancelled.load(std::sync::atomic::Ordering::Acquire) {
+            session.close();
+            return Err(StatusCode::CONFLICT);
+        }
+        session
+            .exchange(&s.registry, &s.catalog(), a.user, a.expires, input.as_ref())
+            .map_err(terminal_error)
+    })
+    .await;
+    match result {
+        Ok(Ok(Some(Frame::Output(bytes)))) => {
+            Ok(private(serde_json::json!({"bytes":bytes,"closed":false})))
+        }
+        Ok(Ok(None)) => Ok(private(serde_json::json!({"bytes":[],"closed":false}))),
+        Ok(Ok(Some(Frame::Closed))) => {
+            t.remove(q.session);
+            Ok(private(serde_json::json!({"bytes":[],"closed":true})))
+        }
+        Ok(Err(e)) => {
+            t.remove(q.session);
+            Err(e)
+        }
+        _ => {
+            t.remove(q.session);
+            Err(StatusCode::SERVICE_UNAVAILABLE)
+        }
+    }
+}
+async fn terminal_close(
+    State(s): State<Arc<NativeBridge>>,
+    auth: Option<Extension<VerifiedAccount>>,
+    headers: HeaderMap,
+    Json(q): Json<ConsoleClose>,
+) -> Result<Response, StatusCode> {
+    let a = account(auth)?;
+    let t = s
+        .terminals
+        .as_ref()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    if !same_file_origin(&headers, &t.origin) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let entry = terminal_entry(t, a, q.session)?;
+    t.remove(q.session);
+    if let Ok(mut session) = entry.session.try_lock() {
+        session.close();
+    }
+    // This is a local disconnect, not a confirmed native job completion.
+    Ok(private(serde_json::json!({"disconnected":true})))
+}
+async fn terminal_asset(
+    auth: Option<Extension<VerifiedAccount>>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Result<Response, StatusCode> {
+    account(auth)?;
+    let (mime, body) = match name.as_str() {
+        "xterm.css" => (
+            "text/css; charset=utf-8",
+            include_str!("native_bridge_assets/console/xterm.css"),
+        ),
+        "xterm.mjs" => (
+            "text/javascript; charset=utf-8",
+            include_str!("native_bridge_assets/console/xterm.mjs"),
+        ),
+        "addon-fit.mjs" => (
+            "text/javascript; charset=utf-8",
+            include_str!("native_bridge_assets/console/addon-fit.mjs"),
+        ),
+        "terminal.mjs" => (
+            "text/javascript; charset=utf-8",
+            include_str!("native_bridge_assets/console/terminal.mjs"),
+        ),
+        "terminal-wire.mjs" => (
+            "text/javascript; charset=utf-8",
+            include_str!("native_bridge_assets/console/terminal-wire.mjs"),
+        ),
+        "terminal-client.mjs" => (
+            "text/javascript; charset=utf-8",
+            include_str!("native_bridge_assets/console/terminal-client.mjs"),
+        ),
+        "xterm.LICENSE" => (
+            "text/plain; charset=utf-8",
+            include_str!("native_bridge_assets/console/xterm.LICENSE"),
+        ),
+        "addon-fit.LICENSE" => (
+            "text/plain; charset=utf-8",
+            include_str!("native_bridge_assets/console/addon-fit.LICENSE"),
+        ),
+        _ => return Err(StatusCode::NOT_FOUND),
+    };
+    Ok(asset(mime, body))
 }
