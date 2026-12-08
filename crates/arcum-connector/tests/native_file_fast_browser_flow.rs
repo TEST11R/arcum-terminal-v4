@@ -109,15 +109,20 @@ fn route(tenant: Uuid, e: &Endpoint) -> RackRoute {
 
 #[test]
 fn native_disposable_file_flow() {
-    disposable_file_flow(false);
+    disposable_file_flow(false, false);
 }
 
 #[test]
 fn native_disposable_file_write_http_flow() {
-    disposable_file_flow(true);
+    disposable_file_flow(true, false);
 }
 
-fn disposable_file_flow(write: bool) {
+#[test]
+fn native_terminal_claim_to_attested_pty() {
+    disposable_file_flow(true, true);
+}
+
+fn disposable_file_flow(write: bool, terminal: bool) {
     use arcum_domain::{
         common_authority::Target, enrollment::InstallClaim, execution_authority::Capability,
     };
@@ -271,7 +276,9 @@ fn disposable_file_flow(write: bool) {
     let device = arcum_domain::generate_connector_key();
     let issuer_key = arcum_domain::generate_connector_key();
     let issued = now();
-    let capability = if write {
+    let capability = if terminal {
+        Capability::TerminalOpen
+    } else if write {
         Capability::FilesWrite
     } else {
         Capability::FilesRead
@@ -301,7 +308,9 @@ fn disposable_file_flow(write: bool) {
     let types = HashSet::from([resource_type.clone()]);
     let relations = HashSet::new();
     let tools = [
-        if write {
+        if terminal {
+            OperationKind::TerminalOpen
+        } else if write {
             OperationKind::FileCreate
         } else {
             OperationKind::DirectoryList
@@ -414,7 +423,9 @@ fn disposable_file_flow(write: bool) {
         )
         .unwrap();
 
-    let config_dir = if write {
+    let config_dir = if terminal {
+        None
+    } else if write {
         Some(
             std::env::var_os("ARCUM_FILE_HTTP_WRITE_CONFIG").expect("ARCUM_FILE_HTTP_WRITE_CONFIG"),
         )
@@ -479,9 +490,13 @@ fn disposable_file_flow(write: bool) {
         return;
     }
 
-    let op = ReadRequest::DirectoryList {
-        path: None,
-        max_entries: 8,
+    let op = if terminal {
+        ReadRequest::TerminalOpen { cols: 80, rows: 24 }
+    } else {
+        ReadRequest::DirectoryList {
+            path: None,
+            max_entries: 8,
+        }
     };
     let job = uid();
     let resolve = || {
@@ -498,7 +513,7 @@ fn disposable_file_flow(write: bool) {
         };
         let sig = arcum_domain::sign_connector(&device, &observation_bytes(&host));
         runtime
-            .resolve_read(
+            .resolve_operation(
                 &ctx,
                 &cat,
                 &ReadQuery {
@@ -527,6 +542,151 @@ fn disposable_file_flow(write: bool) {
     };
     let sig = arcum_domain::sign_connector(&issuer_key, &lease.signing_bytes());
     resolved.admit_member(&ctx, &lease, &sig).unwrap();
+    if terminal {
+        use arcum_connector::{
+            file_attestor::{issue_claimed_terminal_authority, TerminalAttestorPins},
+            terminal_stream::AttestedTerminal,
+        };
+        use arcum_domain::terminal_wire::{Codec, Direction, Frame, HEADER};
+        use std::{cell::Cell, io::Read, num::NonZeroU32, os::unix::fs::DirBuilderExt};
+        let dispatcher = arcum_domain::generate_connector_key();
+        let mut attestor = SignerKey(arcum_domain::generate_connector_key());
+        let attestor_public = attestor.0.verifying_key().to_bytes();
+        let pins = TerminalAttestorPins {
+            authority: FileAttestorPins {
+                dispatcher_key: dispatcher.verifying_key().to_bytes(),
+                dispatcher_expires_at: now() + 100,
+                worker_key: device.verifying_key().to_bytes(),
+            },
+            ship,
+            resource: rid,
+            connector,
+            generation,
+            grant: grant.id,
+            tool: tools[0].id,
+        };
+        let journal = parent.join("terminal-journal");
+        fs::DirBuilder::new().mode(0o700).create(&journal).unwrap();
+        let descriptor = Device {
+            ship,
+            resource: rid,
+            connector,
+            generation,
+            host_identity,
+            public_key: pins.authority.worker_key,
+            journal: &journal,
+            file_root: None,
+            write_root: None,
+        };
+        let uid = unsafe { libc::geteuid() };
+        assert_ne!(uid, 0);
+        let pid = NonZeroU32::new(std::process::id()).unwrap();
+        let (mut control, worker) = UnixStream::pair().unwrap();
+        control
+            .set_write_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let open = arcum_control::native_delivery::send_terminal_open_member(
+            &resolve(),
+            &ctx,
+            Uuid::new_v4(),
+            &sig,
+            &mut HttpSigningKey(dispatcher),
+            |d| d.lease.binding.connector == connector && d.lease.binding.job == job,
+            &mut control,
+        )
+        .unwrap();
+        let calls = Cell::new(0);
+        let proof_source = NativeProof(|d: &ReadDispatch, l: &[u8; 64], s: &[u8; 64]| {
+            calls.set(calls.get() + 1);
+            issue_claimed_terminal_authority(&resolve(), &ctx, d, l, s, &pins, &mut attestor)
+        });
+        let loader =
+            AttestedAuthorityLoader::new(proof_source, attestor_public, pins.authority.worker_key)
+                .unwrap();
+        let mut session = AttestedTerminal::accept(
+            worker,
+            &descriptor,
+            loader,
+            Command::new("/bin/cat"),
+            uid,
+            pid,
+        )
+        .unwrap();
+        let mut tx = Codec::new(
+            Direction::ToConnector,
+            *open.dispatch.lease.nonce.as_bytes(),
+        )
+        .unwrap();
+        let mut rx =
+            Codec::new(Direction::ToBridge, *open.dispatch.lease.nonce.as_bytes()).unwrap();
+        tx.write(
+            &mut control,
+            &Frame::Input(b"native-terminal-e2e\n".to_vec()),
+        )
+        .unwrap();
+        control.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(35);
+        let mut received = Vec::new();
+        let mut output = Vec::new();
+        while !output
+            .windows(b"native-terminal-e2e".len())
+            .any(|w| w == b"native-terminal-e2e")
+        {
+            assert!(Instant::now() < deadline);
+            assert!(session.step().unwrap());
+            let mut buf = [0u8; 32768];
+            match control.read(&mut buf) {
+                Ok(n) => received.extend_from_slice(&buf[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => (),
+                Err(e) => panic!("{e}"),
+            }
+            while received.len() >= HEADER {
+                let len = u32::from_be_bytes(received[29..33].try_into().unwrap()) as usize;
+                if received.len() < HEADER + len {
+                    break;
+                }
+                let frame: Vec<_> = received.drain(..HEADER + len).collect();
+                match rx.read(&mut frame.as_slice()).unwrap() {
+                    Frame::Output(bytes) => output.extend(bytes),
+                    other => panic!("unexpected terminal frame {other:?}"),
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(calls.get() >= 2);
+        let store = runtime.lease_store();
+        let (before, fence) = store.inspect(&ctx, job, false).unwrap();
+        let cancel = store
+            .request_cancel(
+                &ctx,
+                fence,
+                Uuid::new_v4(),
+                &CancelGrant {
+                    id: Uuid::new_v4(),
+                    ship,
+                    membership: mid,
+                    membership_revision: ctx.membership_revision(),
+                    policy_revision: ctx.policy_revision(),
+                    job,
+                    revision: 1,
+                    expires: now() + 60,
+                    active: true,
+                },
+                before.revision,
+                now(),
+            )
+            .unwrap();
+        assert_eq!(cancel.phase, Phase::CancelRequested);
+        assert!(session.step().is_err());
+        assert!(!session.step().unwrap());
+        assert_eq!(fs::read_dir(&journal).unwrap().count(), 1);
+        assert_eq!(
+            store.inspect(&ctx, job, false).unwrap().0.phase,
+            Phase::CancelRequested
+        );
+        println!("PASS real SSDB admission -> signed ATO4 -> fresh native attestation -> non-root PTY -> native cancel; no fabricated job closure");
+        return;
+    }
     let dispatch = resolve().claim_member(&ctx, uid(), &sig).unwrap();
     let checked = resolve()
         .authorize_claimed_member_read(&ctx, &dispatch, &sig)

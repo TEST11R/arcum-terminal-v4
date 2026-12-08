@@ -329,6 +329,27 @@
         "--include-ignored",
         "--test-threads=1"
       ]
+    },
+    {
+      "id": "T4-TAT02",
+      "work": "Mount qualified cross-host terminal carrier and independent closure, test browser session and expiry; no replay after uncertainty",
+      "status": "pending",
+      "requires": "Canonical ANP/ZERO and independently provisioned current terminal proof source",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-connector",
+        "--features",
+        "live",
+        "--test",
+        "native_file_fast_browser_flow",
+        "native_terminal_claim_to_attested_pty",
+        "--",
+        "--exact",
+        "--nocapture"
+      ]
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",
@@ -914,6 +935,14 @@
       "scope": "Partial actual VPS direct build and local component regressions only: 13 connector tests passed, including actual PTY and independent signed fixture proof outage; native terminal claim 1 passed. Not a mounted independent-process or cross-host qualification.",
       "exit": 0,
       "log": "/data/arcum-lab/terminal-attested-runtime-20261208/connector.log"
+    },
+    {
+      "ids": [
+        "T4-TAT02"
+      ],
+      "scope": "Direct Rust compile and actual native SSDB same-host claim to ATO4 to signed native proof and real non-root PTY; cancellation leaves native job CancelRequested. Single process fixture with distinct keys, not browser or independent host.",
+      "exit": 0,
+      "log": "/data/arcum-lab/terminal-attested-runtime-20261208/e2e.log"
     }
   ]
 }

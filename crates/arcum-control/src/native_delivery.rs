@@ -127,6 +127,9 @@ pub fn deliver_operation_member(
     stream: &mut (impl Read + Write),
     payload: &[u8],
 ) -> Result<DeliveredRead, DeliveryError> {
+    if resolved.operation().kind() == arcum_domain::typed_read::OperationKind::TerminalOpen {
+        return Err(DeliveryError::Receipt);
+    }
     resolved
         .operation()
         .validate_payload(payload)
@@ -147,6 +150,53 @@ pub fn deliver_operation_member(
         payload,
     )
 }
+/// Claim exactly once and send the signed streaming open frame to a trusted
+/// authenticated carrier. The independent supervisor must bind its expected
+/// worker to this dispatch before any bytes leave the Bridge. A successful
+/// send is not proof that a PTY opened or that its job completed.
+pub fn send_terminal_open_member(
+    resolved: &ResolvedRead,
+    ctx: &ShipContext,
+    request: Uuid,
+    lease_signature: &[u8; 64],
+    signer: &mut impl DispatchSigner,
+    bind_worker: impl FnOnce(&ReadDispatch) -> bool,
+    stream: &mut impl Write,
+) -> Result<arcum_domain::terminal_wire::SignedOpen, DeliveryError> {
+    if resolved.operation().kind() != arcum_domain::typed_read::OperationKind::TerminalOpen {
+        return Err(DeliveryError::Receipt);
+    }
+    let key = signer.public_key();
+    if key == [0; 32] || key == resolved.lease_issuer_key() {
+        return Err(DeliveryError::Signer);
+    }
+    let dispatch = resolved
+        .claim_member(ctx, request, lease_signature)
+        .map_err(DeliveryError::Claim)?;
+    if now()? >= dispatch.lease.expires_at {
+        return Err(DeliveryError::Clock);
+    }
+    let bytes = dispatch
+        .signing_bytes()
+        .map_err(|_| DeliveryError::Signer)?;
+    let signature = signer.sign(&bytes)?;
+    arcum_domain::verify_execution_outcome(&key, &bytes, &signature)
+        .map_err(|_| DeliveryError::Signer)?;
+    if !bind_worker(&dispatch) {
+        return Err(DeliveryError::Unconfirmed);
+    }
+    let open = arcum_domain::terminal_wire::SignedOpen {
+        dispatch,
+        lease_signature: lease_signature.to_vec(),
+        dispatch_signature: signature.to_vec(),
+    };
+    if now()? >= open.dispatch.lease.expires_at {
+        return Err(DeliveryError::Clock);
+    }
+    arcum_domain::terminal_wire::send_open(stream, &open).map_err(|_| DeliveryError::Transport)?;
+    Ok(open)
+}
+
 pub fn deliver_operation_mcp(
     resolved: &ResolvedRead,
     call: McpCall<'_>,
@@ -157,6 +207,9 @@ pub fn deliver_operation_mcp(
     stream: &mut (impl Read + Write),
     payload: &[u8],
 ) -> Result<DeliveredRead, DeliveryError> {
+    if resolved.operation().kind() == arcum_domain::typed_read::OperationKind::TerminalOpen {
+        return Err(DeliveryError::Receipt);
+    }
     resolved
         .operation()
         .validate_payload(payload)

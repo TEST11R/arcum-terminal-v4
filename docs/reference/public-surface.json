@@ -666,6 +666,14 @@
         "refresh": "new signed proof for each scheduled step; no cached fallback",
         "initial_open_deadline_ms": 5000,
         "live_transport_mounted": false
+      },
+      "control_delivery_candidate": {
+        "claim": "exact native member claim, once",
+        "wire": "ATO4",
+        "supervisor_binding": "required before send",
+        "finite_delivery": "refused before claim",
+        "terminal_mcp_mounted": false,
+        "live_transport_mounted": false
       }
     }
   },
