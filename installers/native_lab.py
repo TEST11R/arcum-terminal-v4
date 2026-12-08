@@ -166,6 +166,9 @@ def create_state(prefix, state, ship, master, bind, origin, catalog):
                 replace_private(sessions, {"sessions": []}, auth_lock)
             cfg = {"bind": bind, "https_origin": origin, "route": route,
                    "connection": str(conn), "sessions": str(sessions), **registry,
+                   # Use only the canonical Master created in the native Ship.
+                   # Observations still require a current enrolled signature.
+                   "observation_master": master,
                    "commercial": {"route": commercial, "connection": str(commercial_conn)}}
             replace_private(state / "bridge.json", cfg, lock)
             replace_private(state / "release.json", release_binding(prefix), lock)
