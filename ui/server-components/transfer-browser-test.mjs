@@ -34,6 +34,7 @@ const server=createServer(async(req,res)=>{
   assert.deepEqual(q.destination,{resource:'dest',visibility:'visibility',tool:'d-create',grant:'d-grant',path:'a.txt'});
   if(moving){assert.deepEqual(q.stat,{tool:'s-FileStat',grant:'g-FileStat'});assert.deepEqual(q.remove,{tool:'s-FileRemove',grant:'g-FileRemove'});}
   else{assert.equal(q.stat,undefined);assert.equal(q.remove,undefined);}
+  if(mode==='timeout'){await new Promise(resolve=>setTimeout(resolve,600));return json(res,{copied_bytes:3,source_removal:'unconfirmed'});}
   if(mode==='failed')return res.writeHead(503).end();
   if(mode==='malformed')return json(res,{copied_bytes:3,source_removal:'invalid'});
   if(mode==='confirmed'){entries=[];return json(res,{copied_bytes:3,source_removal:'confirmed'});}
@@ -59,7 +60,7 @@ try{
  await select();await open(false);await send();await closed();await status('Copied to Destination.');
  assert.equal(calls.filter(x=>x==='copy').length,1);
  // Context picker and cancellation issue no transfer POST.
- await page.click('.fm-entry',{button:'right'});await page.waitForSelector('dialog[open]');await click('dialog button','Cancel');await closed();
+ await page.click('.fm-entry',{button:'right'});await page.waitForSelector('dialog[open]');assert.deepEqual(await page.$$eval('dialog select:not([required]) option',els=>els.map(e=>e.value)),['copy','move']);await page.select('dialog select:not([required])','move');assert.match(await page.$eval('dialog form',e=>e.textContent),/source file will be removed/);await click('dialog button','Cancel');await closed();
  assert.equal(calls.filter(x=>x==='copy'||x==='move').length,1);
  // Denial before a POST may be corrected within the open dialog.
  deny=true;await open(true);await send();await status('no transfer submitted');assert.equal(await page.$eval('dialog[open] button[type=submit]',e=>e.disabled),false);assert.equal(calls.filter(x=>x==='move').length,0);
@@ -68,7 +69,17 @@ try{
  await select();await open(true);mode='failed';await send();await closed();await status('refresh before a new transfer');assert.equal(await page.$$eval('.fm-entry',e=>e.length),0);assert.equal(await page.$eval('.fm-toolbar button:nth-last-of-type(1)',e=>e.disabled),true);
  assert.equal(calls.filter(x=>x==='move').length,2);
  await click('.fm-toolbar button','Refresh');await select();await open(true);mode='malformed';await send();await closed();await status('Transfer outcome could not be confirmed');assert.equal(await page.$$eval('.fm-entry',e=>e.length),0);assert.equal(calls.filter(x=>x==='move').length,3);
- await click('.fm-toolbar button','Refresh');await select();await open(true);mode='confirmed';const before=calls.filter(x=>x==='directory_list').length;await send();await closed();await status('Moved to Destination.');assert.equal(calls.filter(x=>x==='directory_list').length,before+1);assert.equal(await page.$$eval('.fm-entry',e=>e.length),0);
+ // Exercise the actual deadline path with a short browser-local clock; the
+ // fixture receives the POST once, then completes after the browser aborts.
+ await click('.fm-toolbar button','Refresh');await select();await open(true);mode='timeout';
+ await page.evaluate(()=>{const original=window.setTimeout.bind(window);window.restoreDeadline=()=>window.setTimeout=original;let count=0;window.setTimeout=(fn,ms,...args)=>original(fn,ms===90000&&++count===2?200:ms,...args);});
+ await send();await closed();await status('timed out');assert.equal(await page.$$eval('.fm-entry',e=>e.length),0);
+ await page.evaluate(()=>window.restoreDeadline());await new Promise(resolve=>setTimeout(resolve,750));assert.equal(calls.filter(x=>x==='move').length,4);
+ await click('.fm-toolbar button','Refresh');await select();await open(true);mode='confirmed';const before=calls.filter(x=>x==='directory_list').length;await send();await closed();await status('Moved to Destination.');assert.equal(calls.filter(x=>x==='directory_list').length,before+1);assert.equal(await page.$$eval('.fm-entry',e=>e.length),0);assert.equal(calls.filter(x=>x==='move').length,5);
+ // Mount with only list/read scopes: neither toolbar nor context picker may offer a move.
+ entries=['a.txt'];await page.evaluate(v=>{window.dispose();window.dispose=ArcumFiles.mount(document.querySelector('main'),v,'visibility',()=>{},[{id:'dest',name:'Destination'}]);},{...source,tools:source.tools.filter(t=>!['FileStat','FileRemove'].includes(t.operation))});
+ await select();assert.equal(await page.$eval('.fm-toolbar button:nth-last-of-type(1)',e=>e.disabled),true);
+ await page.click('.fm-entry',{button:'right'});await page.waitForSelector('dialog[open]');assert.deepEqual(await page.$$eval('dialog select:not([required]) option',els=>els.map(e=>e.value)),['copy']);await click('dialog button','Cancel');await closed();
  assert.deepEqual(errors,[]);
- console.log('PASS transfer browser: copy, context cancellation, destination denial, exact grants, partial move, uncertain POST, malformed receipt, confirmed move, one listing refresh.');
+ console.log('PASS transfer browser: copy, context cancellation, destination denial, exact grants, partial move, uncertain POST, malformed receipt, timeout without replay, confirmed move, one listing refresh, missing move grants.');
 }finally{if(browser)await browser.close();server.closeAllConnections();await new Promise(r=>server.close(r));}
