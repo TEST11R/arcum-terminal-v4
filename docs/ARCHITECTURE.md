@@ -284,3 +284,9 @@ flowchart TD
 ```
 
 Platform Administration contains Ship Manager (successor to Tenant Manager), Provider Manager, Verification, Anti-Cheat, Metering, Billing, Settlement, Disputes and Audit. It is a separate platform operator authority, not automatic access to Ship resources or VAULT. Provider/customer cannot edit independent evidence or authoritative ledger. Three clocks: reservation, verified delivered service, actual consumption. Idle reserved capacity is billable per contract, provider failures handled by immutable SLA/credit terms, unknown evidence reconciled. No AI dependency or AI-only financial sanctions. All scopes persist via native SSDB-GRID, one common libssdb. No runtime payment, verification or provider implementation added by MAP-011.
+
+## Mini Horizon infrastructure boundary
+
+Terminal owns Bridge, Administration, Ships and memberships, Universal Inventory modules, Marketplace, providers, economy and Ship-specific policy. Mini Horizon supplies infrastructure progressively through versioned Rust adapters. Arcum Auth verifies credentials, ANP authenticates transport, AMF guards exact destination operations, ZERO supplies qualified native OS interfaces, and SSDB remains durable persistence.
+
+The first integration batch retains the V4 File Manager provider through an explicit compatibility path. Consult the separate [Mini Horizon integration register](MINI-HORIZON-INTEGRATION.md) for reviewed revisions and qualification. The inherited Terminal acceptance gates continue to apply.

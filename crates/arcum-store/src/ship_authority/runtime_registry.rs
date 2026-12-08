@@ -677,6 +677,10 @@ impl ShipRuntimeRegistry {
         catalog: &Catalog<'_>,
         query: &ReadQuery<'_>,
     ) -> Result<ResolvedRead, StoreError> {
+        let started_at = resolution_time()?;
+        if started_at < query.now || started_at - query.now > RESOLUTION_FRESH_SECONDS {
+            return Err(StoreError::Denied);
+        }
         let snap = self.reader().snapshot(self.reader().scope)?;
         let scope = self.reader().scope;
         snap.domain
@@ -723,12 +727,11 @@ impl ShipRuntimeRegistry {
         {
             return Err(StoreError::Denied);
         }
-        let (g, fence) = super::enrollment::ShipEnrollmentStore(self.reader().clone())
-            .current_generation(ctx, query.resource)?;
-        let g = g.ok_or(StoreError::Denied)?;
+        let g = super::enrollment::ShipEnrollmentStore(self.reader().clone())
+            .active_generation(&snap, query.resource)?
+            .ok_or(StoreError::Denied)?;
         let o = query.observation;
-        if fence != snap.fence_version
-            || g.connector != b.connector
+        if g.connector != b.connector
             || g.generation != b.generation
             || !g.ceiling.capabilities.contains(&cap)
             || (g.ceiling.read_only && !cap.read_only())
@@ -797,6 +800,19 @@ impl ShipRuntimeRegistry {
             active: true,
         };
         self.rows().recheck(&snap)?;
+        // The cache age starts when the checked snapshot is ready for use.
+        // Keep the signed observation, issuer and allocation deadlines intact.
+        let resolved_at = resolution_time()?;
+        if resolved_at < started_at
+            || resolved_at >= connector.valid_until
+            || resolved_at >= b.issuer.expires
+            || connection
+                .allocation
+                .as_ref()
+                .is_some_and(|a| resolved_at >= a.expires)
+        {
+            return Err(StoreError::Denied);
+        }
         Ok(ResolvedRead {
             store: self.lease_store(),
             fence: snap.fence_version,
@@ -820,7 +836,7 @@ impl ShipRuntimeRegistry {
             operation: query.operation.clone(),
             grant: query.grant,
             job: query.job,
-            now: query.now,
+            resolved_at,
         })
     }
     pub fn access_store(&self) -> ShipAccessStore {
@@ -842,6 +858,15 @@ pub struct ReadQuery<'a> {
     pub allocation: Option<&'a AllocationPin>,
     pub now: u64,
 }
+const RESOLUTION_FRESH_SECONDS: u64 = 5;
+
+fn resolution_time() -> Result<u64, StoreError> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .map_err(|_| StoreError::Denied)
+}
+
 /// Non-public fields prevent construction from arbitrary request JSON.
 /// Must be freshly resolved for each prepare/admit/dispatch call.
 pub struct ResolvedRead {
@@ -859,7 +884,7 @@ pub struct ResolvedRead {
     operation: ReadRequest,
     grant: Uuid,
     job: Uuid,
-    now: u64,
+    resolved_at: u64,
 }
 /// Inputs produced only by the native, already-claimed file read check.
 /// Keeping the field constructor private prevents browser or wire JSON from
@@ -916,11 +941,8 @@ impl ResolvedRead {
         Ok(envelope)
     }
     fn input(&self) -> Result<ExecutionInput<'_>, StoreError> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| StoreError::Denied)?
-            .as_secs();
-        if now < self.now || now - self.now > 5 {
+        let now = resolution_time()?;
+        if now < self.resolved_at || now - self.resolved_at > RESOLUTION_FRESH_SECONDS {
             return Err(StoreError::Denied);
         }
         Ok(ExecutionInput {
@@ -984,6 +1006,60 @@ impl ResolvedRead {
             .claimed_read_member_authority(ctx, &self.input()?, dispatch, lease_signature)
     }
 
+    /// Revalidate an exact already-claimed terminal operation, including its
+    /// current device key. This is not a second dispatch or a lease renewal.
+    pub fn authorize_claimed_member_terminal(
+        &self,
+        ctx: &ShipContext,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+        worker_key: &[u8; 32],
+    ) -> Result<CurrentAuthority, StoreError> {
+        Ok(self
+            .claimed_terminal_snapshot(ctx, dispatch, lease_signature, worker_key)?
+            .current)
+    }
+
+    /// Terminal-specific native snapshot. The returned material is the same
+    /// exact resource/tool/host policy shape as other attestation snapshots.
+    /// No file scope, new claim or renewal is authorized here.
+    pub fn claimed_terminal_snapshot(
+        &self,
+        ctx: &ShipContext,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+        worker_key: &[u8; 32],
+    ) -> Result<ClaimedFileSnapshot, StoreError> {
+        if self.connection.allocation.is_some()
+            || self.resource.resource_type.id != "server"
+            || self.operation != dispatch.operation
+            || self.operation.capability() != Capability::TerminalOpen
+        {
+            return Err(StoreError::Denied);
+        }
+        let input = self.input()?;
+        let current = self.store.claimed_terminal_member_authority(
+            ctx,
+            &input,
+            dispatch,
+            lease_signature,
+            worker_key,
+        )?;
+        let now = resolution_time()?;
+        if now < input.now || now >= current.valid_until || now >= dispatch.lease.expires_at {
+            return Err(StoreError::Denied);
+        }
+        Ok(ClaimedFileSnapshot {
+            current,
+            resource: self.resource.clone(),
+            qualified_tool: self.qualified_tool.clone(),
+            tool: self.tool.clone(),
+            connection: self.connection.clone(),
+            policy: self.execution.clone(),
+            checked_at: now,
+        })
+    }
+
     /// Exact native snapshot for a provisioned file attestation service.
     /// Never authorize a stored dispatch to run again. Limited to member file
     /// reads; no writes, terminal, service mutation, MCP or rental operations.
@@ -993,21 +1069,65 @@ impl ResolvedRead {
         dispatch: &ReadDispatch,
         lease_signature: &[u8; 64],
     ) -> Result<ClaimedFileSnapshot, StoreError> {
+        self.claimed_file_snapshot_for(ctx, dispatch, lease_signature, None)
+    }
+
+    /// Separate opt-in write attestation. Only bounded member filesystem
+    /// operations on a brought-in Server, with the exact enrolled worker key.
+    /// Does not claim or replay a job, and never grants shell/service access.
+    pub fn claimed_file_write_snapshot(
+        &self,
+        ctx: &ShipContext,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+        worker_key: &[u8; 32],
+    ) -> Result<ClaimedFileSnapshot, StoreError> {
+        self.claimed_file_snapshot_for(ctx, dispatch, lease_signature, Some(worker_key))
+    }
+
+    fn claimed_file_snapshot_for(
+        &self,
+        ctx: &ShipContext,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+        write_worker_key: Option<&[u8; 32]>,
+    ) -> Result<ClaimedFileSnapshot, StoreError> {
         use arcum_domain::typed_read::OperationKind;
+        let allowed = match write_worker_key {
+            None => matches!(
+                self.operation.kind(),
+                OperationKind::DirectoryList | OperationKind::FileRead | OperationKind::FileStat
+            ),
+            Some(_) => matches!(
+                self.operation.kind(),
+                OperationKind::FileCreate
+                    | OperationKind::DirectoryCreate
+                    | OperationKind::FileMove
+                    | OperationKind::FileReplace
+                    | OperationKind::FileRemove
+            ),
+        };
         if self.connection.allocation.is_some()
             || self.resource.resource_type.id != "server"
             || self.operation != dispatch.operation
-            || !matches!(
-                self.operation.kind(),
-                OperationKind::DirectoryList | OperationKind::FileRead | OperationKind::FileStat
-            )
+            || !allowed
         {
             return Err(StoreError::Denied);
         }
         let input = self.input()?;
-        let current =
-            self.store
-                .claimed_read_member_authority(ctx, &input, dispatch, lease_signature)?;
+        let current = match write_worker_key {
+            None => {
+                self.store
+                    .claimed_read_member_authority(ctx, &input, dispatch, lease_signature)?
+            }
+            Some(key) => self.store.claimed_file_write_member_authority(
+                ctx,
+                &input,
+                dispatch,
+                lease_signature,
+                key,
+            )?,
+        };
         let checked_at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| StoreError::Denied)?
@@ -1039,6 +1159,15 @@ impl ResolvedRead {
         sig: &[u8; 64],
     ) -> Result<Job, StoreError> {
         self.store.admit_member(ctx, &self.input()?, lease, sig)
+    }
+    /// Internal trusted member admission path; the signer receives only the
+    /// exact fresh binding. A stale native fence cannot commit.
+    pub fn admit_member_signed<E: From<StoreError>>(
+        &self,
+        ctx: &ShipContext,
+        sign: impl FnOnce(&CurrentAuthority, u64) -> Result<(Lease, [u8; 64]), E>,
+    ) -> Result<(Job, [u8; 64]), E> {
+        self.store.admit_member_signed(ctx, self.input()?, sign)
     }
     pub fn claim_member(
         &self,

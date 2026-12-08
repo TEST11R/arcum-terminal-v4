@@ -138,3 +138,11 @@ Use independently authenticated Git bundles, exact commit IDs and checksums thro
 V4-010: owner-authorized Ubuntu VPS laboratories remove the local-only restriction. Native MAPT-003 fixture reader uses physical label ship-memberships, not the logical underscore identifier. It reads one bounded scoped membership snapshot and validates it with the domain. No membership writer, durable policy fencing, native read-only credential guarantee or execution authority is implied.
 
 V4-011: the narrow MAPT-003 laboratory table now requires a reserved durable policy/allocator fence row and single-table atomic mutation intents. Use ShipAuthorityWriter for lab-only Master-authorized Pilot add/revoke. A mutation commits a new policy revision, membership and immutable local intent together; stale routes fail closed. Read reconciliation under fresh current scope; never blindly retry uncertain mutations. No Master transfer, runtime writer, native read-only credential guarantee or canonical audit projection yet. M00 build readiness verified; MAP-01 profile matrix verified on both authorized Ubuntu labs; remaining full gates stay open.
+
+## Bulk parallel development (owner workflow)
+
+- Work in isolated branches and isolated build directories; use the local sandbox for source preparation and fast checks wherever its dependencies are available. Use the authorized VPS laboratory for native builds when the sandbox lacks Rust or source/dependency access.
+- Implement code in coherent batches across the two projects. Compile/run the implementation and fix concrete build failures before describing it as runnable; do not stop after each file for a full regression suite.
+- For every implementation write, add an explicit pending check or prerequisite to `docs/reference/bulk-test-queue.json`. Group expensive regression and qualification tests at the end of the batch. Carry unresolved checks forward with their exact source revision, command, environment and evidence status.
+- Preserve all existing acceptance criteria. Deferred does not mean passed, and no unqualified change is a production release. Never disable security, bypass native authority or expose a laboratory transport to make a feature appear complete.
+- Keep branch publication non-forced and verify the expected head; report compile failures, unrun tests and deployment state separately.

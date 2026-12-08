@@ -68,6 +68,22 @@ fn now() -> Result<u64, DeliveryError> {
         .map(|x| x.as_secs())
         .map_err(|_| DeliveryError::Clock)
 }
+
+fn open_before_expiry<T>(
+    expires: u64,
+    clock: impl Fn() -> Result<u64, DeliveryError>,
+    open: impl FnOnce() -> Result<T, DeliveryError>,
+) -> Result<(T, u64), DeliveryError> {
+    if clock()? >= expires {
+        return Err(DeliveryError::Clock);
+    }
+    let channel = open()?;
+    let opened_at = clock()?;
+    if opened_at >= expires {
+        return Err(DeliveryError::Clock);
+    }
+    Ok((channel, opened_at))
+}
 pub fn is_file_operation(k: OperationKind) -> bool {
     matches!(
         k,
@@ -97,6 +113,21 @@ pub fn execute(
     ctx: &ShipContext,
     r: Request<'_>,
 ) -> Result<Vec<u8>, DeliveryError> {
+    execute_with_job(runtime, registry, catalog, ctx, r).map(|completed| completed.bytes)
+}
+
+pub(crate) struct CompletedFile {
+    pub(crate) job: Uuid,
+    pub(crate) bytes: Vec<u8>,
+}
+
+pub(crate) fn execute_with_job(
+    runtime: &dyn FileRuntime,
+    registry: &ShipRuntimeRegistry,
+    catalog: &Catalog<'_>,
+    ctx: &ShipContext,
+    r: Request<'_>,
+) -> Result<CompletedFile, DeliveryError> {
     if r.resource.resource_type.id != "server"
         || !is_file_operation(r.operation.kind())
         || !runtime.available(r.resource)
@@ -106,12 +137,9 @@ pub fn execute(
     r.operation
         .validate_payload(r.payload)
         .map_err(|_| DeliveryError::Receipt)?;
-    if now()? >= r.account_expires.min(r.visibility_expires) {
-        return Err(DeliveryError::Clock);
-    }
-    let mut c = runtime.open(r.resource)?;
+    let access_expires = r.account_expires.min(r.visibility_expires);
+    let (mut c, n) = open_before_expiry(access_expires, now, || runtime.open(r.resource))?;
     let job = Uuid::new_v4();
-    let n = now()?;
     let query = ReadQuery {
         resource: r.resource.id,
         tool: r.tool,
@@ -127,31 +155,31 @@ pub fn execute(
     let resolved = registry
         .resolve_operation(ctx, catalog, &query)
         .map_err(DeliveryError::Claim)?;
-    let current = resolved.prepare_member(ctx).map_err(DeliveryError::Claim)?;
-    if current.issuer_public_key != c.issuer.public_key()
-        || current.issuer_public_key == c.dispatch.public_key()
-    {
-        return Err(DeliveryError::Signer);
-    }
-    let expires = current
-        .valid_until
-        .min(n.saturating_add(current.max_lease_seconds.min(30)))
-        .min(r.account_expires)
-        .min(r.visibility_expires);
-    if expires <= n || now()? >= expires {
-        return Err(DeliveryError::Clock);
-    }
-    let lease = Lease {
-        binding: current.binding.clone(),
-        nonce: Uuid::new_v4(),
-        issued_at: n,
-        expires_at: expires,
-    };
-    let sig = c.issuer.sign(&lease.signing_bytes())?;
-    verify_exact_lease(&lease, &sig, &current, now()?).map_err(|_| DeliveryError::Signer)?;
-    resolved
-        .admit_member(ctx, &lease, &sig)
-        .map_err(DeliveryError::Claim)?;
+    // Prepare and atomically admit on one fenced native snapshot. The
+    // lease clock starts after the authority read, not before it.
+    let (_, sig) = resolved.admit_member_signed(ctx, |current, issued_at| {
+        if current.issuer_public_key != c.issuer.public_key()
+            || current.issuer_public_key == c.dispatch.public_key()
+        {
+            return Err(DeliveryError::Signer);
+        }
+        let expires = current
+            .valid_until
+            .min(issued_at.saturating_add(current.max_lease_seconds.min(30)))
+            .min(access_expires);
+        if expires <= issued_at || now()? >= expires {
+            return Err(DeliveryError::Clock);
+        }
+        let lease = Lease {
+            binding: current.binding.clone(),
+            nonce: Uuid::new_v4(),
+            issued_at,
+            expires_at: expires,
+        };
+        let sig = c.issuer.sign(&lease.signing_bytes())?;
+        verify_exact_lease(&lease, &sig, current, now()?).map_err(|_| DeliveryError::Signer)?;
+        Ok((lease, sig))
+    })?;
     // Admission changes the native fence. Re-resolve rather than reuse the
     // snapshot; failed/uncertain dispatch remains a native job, never retried.
     let fresh = registry
@@ -178,10 +206,33 @@ pub fn execute(
     {
         return Err(DeliveryError::Receipt);
     }
-    if now()? >= r.account_expires.min(r.visibility_expires) {
+    if now()? >= access_expires {
         return Err(DeliveryError::Clock);
     }
-    Ok(result.reply.output)
+    Ok(CompletedFile {
+        job,
+        bytes: result.reply.output,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn file_authority_expiring_during_open_is_denied() {
+        let time = Cell::new(10);
+        let result = open_before_expiry(11, || Ok(time.get()), || {
+            time.set(11);
+            Ok(())
+        });
+        assert!(matches!(result, Err(DeliveryError::Clock)));
+        let result = open_before_expiry::<()>(11, || Ok(time.get()), || {
+            panic!("expired authority must never attempt to open a channel");
+        });
+        assert!(matches!(result, Err(DeliveryError::Clock)));
+    }
 }
 
 /// Independently supplied authority for one exact, already provisioned channel.

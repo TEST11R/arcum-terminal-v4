@@ -530,6 +530,9 @@ pub struct AttestedAuthorityLoader<S> {
 }
 
 impl<S: AuthorityProofSource> AttestedAuthorityLoader<S> {
+    pub(crate) fn device_key(&self) -> [u8; 32] {
+        self.device_key
+    }
     pub fn new(
         source: S,
         attestor_key: [u8; 32],

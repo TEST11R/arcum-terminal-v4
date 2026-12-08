@@ -10,7 +10,10 @@ import stat
 import subprocess
 import tempfile
 
-from install import BINARIES, PIN, install, locked_parent, sync_directory, sync_publication, write_durable
+from install import (
+    BINARIES, PIN, install, lab_manifest, locked_parent, sync_directory,
+    sync_publication, validate_release, write_durable,
+)
 
 
 def regular(path):
@@ -35,8 +38,10 @@ def openssl(*args):
                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
 
 
-def pack(binary_dir, destination, signing_key):
+def pack(binary_dir, destination, signing_key, *, version=None, source_revision=None):
     """Trusted build inputs only; signing is not release qualification."""
+    if version is not None or source_revision is not None:
+        validate_release(version, source_revision)
     binary_dir = Path(binary_dir).resolve(strict=True)
     destination = Path(destination).absolute()
     signing_key = Path(signing_key).resolve(strict=True)
@@ -66,6 +71,8 @@ def pack(binary_dir, destination, signing_key):
                     os.fsync(out.fileno())
                 files[name] = h.hexdigest()
             manifest = {'format': 1, 'engine_revision': PIN, 'qualification': 'lab-only', 'files': files}
+            if version is not None:
+                manifest.update(format=2, version=version, source_revision=source_revision)
             path = staged / 'manifest.json'
             raw = (json.dumps(manifest, sort_keys=True, separators=(',', ':')) + '\n').encode()
             write_durable(path, raw)
@@ -108,15 +115,26 @@ def authenticate_manifest(bundle, trusted_public_key):
     return raw
 
 
-def stage(bundle, prefix, trusted_public_key):
+def require_version(manifest, expected_version, expected_source_revision=None):
+    version = manifest.get('version') if manifest['format'] == 2 else None
+    if expected_version is not None and version != expected_version:
+        raise ValueError('signed bundle does not match requested version')
+    if expected_source_revision is not None:
+        if manifest.get('format') != 2 or manifest.get('source_revision') != expected_source_revision:
+            raise ValueError('signed bundle does not match requested source revision')
+
+
+def stage(bundle, prefix, trusted_public_key, *, expected_version=None, expected_source_revision=None):
     raw = authenticate_manifest(bundle, trusted_public_key)
+    require_version(lab_manifest(raw), expected_version, expected_source_revision)
     return install(bundle, prefix, hashlib.sha256(raw).hexdigest())
 
 
-def verify_stage(bundle, prefix, trusted_public_key):
+def verify_stage(bundle, prefix, trusted_public_key, *, expected_version=None, expected_source_revision=None):
     """Read-only verification after an uncertain publication; never activate."""
     raw = authenticate_manifest(bundle, trusted_public_key)
     manifest = lab_manifest(raw)
+    require_version(manifest, expected_version, expected_source_revision)
     prefix = Path(prefix).absolute()
     if prefix.resolve() != prefix or not prefix.is_dir():
         raise ValueError('real staged prefix required')
@@ -154,21 +172,11 @@ def verify_binaries(directory, manifest):
                 raise ValueError('binary differs from signed bundle: ' + name)
 
 
-def lab_manifest(raw):
-    manifest = json.loads(raw)
-    if (
-        manifest.get('format') != 1 or manifest.get('engine_revision') != PIN
-        or manifest.get('qualification') != 'lab-only'
-        or set(manifest.get('files', {})) != set(BINARIES)
-    ):
-        raise ValueError('unsupported or unqualified bundle')
-    return manifest
-
-
-def verify_bundle(bundle, trusted_public_key):
+def verify_bundle(bundle, trusted_public_key, *, expected_version=None, expected_source_revision=None):
     """Reopen a published pack without modifying or staging it."""
     bundle = Path(bundle).absolute()
     manifest = lab_manifest(authenticate_manifest(bundle, trusted_public_key))
+    require_version(manifest, expected_version, expected_source_revision)
     if {p.name for p in bundle.iterdir()} != set(BINARIES) | {'manifest.json', 'manifest.sig'}:
         raise ValueError('unexpected bundle files')
     verify_binaries(bundle, manifest)
@@ -180,23 +188,35 @@ def main():
     sub = p.add_subparsers(dest='command', required=True)
     a = sub.add_parser('pack')
     a.add_argument('binary_dir'); a.add_argument('destination'); a.add_argument('signing_key')
+    a.add_argument('--version'); a.add_argument('--source-revision')
     for name in ('stage', 'verify-stage'):
         a = sub.add_parser(name)
         a.add_argument('bundle'); a.add_argument('prefix'); a.add_argument('trusted_public_key')
+        a.add_argument('--expect-version')
+        a.add_argument('--expect-source-revision')
     a = sub.add_parser('verify-bundle')
     a.add_argument('bundle'); a.add_argument('trusted_public_key')
+    a.add_argument('--expect-version')
+    a.add_argument('--expect-source-revision')
     args = p.parse_args()
     try:
         if args.command == 'pack':
-            result = pack(args.binary_dir, args.destination, args.signing_key)
+            result = pack(args.binary_dir, args.destination, args.signing_key,
+                          version=args.version, source_revision=args.source_revision)
         elif args.command == 'stage':
-            result = stage(args.bundle, args.prefix, args.trusted_public_key)
+            result = stage(args.bundle, args.prefix, args.trusted_public_key,
+                                  expected_version=args.expect_version, expected_source_revision=args.expect_source_revision)
         elif args.command == 'verify-stage':
-            result = verify_stage(args.bundle, args.prefix, args.trusted_public_key)
+            result = verify_stage(args.bundle, args.prefix, args.trusted_public_key,
+                                  expected_version=args.expect_version, expected_source_revision=args.expect_source_revision)
         else:
-            result = verify_bundle(args.bundle, args.trusted_public_key)
+            result = verify_bundle(args.bundle, args.trusted_public_key,
+                                   expected_version=args.expect_version, expected_source_revision=args.expect_source_revision)
+        manifest = lab_manifest(bounded(result / 'manifest.json', 65536))
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
         p.exit(1, f'bundle refused: {exc}\n')
+    if manifest['format'] == 2:
+        print(f"Arcum Terminal {manifest['version']} ({manifest['source_revision']})")
     print(f'Lab-only {args.command} complete: {result}; services not started.')
 
 

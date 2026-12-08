@@ -1,9 +1,7 @@
 //! Volatile device-signed observation feed. No command dispatch or privileges.
 use crate::native_runtime::now;
-use arcum_domain::{
-    inventory::{InventoryResource, ResourceType},
-    server::Observation,
-};
+use arcum_domain::{inventory::ResourceType, server::Observation};
+use arcum_infra::v1::{DeviceScope, Telemetry};
 use arcum_store::{
     ship_authority::runtime_registry::{Catalog, ShipRuntimeRegistry},
     StoreError,
@@ -16,10 +14,31 @@ use axum::{
 };
 use serde::Serialize;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     sync::{Arc, Mutex},
 };
 use uuid::Uuid;
+
+mod cache;
+use cache::{Cache, CacheError, Stamp};
+
+fn stamp(o: &Observation) -> Stamp {
+    Stamp {
+        ship: o.ship.as_u128(),
+        resource: o.resource.as_u128(),
+        connector: o.connector.as_u128(),
+        generation: o.generation,
+        observed_at: o.observed_at,
+    }
+}
+
+fn cache_error(error: CacheError) -> StoreError {
+    match error {
+        CacheError::Stale => StoreError::Denied,
+        CacheError::Conflict => StoreError::Conflict,
+        CacheError::Limit => StoreError::Limit,
+    }
+}
 
 #[derive(Clone, Serialize)]
 pub struct Sample {
@@ -34,7 +53,7 @@ pub struct Hub {
     registry: ShipRuntimeRegistry,
     master: Uuid,
     types: HashSet<ResourceType>,
-    rows: Mutex<HashMap<Uuid, (Observation, Option<f64>)>>,
+    rows: Mutex<Cache<(Observation, Option<f64>)>>,
     slot: Arc<tokio::sync::Semaphore>,
 }
 impl Hub {
@@ -47,27 +66,21 @@ impl Hub {
             registry,
             master,
             types,
-            rows: Mutex::new(HashMap::new()),
+            rows: Mutex::new(Cache::new()),
             slot: Arc::new(tokio::sync::Semaphore::new(1)),
         })
     }
     fn accept(&self, o: Observation) -> Result<(), StoreError> {
         let n = now().ok_or(StoreError::Denied)?;
-        if o.signing_bytes().is_none()
-            || o.observed_at > n.saturating_add(5)
-            || n.saturating_sub(o.observed_at) > 120
-        {
+        if o.signing_bytes().is_none() || !cache::is_current(o.observed_at, n) {
             return Err(StoreError::Denied);
         }
-        // Cheap rejection of repeated samples before touching the native RACK.
-        {
-            let rows = self.rows.lock().map_err(|_| StoreError::Conflict)?;
-            if rows.get(&o.resource).is_some_and(|(old, _)| {
-                old.generation == o.generation && o.observed_at <= old.observed_at
-            }) {
-                return Err(StoreError::Conflict);
-            }
-        }
+        let next = stamp(&o);
+        self.rows
+            .lock()
+            .map_err(|_| StoreError::Conflict)?
+            .check(next, n)
+            .map_err(cache_error)?;
         let rel = HashSet::new();
         let catalog = Catalog {
             types: &self.types,
@@ -77,62 +90,39 @@ impl Hub {
         };
         self.registry
             .verify_server_observation(self.master, &catalog, &o, n)?;
+        // A native authority lookup may take long enough for a previously
+        // fresh sample to expire. Re-evaluate under the cache lock at publish.
         let mut rows = self.rows.lock().map_err(|_| StoreError::Conflict)?;
-        rows.retain(|_, (v, _)| n.saturating_sub(v.observed_at) <= 120);
-        if rows.len() >= 128 && !rows.contains_key(&o.resource) {
-            return Err(StoreError::Limit);
-        }
-        let cpu = rows.get(&o.resource).and_then(|(old, _)| {
-            if old.connector != o.connector
-                || old.generation != o.generation
-                || old.observed_at >= o.observed_at
-                || old.metrics.uptime_seconds > o.metrics.uptime_seconds
-            {
-                return None;
-            }
-            let dt = o
-                .metrics
-                .cpu_total_ticks
-                .checked_sub(old.metrics.cpu_total_ticks)?;
-            let di = o
-                .metrics
-                .cpu_idle_ticks
-                .checked_sub(old.metrics.cpu_idle_ticks)?;
-            if dt == 0 || di > dt {
-                return None;
-            }
-            Some(100.0 * (dt - di) as f64 / dt as f64)
-        });
-        rows.insert(o.resource, (o, cpu));
-        Ok(())
-    }
-    // The caller already validated the member's current visibility and the
-    // generation/connector at the same native workspace fence.
-    pub fn sample(
-        &self,
-        r: &InventoryResource,
-        connector: Option<Uuid>,
-        generation: Option<u64>,
-        n: u64,
-    ) -> Option<Sample> {
-        let rows = self.rows.lock().ok()?;
-        let (o, cpu) = rows.get(&r.id)?;
-        if r.ship_id != o.ship
-            || Some(o.connector) != connector
-            || Some(o.generation) != generation
-            || n.saturating_sub(o.observed_at) > 120
-        {
-            return None;
-        }
-        Some(Sample {
-            observed_at: o.observed_at,
-            generation: o.generation,
-            kernel: o.kernel.clone(),
-            architecture: o.architecture.clone(),
-            metrics: o.metrics.clone(),
-            cpu_percent: *cpu,
+        let completed_at = now().ok_or(StoreError::Denied)?;
+        rows.publish(next, completed_at, |previous| {
+            let cpu = previous.and_then(|(old, _)| {
+                if old.metrics.uptime_seconds > o.metrics.uptime_seconds {
+                    return None;
+                }
+                let dt = o
+                    .metrics
+                    .cpu_total_ticks
+                    .checked_sub(old.metrics.cpu_total_ticks)?;
+                let di = o
+                    .metrics
+                    .cpu_idle_ticks
+                    .checked_sub(old.metrics.cpu_idle_ticks)?;
+                if dt == 0 || di > dt {
+                    return None;
+                }
+                Some(100.0 * (dt - di) as f64 / dt as f64)
+            });
+            (o, cpu)
         })
+        .map_err(cache_error)
     }
+    pub(crate) fn telemetry_at(&self, as_of: u64) -> TelemetryView<'_> {
+        TelemetryView {
+            rows: &self.rows,
+            as_of,
+        }
+    }
+
     pub fn router(self: Arc<Self>) -> Router {
         Router::new()
             .route("/v4/observe", post(ingest))
@@ -140,6 +130,39 @@ impl Hub {
             .with_state(self)
     }
 }
+/// Reads only evidence already verified by Hub::accept. Bridge must supply
+/// the current device binding from the authorized native workspace.
+pub(crate) struct TelemetryView<'a> {
+    rows: &'a Mutex<Cache<(Observation, Option<f64>)>>,
+    as_of: u64,
+}
+
+impl Telemetry for TelemetryView<'_> {
+    type VerifiedSample = Sample;
+    type Error = StoreError;
+
+    fn latest_sample(&self, device: DeviceScope) -> Result<Option<Sample>, StoreError> {
+        let rows = self.rows.lock().map_err(|_| StoreError::Conflict)?;
+        let Some((observation, cpu_percent)) = rows.latest(
+            device.ship.get(),
+            device.resource.get(),
+            device.device.get(),
+            device.generation.get(),
+            self.as_of,
+        ) else {
+            return Ok(None);
+        };
+        Ok(Some(Sample {
+            observed_at: observation.observed_at,
+            generation: observation.generation,
+            kernel: observation.kernel.clone(),
+            architecture: observation.architecture.clone(),
+            metrics: observation.metrics.clone(),
+            cpu_percent: *cpu_percent,
+        }))
+    }
+}
+
 async fn ingest(
     State(h): State<Arc<Hub>>,
     Json(o): Json<Observation>,
@@ -161,4 +184,89 @@ async fn ingest(
         _ => StatusCode::SERVICE_UNAVAILABLE,
     })?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::num::{NonZeroU128, NonZeroU64};
+
+    #[test]
+    fn compatibility_projection_requires_exact_current_device_scope() {
+        let scope = DeviceScope {
+            ship: NonZeroU128::new(1).unwrap(),
+            resource: NonZeroU128::new(2).unwrap(),
+            device: NonZeroU128::new(3).unwrap(),
+            generation: NonZeroU64::new(4).unwrap(),
+        };
+        let observation = Observation {
+            ship: Uuid::from_u128(1),
+            resource: Uuid::from_u128(2),
+            connector: Uuid::from_u128(3),
+            generation: 4,
+            observed_at: 100,
+            kernel: "fixture".into(),
+            architecture: "fixture".into(),
+            metrics: arcum_domain::server::ServerMetrics {
+                uptime_seconds: 20,
+                logical_cpu_count: 1,
+                memory_total_bytes: 10,
+                memory_available_bytes: 5,
+                cpu_total_ticks: 100,
+                cpu_idle_ticks: 50,
+                load_milli: [0; 3],
+            },
+            signature: Vec::new(),
+        };
+        // This projection test seeds the verified cache directly. Acceptance
+        // of a signed sample itself is still enforced by the native store.
+        let mut cache = Cache::new();
+        cache
+            .publish(stamp(&observation), 100, |_| (observation, Some(50.0)))
+            .unwrap();
+        let rows = Mutex::new(cache);
+        let view = TelemetryView {
+            rows: &rows,
+            as_of: 220,
+        };
+        assert_eq!(
+            view.latest_sample(scope).unwrap().unwrap().cpu_percent,
+            Some(50.0)
+        );
+        for wrong in [
+            DeviceScope {
+                ship: NonZeroU128::new(5).unwrap(),
+                ..scope
+            },
+            DeviceScope {
+                resource: NonZeroU128::new(5).unwrap(),
+                ..scope
+            },
+            DeviceScope {
+                device: NonZeroU128::new(5).unwrap(),
+                ..scope
+            },
+            DeviceScope {
+                generation: NonZeroU64::new(5).unwrap(),
+                ..scope
+            },
+        ] {
+            assert!(view.latest_sample(wrong).unwrap().is_none());
+        }
+        let stale = TelemetryView {
+            rows: &rows,
+            as_of: 221,
+        };
+        assert!(stale.latest_sample(scope).unwrap().is_none());
+        let future = TelemetryView {
+            rows: &rows,
+            as_of: 94,
+        };
+        assert!(future.latest_sample(scope).unwrap().is_none());
+        let skew = TelemetryView {
+            rows: &rows,
+            as_of: 95,
+        };
+        assert!(skew.latest_sample(scope).unwrap().is_some());
+    }
 }

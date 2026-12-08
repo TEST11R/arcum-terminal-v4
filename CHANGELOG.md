@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- Control-side streaming delivery claims the exact native terminal job once, verifies a distinct dispatch signature and supervisor binding, and sends ATO4 on a trusted carrier. Finite member and MCP delivery reject terminal operations before claiming. A successful open send is not session or closure evidence.
+
+- Terminal attestation runtime (ACT-04, MAPT-024/026/050): a separate AFP1 request/reply kind 5/6 is reserved for independently provisioned terminal proof exchange. It refuses file read/write scopes and validates the exact native member claim, enrolled worker key, resource, grant, tool and distinct issuer/dispatcher/attestor custody. The worker accepts a bounded ATO4 initial frame only from its pinned non-root peer UID/PID, matches the configured device key, durably consumes the nonce, and obtains a new signed proof on every scheduled step. Authority failure closes the actual local PTY and channel without retry or fabricated job closure. This is same-host candidate composition, not a mounted browser route or ANP/ZERO activation.
+
+- Native terminal-open candidate (ACT-04, MAPT-024/026/050): `TerminalOpen` discriminator 13 binds exact initial columns (1–500) and rows (1–200) to the existing signed native lease and claimed dispatch. `ATO4` is a separate bounded (16,384-byte JSON body) open envelope; `ARV4` finite dispatch and receipt paths refuse it. The member terminal revalidation path checks the exact native claim, current enrolled worker key, Ship policy and lease expiry; brought-in Server only, no rental. The connector verifies the exact local resource/tool/host pin and independent dispatcher signature, requires a non-root peer UID and exact kernel PID, consumes its protected durable nonce before spawning a locally configured non-root PTY, and uses existing `ATV4` stream frames. A local close or timeout is not independent closure evidence. No browser-selected executable, public route, live activation, ZERO qualification, new grant or SSDB pin change.
+
+- Add explicitly scoped native file-write authority snapshot, independent write-only attestor and separate private proof frame kinds; preserve read-only compatibility and exact generation/grant/lease fencing. Add native and connector regressions; no production activation.
+
+- Prevent replay of an uncertain cross-resource transfer through the same File Manager dialog; clear stale entries and require a fresh listing. Add real Chromium transfer coverage.
+
+- Add a File Manager cross-resource move candidate with conditional source removal after verified destination creation.
+
+- Add a signed file identity condition for native removal.
+
+- Return both native job IDs when a cross-resource copy succeeds.
+
+- Add a File Manager destination picker and native route for authorized create-only copies of small files between two resources in one Ship.
+
+- Bound concurrent native File Manager operations to four per listener.
+
+- Bound File Manager browser requests to 90 seconds and resume idle expiry after a timeout. Refuse native File Manager admission when account or visibility authority expires during channel open.
+
 - Verify signed monitoring samples under a single native Ship snapshot and final fence check, rather than separate membership, resource and enrollment reads. Passive monitoring does not grant execution.
 
 - Server Inspector no longer expands the Inventory relationship graph twice to resolve one resource. It opens navigation immediately, disables operations until a current scoped response arrives, and gives a bounded timeout with a manual retry instead of an indefinite loading message.
@@ -181,4 +203,15 @@ Scoped transport qualification: locked offline workspace check passed; standard 
 
 Enrollment HTTP response hardening: the Rust agent requires the exact HTTPS success status (200 with a nonempty claim receipt or 204 with an empty observation response), refuses redirects and malformed/oversized responses, and distinguishes 403, 409, 429 and 503 without logging server bodies or tokens. No retry, authority, schema, SSDB pin or deployment change. Ubuntu VPS locked offline connector binary tests: 3 passed using the pinned local client; canonical manifests restored. Actual observation recovery and live execution remain unqualified.
 
+- Development candidate: recheck signed observation freshness at native cache publication and projection; refuse cross-Ship CPU deltas. Qualification pending (T4-P01).
+
+The Arcum Terminal 4.2.0 laboratory installer supports signed format 2 bundles. The signed manifest records the product version and full source commit, and the installer can require an exact version before staging. Existing format 1 bundles remain compatible when no version is requested. This change qualifies fresh-prefix staging only.
+
+
+Versioned release restart binding: signed bundle verification, staging and native lab/Bridge launch accept `--expect-source-revision SOURCE_SHA` alongside `--expect-version`. Fresh native laboratory state records the SHA-256 of the authenticated manifest in a private `release.json`; restart checks that exact binding before starting the engine. Existing unversioned laboratory state without a binding retains legacy behavior; versioned bundles cannot implicitly adopt it. No migration or production activation is implied.
+
+Release binding verification on the isolated Ubuntu server (srv22075): the authenticated real 4.2.0 bundle from source 809c68201841138e1d9e79d827fd0cee4ef90ba0 was staged with the exact revision pin. Fresh native SSDB provisioning succeeded; two Bridge restarts returned HTTP 200 and shut down cleanly; an intentionally mismatched disposable release record was refused before listener startup. See `checkpoints/evidence/release-state-binding/README.md`. This evidence does not qualify the latest bulk native runtime, upgrades, or production activation.
+
 File Manager recovery hardening (MAPT-024/026/050): a failed or uncertain mutation response now invalidates the directory listing, cached file bytes and submit form, and disables further writes until an explicit successful directory listing. Failed directory refreshes also invalidate stale controls; an acknowledged mutation followed by a failed refresh remains acknowledged. Closed workspaces refuse new requests. Added disposable Chromium regression for a committed create followed by HTTP 503, with no automatic replay and explicit refresh recovery. No authority, wire, schema, SSDB pin or deployment change. Browser regression and full qualification pending.
+
+Consolidated development main: merge the existing signed-release, native File Manager read/write/transfer, proof-pacing, independently attested terminal admission and Mini Horizon v1 infrastructure branch, while preserving main's uncertain-mutation listing fence. Both source and destination transfer uncertainty now invalidates the source listing; detached mutation forms cannot submit. The prior branch's native and browser evidence is retained, not reclassified as full merged-tree or live cross-host qualification. The ordinary listener remains gated. Mini Horizon's independently executed laboratory QUIC carrier is integrated upstream at e20ae645f5ae2453f8140d455bc261163195c851; canonical ANP/AMF/ZERO and remote worker wiring remain open. No deployment, permission, schema, engine pin or production gate change in this merge.

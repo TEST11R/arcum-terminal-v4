@@ -1,0 +1,10 @@
+Disposable native fixture: /data/arcum-lab/rb.nce_iu2l
+Mismatched source rejected before publication
+Signed real binary stage verified
+Fresh native SSDB state bound to authenticated release
+Restart 1: native Bridge health 200
+Restart 1: clean supervisor shutdown
+Mismatched native state rejected before engine or Bridge startup
+Restart 2: native Bridge health 200
+Restart 2: clean supervisor shutdown
+PASS: signed release stage, fresh real native bootstrap, mismatch denial and two real Bridge restarts

@@ -8,6 +8,7 @@ use arcum_domain::{
     same_hash, token_hash,
     typed_read::ReadTool,
 };
+use arcum_infra::v1::Identity;
 use arcum_store::{
     commercial::ship::ShipCommercial,
     mapper::{Purpose, RackRoute},
@@ -133,52 +134,61 @@ pub(crate) fn now() -> Option<u64> {
         .ok()
         .map(|n| n.as_secs())
 }
-pub(crate) fn credential(req: &Request) -> Option<Vec<u8>> {
+fn parse_account_token(token: &str) -> Option<[u8; 32]> {
+    let mut raw = [0; 32];
+    hex::decode_to_slice(token, &mut raw).ok()?;
+    (raw != [0; 32]).then_some(raw)
+}
+
+pub(crate) fn credential(req: &Request) -> Option<[u8; 32]> {
     let mut tokens = Vec::new();
     for h in req.headers().get_all(header::AUTHORIZATION) {
-        tokens.push(h.to_str().ok()?.strip_prefix("Bearer ")?.to_owned());
+        tokens.push(h.to_str().ok()?.strip_prefix("Bearer ")?);
     }
     for h in req.headers().get_all(header::COOKIE) {
         for cookie in h.to_str().ok()?.split(';') {
             if let Some((k, v)) = cookie.trim().split_once('=') {
                 if k == "__Host-arcum-v4" {
-                    tokens.push(v.to_owned());
+                    tokens.push(v);
                 }
             }
         }
     }
-    if tokens.len() != 1 || tokens[0].len() != 64 {
+    if tokens.len() != 1 {
         return None;
     }
-    let raw = hex::decode(&tokens[0]).ok()?;
-    if raw.len() != 32 || raw.iter().all(|b| *b == 0) {
-        return None;
-    }
-    Some(raw)
+    parse_account_token(tokens[0])
 }
-fn verify(auth: &Auth, raw: &[u8]) -> io::Result<Option<VerifiedAccount>> {
-    let file: SessionFile = read_private(&auth.path, 262144)?;
-    if file.sessions.len() > 1024 {
-        return Err(bad());
-    }
-    let now = now().ok_or_else(bad)?;
-    let hash = token_hash(raw);
-    let mut found = None;
-    let mut hashes = HashSet::new();
-    for s in file.sessions {
-        if s.user.is_nil()
-            || s.ship != auth.ship
-            || s.hash == [0; 32]
-            || s.expires == 0
-            || !hashes.insert(s.hash)
-        {
+
+impl Identity for Auth {
+    type Evidence = [u8; 32];
+    type Subject = Option<VerifiedAccount>;
+    type Error = io::Error;
+
+    fn verify_identity(&self, raw: &Self::Evidence) -> Result<Self::Subject, Self::Error> {
+        let file: SessionFile = read_private(&self.path, 262144)?;
+        if file.sessions.len() > 1024 {
             return Err(bad());
         }
-        if same_hash(&s.hash, &hash) && s.active && now < s.expires {
-            found = VerifiedAccount::from_authenticated_account(s.user, s.expires);
+        let now = now().ok_or_else(bad)?;
+        let hash = token_hash(raw);
+        let mut found = None;
+        let mut hashes = HashSet::new();
+        for s in file.sessions {
+            if s.user.is_nil()
+                || s.ship != self.ship
+                || s.hash == [0; 32]
+                || s.expires == 0
+                || !hashes.insert(s.hash)
+            {
+                return Err(bad());
+            }
+            if same_hash(&s.hash, &hash) && s.active && now < s.expires {
+                found = VerifiedAccount::from_authenticated_account(s.user, s.expires);
+            }
         }
+        Ok(found)
     }
-    Ok(found)
 }
 async fn authenticate(State(auth): State<Arc<Auth>>, mut req: Request, next: Next) -> Response {
     let Some(raw) = credential(&req) else {
@@ -189,7 +199,7 @@ async fn authenticate(State(auth): State<Arc<Auth>>, mut req: Request, next: Nex
     };
     let result = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        verify(&auth, &raw)
+        auth.verify_identity(&raw)
     })
     .await;
     match result {
@@ -303,15 +313,12 @@ async fn login(
     headers: HeaderMap,
     Form(login): Form<Login>,
 ) -> Response {
-    if !origin_matches(&headers, &auth) || login.token.len() != 64 {
+    if !origin_matches(&headers, &auth) {
         return login_failure(StatusCode::UNAUTHORIZED);
     }
-    let Ok(raw) = hex::decode(&login.token) else {
+    let Some(raw) = parse_account_token(&login.token) else {
         return login_failure(StatusCode::UNAUTHORIZED);
     };
-    if raw.len() != 32 || raw.iter().all(|b| *b == 0) {
-        return login_failure(StatusCode::UNAUTHORIZED);
-    }
     let Ok(permit) = auth.slots.clone().try_acquire_owned() else {
         return login_failure(StatusCode::SERVICE_UNAVAILABLE);
     };
@@ -320,7 +327,8 @@ async fn login(
     };
     let result = tokio::task::spawn_blocking(move || {
         let (_permit, _login_permit) = (permit, login_permit);
-        let a = verify(&auth, &raw)
+        let a = auth
+            .verify_identity(&raw)
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
             .ok_or(StatusCode::UNAUTHORIZED)?;
         select_login_member(
@@ -330,7 +338,8 @@ async fn login(
         .map_err(|e| membership_login_status(&e))?;
         // Re-read the private session after the native fence check; a token
         // revoked or replaced while that check ran cannot acquire a cookie.
-        let current = verify(&auth, &raw)
+        let current = auth
+            .verify_identity(&raw)
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
             .ok_or(StatusCode::UNAUTHORIZED)?;
         if current.user() != a.user() || current.expires() != a.expires() {
@@ -510,7 +519,7 @@ async fn serve_native_inner(
         login_slots: Arc::new(tokio::sync::Semaphore::new(1)),
     });
     // Validate the protected session store before opening the listener.
-    verify(&auth, &[0; 32])?;
+    auth.verify_identity(&[0; 32])?;
     let observations = cfg
         .observation_master
         .map(|master| {
@@ -572,6 +581,28 @@ async fn serve_native_inner(
 #[cfg(test)]
 mod login_reliability_tests {
     use super::*;
+
+    #[test]
+    fn native_identity_uses_one_exact_nonzero_account_token() {
+        let token = "AB".repeat(32);
+        assert_eq!(parse_account_token(&token), Some([0xab; 32]));
+        assert_eq!(parse_account_token(&"00".repeat(32)), None);
+        assert_eq!(parse_account_token(&"ab".repeat(31)), None);
+        assert_eq!(parse_account_token(&"xy".repeat(32)), None);
+
+        let mut request = Request::new(axum::body::Body::empty());
+        request.headers_mut().insert(
+            header::AUTHORIZATION,
+            format!("Bearer {token}").parse().unwrap(),
+        );
+        assert_eq!(credential(&request), Some([0xab; 32]));
+        request.headers_mut().insert(
+            header::COOKIE,
+            format!("__Host-arcum-v4={token}").parse().unwrap(),
+        );
+        assert_eq!(credential(&request), None);
+    }
+
     #[test]
     fn explicit_denial_is_not_a_service_outage_or_retried() {
         let mut attempts = 0;

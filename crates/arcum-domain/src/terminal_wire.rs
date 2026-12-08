@@ -153,6 +153,93 @@ impl Codec {
     }
 }
 
+/// Dedicated initial frame for a claimed TerminalOpen operation. It is not a
+/// one-shot ARV4 request or receipt. The authenticated carrier must bound I/O;
+/// any malformed or uncertain open permanently closes that carrier.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignedOpen {
+    pub dispatch: crate::typed_read::ReadDispatch,
+    pub lease_signature: Vec<u8>,
+    pub dispatch_signature: Vec<u8>,
+}
+const OPEN_MAGIC: &[u8; 4] = b"ATO4";
+const MAX_OPEN: usize = 16_384;
+
+impl SignedOpen {
+    pub fn dimensions(&self) -> io::Result<(u16, u16)> {
+        let crate::typed_read::ReadRequest::TerminalOpen { cols, rows } = self.dispatch.operation
+        else {
+            return Err(invalid());
+        };
+        self.dispatch.signing_bytes().map_err(|_| invalid())?;
+        if self.lease_signature.len() != 64 || self.dispatch_signature.len() != 64 {
+            return Err(invalid());
+        }
+        Ok((cols, rows))
+    }
+    /// The current authority MUST come from the independently checked native
+    /// claim for this exact dispatch, not from this frame or its sender.
+    pub fn verify(
+        &self,
+        current: &crate::execution_authority::CurrentAuthority,
+        dispatcher: &[u8; 32],
+        now: u64,
+    ) -> io::Result<[u8; 64]> {
+        self.dimensions()?;
+        if current.read_only
+            || self.dispatch.claimed_at > now
+            || dispatcher == &[0; 32]
+            || dispatcher == &current.issuer_public_key
+        {
+            return Err(invalid());
+        }
+        let lease: [u8; 64] = self
+            .lease_signature
+            .as_slice()
+            .try_into()
+            .map_err(|_| invalid())?;
+        let signature: [u8; 64] = self
+            .dispatch_signature
+            .as_slice()
+            .try_into()
+            .map_err(|_| invalid())?;
+        crate::execution_authority::verify_exact_lease(&self.dispatch.lease, &lease, current, now)
+            .map_err(|_| invalid())?;
+        crate::verify_execution_outcome(
+            dispatcher,
+            &self.dispatch.signing_bytes().map_err(|_| invalid())?,
+            &signature,
+        )
+        .map_err(|_| invalid())?;
+        Ok(lease)
+    }
+}
+pub fn send_open(stream: &mut impl Write, open: &SignedOpen) -> io::Result<()> {
+    open.dimensions()?;
+    let bytes = serde_json::to_vec(open).map_err(|_| invalid())?;
+    if bytes.is_empty() || bytes.len() > MAX_OPEN {
+        return Err(invalid());
+    }
+    stream.write_all(OPEN_MAGIC)?;
+    stream.write_all(&(bytes.len() as u32).to_be_bytes())?;
+    stream.write_all(&bytes)?;
+    stream.flush()
+}
+pub fn receive_open(stream: &mut impl Read) -> io::Result<SignedOpen> {
+    let mut header = [0; 8];
+    stream.read_exact(&mut header)?;
+    let size = u32::from_be_bytes(header[4..].try_into().map_err(|_| invalid())?) as usize;
+    if &header[..4] != OPEN_MAGIC || size == 0 || size > MAX_OPEN {
+        return Err(invalid());
+    }
+    let mut bytes = vec![0; size];
+    stream.read_exact(&mut bytes)?;
+    let open: SignedOpen = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    open.dimensions()?;
+    Ok(open)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

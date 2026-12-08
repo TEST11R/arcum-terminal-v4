@@ -337,15 +337,14 @@ impl ShipLeaseStore {
             return Err(StoreError::Denied);
         }
         let org = self.0.organization(snap, ctx, input.resources)?;
-        let (policy, policy_fence) =
-            super::operating_policy::ShipPolicyStore(self.reader().clone()).load(ctx)?;
-        let (generation, generation_fence) =
-            super::enrollment::ShipEnrollmentStore(self.reader().clone())
-                .current_generation(ctx, input.resource.id)?;
-        if policy_fence != snap.fence_version || generation_fence != snap.fence_version {
-            return Err(StoreError::Conflict);
-        }
-        let generation = generation.ok_or(StoreError::Denied)?;
+        // Preparation and claimed reads recheck this fence. Admission and
+        // dispatch commit against it. Read policy and generation on the same
+        // snapshot instead of rescanning membership for each lookup.
+        let policy = super::operating_policy::ShipPolicyStore(self.reader().clone())
+            .required_policy_at(snap)?;
+        let generation = super::enrollment::ShipEnrollmentStore(self.reader().clone())
+            .active_generation(snap, input.resource.id)?
+            .ok_or(StoreError::Denied)?;
         let c = input.connector;
         if generation.connector != c.id
             || generation.generation != c.generation
@@ -529,6 +528,39 @@ impl ShipLeaseStore {
         let resolved = self.resolve_member(&snap, ctx, input, None)?;
         self.admit(&snap, input, resolved, lease, signature)
     }
+    /// Trusted signer callback on the exact fenced member snapshot. Do not
+    /// use request-provided authority. No lease or slot is written until the
+    /// independently signed binding is verified and the native CAS succeeds.
+    pub(super) fn admit_member_signed<E: From<StoreError>>(
+        &self,
+        ctx: &ShipContext,
+        mut input: ExecutionInput<'_>,
+        sign: impl FnOnce(&CurrentAuthority, u64) -> Result<(Lease, [u8; 64]), E>,
+    ) -> Result<(Job, [u8; 64]), E> {
+        let snap = self.snap(input.expected_fence)?;
+        let resolved = self.resolve_member(&snap, ctx, &input, None)?;
+        self.rows().recheck(&snap)?;
+        let clock = || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .map_err(|_| StoreError::Denied)
+        };
+        let issued_at = clock()?;
+        if issued_at < input.now || issued_at >= resolved.current.valid_until {
+            return Err(StoreError::Denied.into());
+        }
+        let (lease, signature) = sign(&resolved.current, issued_at)?;
+        input.now = clock()?;
+        if input.now < issued_at || input.now - issued_at > 5 || lease.issued_at != issued_at {
+            return Err(StoreError::Denied.into());
+        }
+        // The exact signed lease is verified again at the current time.
+        // The same fence is required by the atomic nonce/job/slot commit.
+        let job = self.admit(&snap, &input, resolved, &lease, &signature)?;
+        Ok((job, signature))
+    }
+
     pub fn admit_mcp(
         &self,
         input: &ExecutionInput<'_>,
@@ -682,13 +714,86 @@ impl ShipLeaseStore {
         dispatch: &ReadDispatch,
         lease_signature: &[u8; 64],
     ) -> Result<CurrentAuthority, StoreError> {
+        let capability = dispatch.operation.capability();
+        if !capability.read_only() {
+            return Err(StoreError::Denied);
+        }
+        self.claimed_member_authority(ctx, input, dispatch, lease_signature, capability, None)
+    }
+
+    /// Separate write-only attestation entry point. Native grant, generation,
+    /// exact claim, lease and slot checks are shared with the read path.
+    pub(super) fn claimed_file_write_member_authority(
+        &self,
+        ctx: &ShipContext,
+        input: &ExecutionInput<'_>,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+        worker_key: &[u8; 32],
+    ) -> Result<CurrentAuthority, StoreError> {
+        use arcum_domain::typed_read::OperationKind;
+        if worker_key == &[0; 32]
+            || !matches!(
+                dispatch.operation.kind(),
+                OperationKind::FileCreate
+                    | OperationKind::DirectoryCreate
+                    | OperationKind::FileMove
+                    | OperationKind::FileReplace
+                    | OperationKind::FileRemove
+            )
+        {
+            return Err(StoreError::Denied);
+        }
+        self.claimed_member_authority(
+            ctx,
+            input,
+            dispatch,
+            lease_signature,
+            Capability::FilesWrite,
+            Some(worker_key),
+        )
+    }
+
+    /// Streaming terminal admission is separate from file and read attestation.
+    pub(super) fn claimed_terminal_member_authority(
+        &self,
+        ctx: &ShipContext,
+        input: &ExecutionInput<'_>,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+        worker_key: &[u8; 32],
+    ) -> Result<CurrentAuthority, StoreError> {
+        if worker_key == &[0; 32] || !matches!(dispatch.operation, ReadRequest::TerminalOpen { .. })
+        {
+            return Err(StoreError::Denied);
+        }
+        self.claimed_member_authority(
+            ctx,
+            input,
+            dispatch,
+            lease_signature,
+            Capability::TerminalOpen,
+            Some(worker_key),
+        )
+    }
+
+    fn claimed_member_authority(
+        &self,
+        ctx: &ShipContext,
+        input: &ExecutionInput<'_>,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+        capability: Capability,
+        worker_key: Option<&[u8; 32]>,
+    ) -> Result<CurrentAuthority, StoreError> {
         let b = &dispatch.lease.binding;
         if b.actor_kind != Actor::Member
             || b.actor != ctx.user_id()
             || b.membership_or_delegation != ctx.membership_id()
             || b.job != input.job
             || b.grant != input.grant
-            || !b.capability.read_only()
+            || b.capability != capability
+            || dispatch.operation.capability() != capability
             || dispatch
                 .operation
                 .canonical_bytes()
@@ -715,7 +820,9 @@ impl ShipLeaseStore {
             return Err(StoreError::Denied);
         }
         let resolved = self.resolve_member(&snap, ctx, input, Some(input.job))?;
-        if resolved.generation.public_key != job.connector_key {
+        if resolved.generation.public_key != job.connector_key
+            || worker_key.is_some_and(|key| key != &job.connector_key)
+        {
             return Err(StoreError::Denied);
         }
         self.slot(&snap, &job.lease)?;

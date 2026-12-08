@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = ["crates/*", "probe"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+rust-version = "1.89"
+
+[workspace.dependencies]
+mh-contracts = { path = "crates/mh-contracts" }
+mh-profile = { path = "crates/mh-profile" }
+mh-session = { path = "crates/mh-session" }
+mh-relay = { path = "crates/mh-relay" }
+mh-agent = { path = "crates/mh-agent" }
+mh-workload = { path = "crates/mh-workload" }
+mh-central = { path = "crates/mh-central" }
+mh-anp = { path = "crates/mh-anp" }
+mh-zero = { path = "crates/mh-zero" }
+mh-ssdb = { path = "crates/mh-ssdb" }
+mh-sdk = { path = "crates/mh-sdk" }
+arcum-infra = { path = "crates/arcum-infra" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = "deny"

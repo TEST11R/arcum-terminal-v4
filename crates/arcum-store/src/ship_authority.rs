@@ -14,7 +14,7 @@ use libssdb::client::{
 };
 use std::{
     path::Path,
-    sync::{Arc, Mutex, OnceLock, Weak},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -36,7 +36,36 @@ const PROOF_WAIT: Duration = Duration::from_secs(6);
 
 type Wake = Mutex<Vec<Instant>>;
 type Caller = ([u8; 16], [u8; 16]);
-type WakeRegistry = std::collections::HashMap<Caller, Weak<Wake>>;
+type WakeRegistry = std::collections::HashMap<Caller, Arc<Wake>>;
+const MAX_PACED_CALLERS: usize = 1024;
+
+fn wake_for(
+    registry: &mut WakeRegistry,
+    caller: Caller,
+    now: Instant,
+) -> Result<Arc<Wake>, StoreError> {
+    if let Some(wake) = registry.get(&caller) {
+        return Ok(Arc::clone(wake));
+    }
+
+    // A caller's native nonces survive the last reader being dropped.
+    // Keep the full wake-window history until it ages out; recreating a
+    // reader must not create a fresh proof budget. Reclaim only inactive
+    // callers, never an in-use budget. Fail closed at bounded capacity.
+    let window = Duration::from_millis(u64::from(crate::schema::WAKE_WINDOW_MS));
+    registry.retain(|_, wake| {
+        Arc::strong_count(wake) > 1
+            || wake.lock().map_or(true, |calls| {
+                calls.iter().any(|at| now.saturating_duration_since(*at) < window)
+            })
+    });
+    if registry.len() >= MAX_PACED_CALLERS {
+        return Err(StoreError::Limit);
+    }
+    let wake = Arc::new(Mutex::new(Vec::new()));
+    registry.insert(caller, Arc::clone(&wake));
+    Ok(wake)
+}
 
 fn shared_wake(endpoint: &Endpoint) -> Result<Arc<Wake>, StoreError> {
     static REGISTRY: OnceLock<Mutex<WakeRegistry>> = OnceLock::new();
@@ -44,14 +73,50 @@ fn shared_wake(endpoint: &Endpoint) -> Result<Arc<Wake>, StoreError> {
         .get_or_init(|| Mutex::new(WakeRegistry::new()))
         .lock()
         .map_err(|_| StoreError::Contract)?;
-    registry.retain(|_, weak| weak.strong_count() > 0);
-    let caller = (endpoint.reception, endpoint.principal);
-    if let Some(wake) = registry.get(&caller).and_then(Weak::upgrade) {
-        return Ok(wake);
+    wake_for(
+        &mut registry,
+        (endpoint.reception, endpoint.principal),
+        Instant::now(),
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn proof_budget_survives_reader_drop_and_expires_only_after_window() {
+    let mut registry = WakeRegistry::new();
+    let caller = ([1; 16], [2; 16]);
+    let other = ([1; 16], [3; 16]);
+    let now = Instant::now();
+    let first = wake_for(&mut registry, caller, now).unwrap();
+    first.lock().unwrap().extend([now; PROOF_LIVE]);
+    drop(first);
+
+    let _other = wake_for(&mut registry, other, now).unwrap();
+    let reopened = wake_for(&mut registry, caller, now).unwrap();
+    assert_eq!(reopened.lock().unwrap().len(), PROOF_LIVE);
+    assert_eq!(proof_delay(&reopened.lock().unwrap(), now), PROOF_LIVE_WINDOW);
+    drop(reopened);
+
+    let later = now + Duration::from_millis(u64::from(crate::schema::WAKE_WINDOW_MS));
+    let _third = wake_for(&mut registry, ([1; 16], [4; 16]), later).unwrap();
+    assert!(!registry.contains_key(&caller));
+    assert!(registry.contains_key(&other));
+    assert!(wake_for(&mut registry, caller, later).unwrap().lock().unwrap().is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn proof_budget_registry_capacity_does_not_evict_active_callers() {
+    let mut registry = WakeRegistry::new();
+    let now = Instant::now();
+    let mut readers = Vec::new();
+    for i in 0..MAX_PACED_CALLERS {
+        readers.push(wake_for(&mut registry, ([9; 16], (i as u128).to_be_bytes()), now).unwrap());
     }
-    let wake = Arc::new(Mutex::new(Vec::new()));
-    registry.insert(caller, Arc::downgrade(&wake));
-    Ok(wake)
+    assert!(matches!(wake_for(&mut registry, ([8; 16], [7; 16]), now), Err(StoreError::Limit)));
+    assert_eq!(registry.len(), MAX_PACED_CALLERS);
+    drop(readers.pop());
+    assert!(wake_for(&mut registry, ([8; 16], [7; 16]), now).is_ok());
 }
 
 fn proof_delay(calls: &[Instant], now: Instant) -> Duration {

@@ -13,7 +13,7 @@
   },
   "scripts": {
     "test": "node test.mjs && node bridge-read-test.mjs && node terminal-wire-test.mjs",
-    "test:browser": "node browser-test.mjs",
+    "test:browser": "node browser-test.mjs && node transfer-browser-test.mjs",
     "stage": "node stage-assets.mjs"
   }
 }

@@ -17,6 +17,7 @@ path = "src/bin/admin.rs"
 [dependencies]
 arcum-domain = { path = "../arcum-domain" }
 arcum-fleet = { path = "../arcum-fleet" }
+arcum-infra = { path = "../arcum-infra" }
 arcum-store = { path = "../arcum-store" }
 arcum-updater = { path = "../arcum-updater" }
 axum = { workspace = true }

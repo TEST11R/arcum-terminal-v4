@@ -33,6 +33,9 @@ impl SignedDispatch {
             .as_slice()
             .try_into()
             .map_err(|_| invalid())?;
+        if matches!(self.dispatch.operation, ReadRequest::TerminalOpen { .. }) {
+            return Err(invalid());
+        }
         self.dispatch.signing_bytes().map_err(|_| invalid())?;
         self.dispatch
             .operation
@@ -116,6 +119,7 @@ impl Receipt {
     pub fn matches(&self, d: &ReadDispatch, output: &[u8], now: u64) -> io::Result<()> {
         let b = &d.lease.binding;
         let limit = match &d.operation {
+            ReadRequest::TerminalOpen { .. } => return Err(invalid()),
             ReadRequest::ServerDescribe { .. } => 2048,
             ReadRequest::HostFacts
             | ReadRequest::ServerMetrics

@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import tempfile
@@ -64,6 +65,36 @@ def sync_publication(parent_fd, action):
         ) from exc
 
 
+def lab_manifest(raw):
+    manifest = json.loads(raw)
+    if not isinstance(manifest, dict):
+        raise ValueError("invalid bundle manifest")
+    format_number = manifest.get("format")
+    if (
+        type(format_number) is not int or format_number not in (1, 2)
+        or manifest.get("engine_revision") != PIN
+        or manifest.get("qualification") != "lab-only"
+    ):
+        raise ValueError("unsupported or unqualified bundle")
+    files = manifest.get("files")
+    if not isinstance(files, dict) or set(files) != set(BINARIES):
+        raise ValueError("incomplete or unexpected binary set")
+    if format_number == 2:
+        if set(manifest) != {"format", "engine_revision", "qualification", "files", "version", "source_revision"}:
+            raise ValueError("unexpected versioned manifest fields")
+        validate_release(manifest["version"], manifest["source_revision"])
+        if any(not isinstance(h, str) or not re.fullmatch("[0-9a-f]{64}", h) for h in files.values()):
+            raise ValueError("invalid binary digest")
+    return manifest
+
+
+def validate_release(version, source_revision):
+    if not isinstance(version, str) or not re.fullmatch(r"(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}", version):
+        raise ValueError("expected a numeric MAJOR.MINOR.PATCH product version")
+    if not isinstance(source_revision, str) or not re.fullmatch("[0-9a-f]{40}", source_revision):
+        raise ValueError("expected a full Git source revision")
+
+
 def install(bundle, prefix, manifest_sha256):
     bundle = Path(bundle).absolute()
     prefix = Path(prefix).absolute()
@@ -81,11 +112,7 @@ def install(bundle, prefix, manifest_sha256):
     raw = manifest_path.read_bytes()
     if len(raw) > 65536 or digest(raw) != manifest_sha256:
         raise ValueError("manifest digest mismatch")
-    manifest = json.loads(raw)
-    if manifest.get("format") != 1 or manifest.get("engine_revision") != PIN or manifest.get("qualification") != "lab-only":
-        raise ValueError("unsupported or unqualified bundle")
-    if set(manifest.get("files", {})) != set(BINARIES):
-        raise ValueError("incomplete or unexpected binary set")
+    manifest = lab_manifest(raw)
     with locked_parent(prefix, ".install-lock") as parent_fd:
         staging = None
         try:

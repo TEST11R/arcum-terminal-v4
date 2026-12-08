@@ -164,6 +164,15 @@ impl ShipPolicyStore {
         Ok(self.policy_row_at(snap)?.map(|row| row.policy.mode))
     }
 
+    /// Policy on the caller's exact snapshot. The caller must recheck the
+    /// fence or commit against it before using the policy externally.
+    pub(super) fn required_policy_at(
+        &self,
+        snap: &Snapshot,
+    ) -> Result<OperatingPolicy, StoreError> {
+        Ok(self.policy_row_at(snap)?.ok_or(StoreError::Denied)?.policy)
+    }
+
     /// Missing policy fails closed, rather than assuming READY.
     pub fn load(&self, context: &ShipContext) -> Result<(OperatingPolicy, u64), StoreError> {
         let (snap, policy) = self.snapshot()?;

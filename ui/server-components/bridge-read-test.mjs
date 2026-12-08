@@ -68,3 +68,82 @@ await oldInventory;
 assert.ok(oldInventorySignal.aborted);
 assert.match(document.getElementById('inventory-state').textContent,/Bridge read timed out/);
 console.log('Superseded dashboard and inventory request cancellation passed.');
+
+vm.runInContext("shipId='ship';selected='first';inventoryData={resources:[a,b],relations:[]}",ctx);
+let oldJobsSignal;
+fetcher=(path,options)=>{assert.equal(path,'/v4/ship/jobs');oldJobsSignal=options.signal;return stalled(path,options);};
+const oldJobs=ctx.refreshJobs(true);
+fetcher=async()=>({ok:true,json:async()=>({ship:'ship',jobs:[
+ {id:'job-first',resource:'first',capability:'FilesRead',phase:'Succeeded',admitted_at:1,ended_at:2},
+ {id:'job-second',resource:'second',capability:'FilesWrite',phase:'Admitted',admitted_at:3},
+]})});
+await ctx.refreshJobs(true);
+await oldJobs;
+assert.ok(oldJobsSignal.aborted);
+assert.equal(document.getElementById('resource-jobs').children.length,1);
+assert.match(document.getElementById('resource-jobs').children[0].textContent,/FilesRead.*Succeeded/);
+assert.equal(document.getElementById('resource-jobs-state').textContent,'Operation history updated.');
+assert.equal(document.getElementById('resource-jobs-refresh').disabled,false);
+fetcher=async()=>({ok:false,status:503});
+await ctx.refreshJobs(true);
+assert.match(document.getElementById('resource-jobs-state').textContent,/temporarily unavailable/);
+assert.equal(document.getElementById('resource-jobs').children.length,1);
+console.log('Resource operation history refresh checks passed.');
+
+assert.equal(vm.runInContext("moduleFor(a,'files').id",ctx),'server.file-manager');
+assert.equal(vm.runInContext("moduleFor(a,'terminal').id",ctx),'server.xterm');
+assert.equal(vm.runInContext("moduleFor({...a,resource_type:{id:'server',version:2}},'files')",ctx),undefined);
+assert.equal(vm.runInContext("moduleFor({...a,resource_type:{id:'storage',version:1}},'files')",ctx),undefined);
+vm.runInContext("workspaceData={resource:a,tools:[],file_manager:false};setTab('files')",ctx);
+assert.equal(document.getElementById('workspace-tab-note').dataset.inventoryModule,'server.file-manager');
+assert.match(document.getElementById('workspace-tab-note').textContent,/File Manager is unavailable/);
+assert.equal(document.getElementById('file-manager').hidden,true);
+vm.runInContext("setTab('overview')",ctx);
+assert.equal(document.getElementById('workspace-tab-note').dataset.inventoryModule,undefined);
+const mapping=JSON.parse(await readFile(new URL('../../docs/reference/inventory-mapping.json',import.meta.url),'utf8'));
+const implemented=mapping.inventory_modules['server/1'].filter(module=>module.status!=='reserved');
+const runtimeModules=JSON.parse(vm.runInContext("JSON.stringify(modulesFor(a).map(({label,...module})=>module))",ctx));
+assert.deepEqual(runtimeModules,implemented,'Keep the runtime and developer module mappings in sync');
+console.log('Inventory module mapping and authorization display checks passed.');
+
+// A newer Server schema is still Inventory, but must not inherit v1 module tabs.
+const unsupported={...a,id:'future-server',resource_type:{id:'server',version:2},ship_id:'ship'};
+ctx.unsupported=unsupported;
+vm.runInContext("inventoryData={resources:[a,unsupported],relations:[]};workspaceData={resource:a,tools:[],file_manager:false};setTab('files')",ctx);
+assert.equal(document.getElementById('workspace-tab-note').dataset.inventoryModule,'server.file-manager');
+fetcher=stalled;
+const pendingUnsupported=ctx.workspace(unsupported,'files');
+assert.equal(document.getElementById('server-tabs').hidden,true);
+assert.equal(document.getElementById('workspace-tab-note').dataset.inventoryModule,undefined);
+assert.equal(document.getElementById('file-manager').hidden,true);
+fetcher=async()=>({ok:true,json:async()=>({resource:unsupported,tools:[],file_manager:false,mode:'ready',origin:'fixture',visibility_expires:Math.floor(Date.now()/1000)+60})});
+await ctx.workspace(unsupported,'terminal');
+await pendingUnsupported;
+assert.equal(document.getElementById('server-tabs').hidden,true);
+assert.equal(document.getElementById('workspace-tab-note').dataset.inventoryModule,undefined);
+ctx.setTab('files');
+assert.equal(document.getElementById('file-manager').hidden,true);
+assert.equal(document.getElementById('workspace-tab-note').dataset.inventoryModule,undefined);
+ctx.clearWork();
+console.log('Unsupported resource versions cannot inherit Server v1 module tabs or stale module metadata.');
+
+// Freshness uses the earliest authority or sample deadline. No polling is
+// added to the SSDB request path. Malformed and future-dated views fail closed.
+const observation={server:{expires_at:250},visibility_expires:260,observation:{observed_at:100}};
+assert.equal(ctx.observationDeadline(observation),220);
+assert.equal(ctx.freshObservation(observation,219.999),true);
+assert.equal(ctx.freshObservation(observation,220),false);
+assert.equal(ctx.freshObservation(observation,95),true);
+assert.equal(ctx.freshObservation(observation,94.999),false);
+assert.equal(ctx.freshObservation({...observation,visibility_expires:190},190),false);
+assert.equal(ctx.freshObservation({...observation,server:{expires_at:180}},180),false);
+assert.equal(ctx.freshObservation({...observation,server:{expires_at:null}},219),true);
+for(const value of [undefined,null,{}, {...observation,observation:null},{...observation,visibility_expires:null},{...observation,server:{expires_at:'250'}},{...observation,observation:{observed_at:NaN}},{...observation,observation:{observed_at:Number.MAX_SAFE_INTEGER}}])assert.equal(ctx.freshObservation(value,100),false);
+assert.equal(ctx.freshObservation(observation,Infinity),false);
+// An expired signed sample cannot remain labeled live after re-rendering.
+ctx.expiredView={...observation,resource:a,tools:[],observation:{observed_at:100}};
+vm.runInContext("workspaceData=expiredView;el('workspace-state').textContent='Signed device observation received';renderObservation('monitoring')",ctx);
+assert.equal(document.getElementById('workspace-state').textContent,'Signed device sample expired or unavailable');
+assert.match(document.getElementById('observation').children.at(-1).textContent,/No fresh signed sample/);
+vm.runInContext("clearWork()",ctx);
+console.log('Signed observation expiry display checks passed.');

@@ -1,7 +1,8 @@
 //! Single token-only enrollment claim endpoint. The native RACK owns
 //! scope, expiry, one-time spend, resource creation and generation rotation.
 use crate::native_runtime::now;
-use arcum_domain::enrollment::InstallClaim;
+use arcum_domain::enrollment::{InstallClaim, InstallReceipt};
+use arcum_infra::v1::Enrollment;
 use arcum_store::{ship_authority::enrollment::ShipEnrollmentStore, StoreError};
 use axum::{
     extract::{DefaultBodyLimit, State},
@@ -15,6 +16,17 @@ struct Gateway {
     store: ShipEnrollmentStore,
     slots: Arc<tokio::sync::Semaphore>,
 }
+impl Enrollment for Gateway {
+    type SignedClaim = InstallClaim;
+    type Receipt = InstallReceipt;
+    type Error = StoreError;
+
+    fn enroll(&self, claim: &InstallClaim) -> Result<InstallReceipt, StoreError> {
+        self.store
+            .redeem_install(claim.clone(), now().ok_or(StoreError::Denied)?)
+    }
+}
+
 pub fn router(store: ShipEnrollmentStore) -> Router {
     Router::new()
         .route("/v4/enrollment/claim", post(claim))
@@ -35,7 +47,7 @@ async fn claim(
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let result = tokio::task::spawn_blocking(move || {
         let _slot = slot;
-        s.store.redeem_install(q, now().ok_or(StoreError::Denied)?)
+        s.enroll(&q)
     })
     .await
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?

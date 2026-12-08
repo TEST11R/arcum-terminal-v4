@@ -152,5 +152,12 @@
     "document": "docs/V4-MILESTONES.md",
     "registry": "docs/reference/v4-milestones.json",
     "canonical_gates": 33
+  },
+  "infrastructure_boundary": {
+    "register": "docs/MINI-HORIZON-INTEGRATION.md",
+    "rust_crate": "arcum-infra",
+    "contract_version": 1,
+    "live_mini_horizon_qualified": false,
+    "inherited_gates": 33
   }
 }

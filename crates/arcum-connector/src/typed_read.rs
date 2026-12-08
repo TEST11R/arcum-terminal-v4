@@ -53,13 +53,13 @@ pub struct ReadResult {
     pub bytes: Vec<u8>,
     pub digest: [u8; 32],
 }
-fn unix_now() -> Result<u64, ReadError> {
+pub(crate) fn unix_now() -> Result<u64, ReadError> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|t| t.as_secs())
         .map_err(|_| ReadError::Stale)
 }
-fn root_dir(path: &Path, strict_private: bool) -> Result<File, ReadError> {
+pub(crate) fn root_dir(path: &Path, strict_private: bool) -> Result<File, ReadError> {
     if !path.is_absolute()
         || path == Path::new("/")
         || path.canonicalize().map_err(|_| ReadError::Io)? != path
@@ -83,7 +83,7 @@ fn root_dir(path: &Path, strict_private: bool) -> Result<File, ReadError> {
 /// Never re-execute a nonce, including after a crash following the durable claim.
 /// The directory is dedicated per device generation and must be kept in protected
 /// local custody across restarts and upgrades. No automatic pruning.
-fn claim_nonce(dir: &File, dispatch: &ReadDispatch) -> Result<(), ReadError> {
+pub(crate) fn claim_nonce(dir: &File, dispatch: &ReadDispatch) -> Result<(), ReadError> {
     let name = CString::new(dispatch.lease.nonce.to_string()).map_err(|_| ReadError::Denied)?;
     let fd = unsafe {
         libc::openat(
@@ -204,14 +204,34 @@ fn directory_list(root: &File, path: Option<&str>, max_entries: u32) -> Result<V
     }
     Ok(output)
 }
+fn file_identity(metadata: &Metadata) -> [u8; 32] {
+    let mut identity = b"arcum/file-identity/v1\0".to_vec();
+    for field in [
+        metadata.dev().to_be_bytes(),
+        metadata.ino().to_be_bytes(),
+        metadata.len().to_be_bytes(),
+        metadata.mtime().to_be_bytes(),
+        metadata.mtime_nsec().to_be_bytes(),
+        metadata.ctime().to_be_bytes(),
+        metadata.ctime_nsec().to_be_bytes(),
+    ] {
+        identity.extend_from_slice(&field);
+    }
+    operation_digest(&identity)
+}
+
 fn file_stat(root: &File, path: &str) -> Result<Vec<u8>, ReadError> {
     let pinned = pinned_file(root, path)?;
     let m = pinned.metadata().map_err(|_| ReadError::Io)?;
     if !m.is_file() || m.nlink() != 1 {
         return Err(ReadError::Denied);
     }
-    serde_json::to_vec(&serde_json::json!({"size_bytes":m.len(),"modified_unix_seconds":m.mtime()}))
-        .map_err(|_| ReadError::Io)
+    serde_json::to_vec(&serde_json::json!({
+        "size_bytes": m.len(),
+        "modified_unix_seconds": m.mtime(),
+        "identity": file_identity(&m),
+    }))
+    .map_err(|_| ReadError::Io)
 }
 // Compare the pinned inode and content metadata without treating read-induced
 // atime updates as a change. This is a bounded read consistency check, not a
@@ -453,10 +473,17 @@ fn remove_file(
     root: &File,
     path: &str,
     digest: &[u8; 32],
+    expected_identity: Option<&[u8; 32]>,
     expires: u64,
 ) -> Result<Vec<u8>, ReadError> {
     let (dir, name) = move_parent(root, path)?;
-    let _original = verified_private_file(&dir, &name, digest)?;
+    let original = verified_private_file(&dir, &name, digest)?;
+    if let Some(identity) = expected_identity {
+        let actual = original.metadata().map_err(|_| ReadError::Io)?;
+        if file_identity(&actual) != *identity {
+            return Err(ReadError::Stale);
+        }
+    }
     if unix_now()? >= expires {
         return Err(ReadError::Stale);
     }
@@ -568,18 +595,15 @@ pub fn execute(
         &[],
     )
 }
-/// Operation entry point: mutation is available only with a qualified exact
-/// FilesWrite tool, non-read-only authority and independent private root.
-pub fn execute_operation(
+/// Shared exact pin validation for the finite and streaming adapters. The
+/// independently sourced current authority is not taken from the dispatch.
+pub(crate) fn verify_dispatch_pin(
     dispatch: &ReadDispatch,
     lease_signature: &[u8; 64],
     dispatch_signature: &[u8; 64],
     pin: &ReadPin<'_>,
-    journal: &Path,
-    file_root: Option<&Path>,
-    write_root: Option<&Path>,
     payload: &[u8],
-) -> Result<ReadResult, ReadError> {
+) -> Result<u64, ReadError> {
     dispatch
         .operation
         .validate_payload(payload)
@@ -652,8 +676,29 @@ pub fn execute_operation(
     {
         return Err(ReadError::Denied);
     }
+    Ok(now)
+}
+
+/// Operation entry point: mutation is available only with a qualified exact
+/// FilesWrite tool, non-read-only authority and independent private root.
+pub fn execute_operation(
+    dispatch: &ReadDispatch,
+    lease_signature: &[u8; 64],
+    dispatch_signature: &[u8; 64],
+    pin: &ReadPin<'_>,
+    journal: &Path,
+    file_root: Option<&Path>,
+    write_root: Option<&Path>,
+    payload: &[u8],
+) -> Result<ReadResult, ReadError> {
+    if matches!(dispatch.operation, ReadRequest::TerminalOpen { .. }) {
+        return Err(ReadError::Unsupported);
+    }
+    verify_dispatch_pin(dispatch, lease_signature, dispatch_signature, pin, payload)?;
+    let b = &dispatch.lease.binding;
     let journal_dir = root_dir(journal, true)?;
     let root = match &dispatch.operation {
+        ReadRequest::TerminalOpen { .. } => return Err(ReadError::Unsupported),
         ReadRequest::HostFacts
         | ReadRequest::ServerMetrics
         | ReadRequest::ServerDescribe { .. }
@@ -694,6 +739,7 @@ pub fn execute_operation(
         return Err(ReadError::Stale);
     }
     let output = match &dispatch.operation {
+        ReadRequest::TerminalOpen { .. } => return Err(ReadError::Unsupported),
         ReadRequest::HostFacts => host_facts()?,
         ReadRequest::ServerMetrics => crate::server::metrics()?,
         ReadRequest::ServerDescribe { revision } => {
@@ -728,10 +774,12 @@ pub fn execute_operation(
         ReadRequest::FileRemove {
             path,
             expected_digest,
+            expected_identity,
         } => remove_file(
             root.as_ref().ok_or(ReadError::Denied)?,
             path,
             expected_digest,
+            expected_identity.as_ref(),
             dispatch
                 .lease
                 .expires_at
@@ -844,10 +892,10 @@ mod file_operation_tests {
             bounded_file(&dir, "docs/report.txt", 0, 1024).unwrap(),
             replacement
         );
-        assert!(remove_file(&dir, "docs/report.txt", &old, expires).is_err());
+        assert!(remove_file(&dir, "docs/report.txt", &old, None, expires).is_err());
         let changed = operation_digest(replacement);
-        assert!(remove_file(&dir, "docs/report.txt", &changed, 0).is_err());
-        remove_file(&dir, "docs/report.txt", &changed, expires).unwrap();
+        assert!(remove_file(&dir, "docs/report.txt", &changed, None, 0).is_err());
+        remove_file(&dir, "docs/report.txt", &changed, None, expires).unwrap();
         assert!(bounded_file(&dir, "docs/report.txt", 0, 1024).is_err());
         create_file(&dir, "docs/report.txt", data, expires).unwrap();
         create_file(&dir, "docs/large", &vec![0; 2048], expires).unwrap();
@@ -856,6 +904,7 @@ mod file_operation_tests {
             &dir,
             "docs/large",
             &operation_digest(&vec![0; 2049]),
+            None,
             expires
         )
         .is_err());
@@ -863,6 +912,17 @@ mod file_operation_tests {
         let stat: serde_json::Value =
             serde_json::from_slice(&file_stat(&dir, "docs/report.txt").unwrap()).unwrap();
         assert_eq!(stat["size_bytes"], data.len());
+        let identity: [u8; 32] = serde_json::from_value(stat["identity"].clone()).unwrap();
+        std::fs::rename(path.join("docs/report.txt"), path.join("docs/original.txt")).unwrap();
+        create_file(&dir, "docs/report.txt", data, expires).unwrap();
+        assert!(matches!(
+            remove_file(&dir, "docs/report.txt", &old, Some(&identity), expires),
+            Err(ReadError::Stale)
+        ));
+        assert_eq!(
+            bounded_file(&dir, "docs/report.txt", 0, 1024).unwrap(),
+            data
+        );
         assert_eq!(
             bounded_file(&dir, "docs/report.txt", data.len() as u64, 32).unwrap(),
             b""
@@ -892,7 +952,7 @@ mod file_operation_tests {
         move_file(&dir, "other/renamed", "docs/report.txt", expires).unwrap();
         std::fs::hard_link(path.join("docs/report.txt"), path.join("other/hard")).unwrap();
         assert!(move_file(&dir, "other/hard", "other/nope", expires).is_err());
-        assert!(remove_file(&dir, "other/hard", &old, expires).is_err());
+        assert!(remove_file(&dir, "other/hard", &old, None, expires).is_err());
         assert!(publish_file(&dir, "other/hard", replacement, Some(&old), expires).is_err());
         std::fs::remove_file(path.join("other/hard")).unwrap();
         std::fs::remove_file(path.join("other/existing")).unwrap();
@@ -900,9 +960,9 @@ mod file_operation_tests {
         symlink("docs/report.txt", path.join("link")).unwrap();
         assert!(bounded_file(&dir, "link", 0, 10).is_err());
         assert!(move_file(&dir, "link", "renamed-link", expires).is_err());
-        assert!(remove_file(&dir, "link", &old, expires).is_err());
+        assert!(remove_file(&dir, "link", &old, None, expires).is_err());
         assert!(publish_file(&dir, "link", replacement, Some(&old), expires).is_err());
-        assert!(remove_file(&dir, "docs", &old, expires).is_err());
+        assert!(remove_file(&dir, "docs", &old, None, expires).is_err());
         assert!(move_file(&dir, "docs", "renamed-dir", expires).is_err());
         assert!(create_directory(&dir, "link/child", expires).is_err());
         assert!(create_directory(&dir, "late", 0).is_err());
@@ -912,11 +972,12 @@ mod file_operation_tests {
             v["entries"],
             serde_json::json!([{"name":"docs","kind":"directory"},{"name":"link","kind":"symlink"}])
         );
+        assert_eq!(bounded_file(&dir, "docs/original.txt", 0, 1024).unwrap(), data);
         let v: serde_json::Value =
             serde_json::from_slice(&directory_list(&dir, Some("docs"), 32).unwrap()).unwrap();
         assert_eq!(
             v["entries"],
-            serde_json::json!([{"name":"report.txt","kind":"file"}])
+            serde_json::json!([{"name":"original.txt","kind":"file"},{"name":"report.txt","kind":"file"}])
         );
     }
 }
