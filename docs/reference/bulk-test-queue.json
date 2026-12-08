@@ -1075,6 +1075,18 @@
       "result": "Fresh disposable native write still returned HTTP 503. The failed candidate did not identify the underlying native rejection, so original validation was restored.",
       "log": "/workspace/scratch/terminal-native-write-pinned-reply.log",
       "log_sha256": "fd2c68bb548676cd81a9a2b0190b667cf6482cb5990c19d018d739b5708b5507"
+    },
+    {
+      "ids": [
+        "T4-U01"
+      ],
+      "source_revision": "00bb235f8d266393d2710e7743679281d1383bc9",
+      "scope": "Disposable local native write rerun with a separately built pinned SSDB engine instrumented only to log typed local rejections. Stock engine bytes and source restored. Diagnostic binary not published or deployed.",
+      "exit": 101,
+      "result": "The engine reported Rate on the post-write path. Terminal returned 503. The case requires coordination of the caller proof budget across Bridge and independent attestor processes. No server limits or signed confirmation gates were changed.",
+      "log": "/workspace/scratch/terminal-engine-diagnostic-write.log",
+      "log_sha256": "61054e1e2554d7b9e0e6d653ae16a284116074889996a84870aa654b85043550",
+      "engine_log_sha256": "6c985cd198757665dff5f1939392c4b458c0e640ec957b580b1c3df3a37ae08b"
     }
   ],
   "local_environment": {
