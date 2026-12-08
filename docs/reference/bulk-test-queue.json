@@ -951,6 +951,31 @@
       "exit": 0,
       "log": "/workspace/scratch/arcum-terminal-v4-unified-baseline-build.log",
       "log_sha256": "1c6a52fb7fbbb2dc7bcbb27fe66bc02b081ecc0cb6ebdf4d66423a990dd25dee"
+    },
+    {
+      "ids": [
+        "T4-U01"
+      ],
+      "scope": "Disposable localhost native release bootstrap and restart only; no VPS or remote effect acceptance",
+      "source_revision": "8be498d1a942c0aa44614a9036ef32f3b99b644e",
+      "command": [
+        "python3",
+        "tests/native_release_smoke.py",
+        "--bundle",
+        "BUNDLE",
+        "--key",
+        "TRUSTED_PUBLIC_KEY",
+        "--version",
+        "4.2.0",
+        "--source-revision",
+        "8be498d1a942c0aa44614a9036ef32f3b99b644e",
+        "--fixture-parent",
+        "PROTECTED_PRIVATE_DIRECTORY"
+      ],
+      "exit": 0,
+      "result": "Real signed bundle staged, state binding verified, two healthy Bridge restarts, deliberate mismatches rejected. First attempt refused the /tmp directory chain and used a protected home directory on retry.",
+      "log": "/workspace/scratch/unified-native-release-smoke-retry.log",
+      "log_sha256": "7972c961526a58102b6596c0611faea8b3384afe20f0a39213c335e2d35b6174"
     }
   ],
   "local_environment": {
