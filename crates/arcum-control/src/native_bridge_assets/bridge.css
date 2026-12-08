@@ -28,4 +28,4 @@
 
 .fm-entry[aria-current=true]{outline:1px solid #4af2df;background:#143654;}
 
-.fm-copy-dialog{width:min(450px,calc(100% - 24px));background:#111d44;color:#bcf4ff;border:1px solid #355da1;border-radius:10px;padding:20px}.fm-copy-dialog::backdrop{background:#070c21bb}.fm-copy-dialog label{display:grid;gap:5px}.fm-copy-dialog select{background:#0b1735;color:#bcf4ff;border:1px solid #355da1;border-radius:6px;padding:10px}.fm-copy-dialog h3{margin-top:0}
+.fm-copy-dialog{width:min(450px,calc(100% - 24px));background:#111d44;color:#bcf4ff;border:1px solid #355da1;border-radius:10px;padding:20px}.fm-copy-dialog::backdrop{background:#070c21bb}.fm-copy-dialog label{display:grid;gap:5px}.fm-copy-dialog label[hidden]{display:none}.fm-copy-dialog select{background:#0b1735;color:#bcf4ff;border:1px solid #355da1;border-radius:6px;padding:10px}.fm-copy-dialog h3{margin-top:0}

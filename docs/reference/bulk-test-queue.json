@@ -250,6 +250,13 @@
       "requires": "Two enrolled resources with exact stat/read/create/remove grants",
       "work": "Qualify same-Ship cross-resource move: require signed source identity, retain source on failed or uncertain create, refuse replaced source, report partial success, verify returned native jobs, reject stale grants and manual replay without overwriting destination",
       "source_revision": "b2550dbf22c2c420748b681bd0d6e377b2e33a86"
+    },
+    {
+      "id": "T4-G07",
+      "status": "pending",
+      "environment": "isolated Chromium Bridge fixture",
+      "requires": "T4-G06 native move fixture or an isolated real browser UI fixture with explicit scripted HTTP response cases",
+      "work": "Verify move toolbar and file context actions require source scopes, explain the source removal, send exact grants, distinguish confirmed move and partial copy, refresh source listing once, and never replay a timeout"
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",

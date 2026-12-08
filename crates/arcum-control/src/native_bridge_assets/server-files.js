@@ -53,9 +53,11 @@
     const move=button('Rename / move',()=>moveSelected());
     const edit=button('Edit text',()=>changeSelected(false)),remove=button('Delete file',()=>changeSelected(true));
     const download=button('Download',()=>{if(!selected)return;readFile(selected,true);});
-    const copy=button('Copy to resource',()=>openCopy(selected));
-    copy.hidden=destinations.length===0;
-    bar.append(up,reload,newDir,newFile,pick,move,edit,remove,download,copy,upload);
+    const copy=button('Copy to resource',()=>openTransfer(selected,'copy'));
+    const moveResource=button('Move to resource',()=>openTransfer(selected,'move'));
+    const canMove=()=>toolFor(view,'FileRead')&&toolFor(view,'FileStat')&&toolFor(view,'FileRemove');
+    copy.hidden=moveResource.hidden=destinations.length===0;
+    bar.append(up,reload,newDir,newFile,pick,move,edit,remove,download,copy,moveResource,upload);
     host.append(title,bar,crumb,message,list,preview);
     function update(){
       up.disabled=busy||!path;reload.disabled=busy||!toolFor(view,'DirectoryList');
@@ -65,6 +67,7 @@
       remove.disabled=busy||!selected||selectedBytes===null||!toolFor(view,'FileRemove')||!toolFor(view,'DirectoryList');
       download.disabled=busy||!selected||!toolFor(view,'FileRead')||!toolFor(view,'FileStat');
       copy.disabled=busy||!selected||!toolFor(view,'FileRead');
+      moveResource.disabled=busy||!selected||!canMove();
     }
     async function fileFetch(url, options){
       const deadline=new AbortController();
@@ -92,7 +95,7 @@
       for(const e of data.entries){if(!e||!['directory','file','symlink','other'].includes(e.kind))throw Error('Invalid directory entry');const p=join(path,e.name);const row=make('button',undefined,'fm-entry');row.type='button';
         row.append(make('span',e.kind==='directory'?'▣':e.kind==='file'?'▤':'↗','fm-icon'),make('span',e.name),make('span',e.kind,'meta'));
         if(e.kind==='file'&&destinations.length&&toolFor(view,'FileRead')){
-          row.addEventListener('contextmenu',event=>{event.preventDefault();openCopy(p);});
+          row.addEventListener('contextmenu',event=>{event.preventDefault();openTransfer(p);});
         }
         row.disabled=!['directory','file'].includes(e.kind);row.addEventListener('click',()=>{if(busy)return;if(e.kind==='directory')load(p);else{selected=p;selectedBytes=null;selectedText=null;preview.replaceChildren();for(const r of list.children)r.removeAttribute('aria-current');row.setAttribute('aria-current','true');update();readFile(p,false);}});list.append(row);}
       if(!data.entries.length)list.append(make('p','This directory is empty.','meta'));
@@ -129,13 +132,22 @@
     }
     async function submitCreate(p,bytes){if(bytes.length>2048)throw Error('New files are limited to 2 KiB.');const hash=await digest(bytes);if(!active)return;await request('FileCreate',{operation:'file_create',path:p,length:bytes.length,content_digest:hash},bytes);}
     async function createBytes(p,bytes){return run(async seq=>{await submitCreate(p,bytes);await mutationDone(seq,'File created.');});}
-    function openCopy(sourcePath){
+    function openTransfer(sourcePath,initialMode){
       const read=toolFor(view,'FileRead');
       if(!active||busy||!sourcePath||!read||!destinations.length)return;
       const dialog=make('dialog',undefined,'fm-copy-dialog');
-      const heading=make('h3','Copy file');
-      dialog.setAttribute('aria-label','Copy file');
+      const heading=make('h3',initialMode==='move'?'Move file':initialMode==='copy'?'Copy file':'Transfer file');
+      dialog.setAttribute('aria-label',heading.textContent);
       const form=make('form',undefined,'fm-create');
+      const actionLabel=make('label','Action');
+      const action=make('select');
+      for(const [value,label] of [['copy','Copy file'],['move','Move file']]){
+        if(value==='move'&&!canMove())continue;
+        const option=make('option',label);option.value=value;action.append(option);
+      }
+      action.value=initialMode??'copy';
+      actionLabel.hidden=Boolean(initialMode);
+      actionLabel.append(action);
       const targetLabel=make('label','Destination resource');
       const target=make('select');target.required=true;
       const placeholder=make('option','Choose a resource');placeholder.value='';target.append(placeholder);
@@ -146,13 +158,16 @@
       const pathLabel=make('label','Destination path');
       const destinationPath=make('input');destinationPath.required=true;destinationPath.maxLength=1024;
       destinationPath.value=sourcePath;pathLabel.append(destinationPath);
-      const submit=make('button','Copy file');submit.type='submit';
+      const submit=make('button',action.value==='move'?'Move file':'Copy file');submit.type='submit';
+      const impact=make('p','');
+      const updateAction=()=>{const moving=action.value==='move';submit.textContent=moving?'Move file':'Copy file';impact.textContent=moving?'The source file will be removed after the destination copy is confirmed.':'';};
+      action.addEventListener('change',updateAction);updateAction();
       const cancel=make('button','Cancel');cancel.type='button';
       const copyStatus=make('p','', 'fm-status');copyStatus.setAttribute('role','status');
       cancel.addEventListener('click',()=>dialog.close());
       dialog.addEventListener('close',()=>dialog.remove(),{once:true});
       dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
-      form.append(make('p',sourcePath+' · up to 2 KiB'),targetLabel,pathLabel,submit,cancel,copyStatus);
+      form.append(make('p',sourcePath+' · up to 2 KiB'),actionLabel,targetLabel,pathLabel,impact,submit,cancel,copyStatus);
       dialog.append(heading,form);preview.append(dialog);
       form.addEventListener('submit',event=>{
         event.preventDefault();
@@ -162,24 +177,40 @@
         catch(error){copyStatus.textContent=error.message;return;}
         const resource=destinations.find(item=>item.id===target.value);
         if(!resource)return;
+        const moving=action.value==='move';
+        const stat=moving&&toolFor(view,'FileStat'),removeTool=moving&&toolFor(view,'FileRemove');
+        if(moving&&(!stat||!removeTool))return;
         run(async seq=>{
-          submit.disabled=cancel.disabled=target.disabled=destinationPath.disabled=true;
+          submit.disabled=cancel.disabled=action.disabled=target.disabled=destinationPath.disabled=true;
           copyStatus.textContent='Checking destination access…';
           try{
             const destinationView=await fileFetch('/v4/ship/workspace?'+new URLSearchParams({grant:visibility,resource:resource.id}));
             if(!active||seq!==serial)return;
             const write=destinationView.resource?.id===resource.id&&destinationView.file_manager&&toolFor(destinationView,'FileCreate');
             if(!write)throw Error('File creation is unavailable on the selected resource.');
-            copyStatus.textContent='Copying…';
-            const result=await post('/v4/ship/files/copy',{
+            copyStatus.textContent=moving?'Moving…':'Copying…';
+            const request={
               source:{resource:view.resource.id,visibility,tool:read.id,grant:read.grants[0],path:sourcePath},
               destination:{resource:resource.id,visibility,tool:write.id,grant:write.grants[0],path:destination},
-            });
+            };
+            if(moving){
+              request.stat={tool:stat.id,grant:stat.grants[0]};
+              request.remove={tool:removeTool.id,grant:removeTool.grants[0]};
+            }
+            const result=await post(moving?'/v4/ship/files/move':'/v4/ship/files/copy',request);
             if(!active||seq!==serial)return;
-            if(!Number.isInteger(result.copied_bytes)||result.copied_bytes<0||result.copied_bytes>2048)throw Error('Copy outcome could not be confirmed. Check the destination.');
-            dialog.close();message.textContent='Copied to '+resource.name+'.';
-          }catch(error){if(active&&seq===serial){copyStatus.textContent=error.message;message.textContent='Copy did not return success.';}}
-          finally{submit.disabled=cancel.disabled=target.disabled=destinationPath.disabled=false;}
+            if(!Number.isInteger(result.copied_bytes)||result.copied_bytes<0||result.copied_bytes>2048)throw Error('Transfer outcome could not be confirmed. Check both resources.');
+            dialog.close();
+            if(moving){
+              const notice=result.source_removal==='confirmed'
+                ?'Moved to '+resource.name+'.'
+                :'Copied to '+resource.name+'. Source removal is unconfirmed. Check both resources before trying again.';
+              await mutationDone(seq,notice);
+            }else{
+              message.textContent='Copied to '+resource.name+'.';
+            }
+          }catch(error){if(active&&seq===serial){copyStatus.textContent=error.message;message.textContent='Transfer did not return success.';}}
+          finally{submit.disabled=cancel.disabled=action.disabled=target.disabled=destinationPath.disabled=false;}
         });
       });
       dialog.showModal();
