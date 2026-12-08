@@ -28,6 +28,14 @@ fn observation_is_current(observed_at: u64, as_of: u64) -> bool {
         && as_of.saturating_sub(observed_at) <= MAX_OBSERVATION_AGE
 }
 
+fn observation_advances(old: &Observation, next: &Observation) -> bool {
+    old.ship == next.ship
+        && (next.generation > old.generation
+            || (next.generation == old.generation
+                && next.connector == old.connector
+                && next.observed_at > old.observed_at))
+}
+
 #[derive(Clone, Serialize)]
 pub struct Sample {
     pub observed_at: u64,
@@ -66,9 +74,10 @@ impl Hub {
         // Cheap rejection of repeated samples before touching the native RACK.
         {
             let rows = self.rows.lock().map_err(|_| StoreError::Conflict)?;
-            if rows.get(&o.resource).is_some_and(|(old, _)| {
-                old.generation == o.generation && o.observed_at <= old.observed_at
-            }) {
+            if rows
+                .get(&o.resource)
+                .is_some_and(|(old, _)| !observation_advances(old, &o))
+            {
                 return Err(StoreError::Conflict);
             }
         }
@@ -89,6 +98,12 @@ impl Hub {
             return Err(StoreError::Denied);
         }
         rows.retain(|_, (v, _)| observation_is_current(v.observed_at, completed_at));
+        if rows
+            .get(&o.resource)
+            .is_some_and(|(old, _)| !observation_advances(old, &o))
+        {
+            return Err(StoreError::Conflict);
+        }
         if rows.len() >= 128 && !rows.contains_key(&o.resource) {
             return Err(StoreError::Limit);
         }
@@ -223,6 +238,16 @@ mod tests {
         };
         // This projection test seeds the verified cache directly. Acceptance
         // of a signed sample itself is still enforced by the native store.
+        let mut later = observation.clone();
+        later.observed_at += 1;
+        assert!(observation_advances(&observation, &later));
+        assert!(!observation_advances(&later, &observation));
+        assert!(!observation_advances(&later, &later));
+        let mut rotated = observation.clone();
+        rotated.generation += 1;
+        rotated.connector = Uuid::from_u128(5);
+        assert!(observation_advances(&later, &rotated));
+        assert!(!observation_advances(&rotated, &later));
         let rows = Mutex::new(HashMap::from([(
             observation.resource,
             (observation, Some(50.0)),

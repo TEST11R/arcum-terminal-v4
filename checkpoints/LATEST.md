@@ -123,3 +123,5 @@ The File Manager copy candidate reuses the native signed operation pipeline to r
 File Manager now opens a destination picker for cross-resource copy from the toolbar or a file row context click. Browser qualification remains queued.
 
 Parallel observation freshness candidate: shared age and clock-skew validation at ingress, publication after native verification, eviction and projection; CPU delta never crosses Ship identity. Regression T4-P01 queued; actual native delayed-verification and full suite remain pending. No new acceptance gate or deployment.
+
+Signed telemetry publication compares generation and timestamp again while holding the cache lock. A slower native authority lookup can no longer replace a newer published sample. Qualification remains queued.
