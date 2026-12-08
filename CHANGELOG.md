@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a native cross-resource move candidate with conditional source removal after verified destination creation.
+
 - Add a signed file identity condition for native removal.
 
 - Return both native job IDs when a cross-resource copy succeeds.

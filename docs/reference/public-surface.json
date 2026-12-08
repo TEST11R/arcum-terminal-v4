@@ -536,6 +536,7 @@
       "browser_reopen_refreshes_workspace": true,
       "route": "POST /v4/ship/files",
       "copy_candidate": {"route":"POST /v4/ship/files/copy","scope":"two distinct resources in the same Ship","maximum_bytes":2048,"destination":"create only","response":["copied_bytes","source_job","destination_job"],"browser_action":true},
+      "move_candidate": {"route":"POST /v4/ship/files/move","scope":"two distinct resources in the same Ship","maximum_bytes":2048,"source_removal":["confirmed","unconfirmed"],"browser_action":false},
       "asset": "GET /v4/server-files.js",
       "file_identity": {"stat_response":"identity","remove_request":"optional signed expected_identity"},
       "workspace_field": "file_manager: bool; true only with qualified runtime and candidate tools",

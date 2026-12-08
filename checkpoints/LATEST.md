@@ -129,3 +129,5 @@ Signed telemetry publication compares generation and timestamp again while holdi
 Successful cross-resource copies return both native job IDs for operation-history correlation. Native qualification is queued.
 
 The connector now supports signed, identity-conditional removal as a prerequisite for cross-resource moves. The workflow and native qualification remain pending.
+
+The cross-resource move HTTP candidate composes signed stat, read, create and identity-conditional removal. Browser wiring and native qualification remain pending.

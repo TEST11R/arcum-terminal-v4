@@ -155,6 +155,10 @@ impl NativeBridge {
                 "/v4/ship/files/copy",
                 post(copy_file).layer(axum::extract::DefaultBodyLimit::max(8192)),
             )
+            .route(
+                "/v4/ship/files/move",
+                post(move_resource_file).layer(axum::extract::DefaultBodyLimit::max(8192)),
+            )
             .route("/v4/ship/bootstrap", get(bootstrap))
             .route("/v4/ship/grants", get(grants))
             .route(
@@ -774,42 +778,106 @@ struct CopyEndpoint {
     path: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileGrant {
+    tool: Uuid,
+    grant: Uuid,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MoveFileBody {
+    source: CopyEndpoint,
+    destination: CopyEndpoint,
+    stat: FileGrant,
+    remove: FileGrant,
+}
+
+#[derive(Deserialize)]
+struct MoveSourceStat {
+    identity: [u8; 32],
+    size_bytes: u64,
+}
+
+impl CopyEndpoint {
+    fn request(&self, operation: ReadRequest, payload: Vec<u8>) -> FileBody {
+        FileBody {
+            resource: self.resource,
+            visibility: self.visibility,
+            tool: self.tool,
+            grant: self.grant,
+            operation,
+            payload,
+        }
+    }
+
+    fn request_with_grant(&self, grant: FileGrant, operation: ReadRequest) -> FileBody {
+        let mut request = self.request(operation, Vec::new());
+        request.tool = grant.tool;
+        request.grant = grant.grant;
+        request
+    }
+}
+
 async fn copy_file(
     State(bridge): State<Arc<NativeBridge>>,
     auth: Option<Extension<VerifiedAccount>>,
     headers: HeaderMap,
     Json(request): Json<CopyFileBody>,
 ) -> Result<Response, StatusCode> {
-    let account = account(auth)?;
+    transfer_file(bridge, account(auth)?, headers, request, None).await
+}
+
+async fn move_resource_file(
+    State(bridge): State<Arc<NativeBridge>>,
+    auth: Option<Extension<VerifiedAccount>>,
+    headers: HeaderMap,
+    Json(request): Json<MoveFileBody>,
+) -> Result<Response, StatusCode> {
+    transfer_file(
+        bridge,
+        account(auth)?,
+        headers,
+        CopyFileBody {
+            source: request.source,
+            destination: request.destination,
+        },
+        Some((request.stat, request.remove)),
+    )
+    .await
+}
+
+async fn transfer_file(
+    bridge: Arc<NativeBridge>,
+    account: VerifiedAccount,
+    headers: HeaderMap,
+    request: CopyFileBody,
+    move_grants: Option<(FileGrant, FileGrant)>,
+) -> Result<Response, StatusCode> {
     let permit = admit_file_worker(&bridge, &headers)?;
     if request.source.resource == request.destination.resource {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let (copied, source_job, destination_job) = tokio::task::spawn_blocking(move || {
+    let response = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let source = FileBody {
-            resource: request.source.resource,
-            visibility: request.source.visibility,
-            tool: request.source.tool,
-            grant: request.source.grant,
-            operation: ReadRequest::FileRead {
-                path: request.source.path,
+        let source = request.source.request(
+            ReadRequest::FileRead {
+                path: request.source.path.clone(),
                 offset: 0,
                 length: MAX_FILE_CREATE + 1,
             },
-            payload: Vec::new(),
-        };
-        let create = |payload: Vec<u8>| FileBody {
-            resource: request.destination.resource,
-            visibility: request.destination.visibility,
-            tool: request.destination.tool,
-            grant: request.destination.grant,
-            operation: ReadRequest::FileCreate {
-                path: request.destination.path.clone(),
-                length: payload.len() as u32,
-                content_digest: operation_digest(&payload),
-            },
-            payload,
+            Vec::new(),
+        );
+        let create = |payload: Vec<u8>| {
+            request.destination.request(
+                ReadRequest::FileCreate {
+                    path: request.destination.path.clone(),
+                    length: payload.len() as u32,
+                    content_digest: operation_digest(&payload),
+                },
+                payload,
+            )
         };
         let empty = create(Vec::new());
         for request in [&source, &empty] {
@@ -823,9 +891,59 @@ async fn copy_file(
         if source_before.context != destination_before.context {
             return Err(StatusCode::CONFLICT);
         }
+
+        let removal = if let Some((stat_grant, remove_grant)) = move_grants {
+            let stat = request.source.request_with_grant(
+                stat_grant,
+                ReadRequest::FileStat {
+                    path: request.source.path.clone(),
+                },
+            );
+            let stat_before = authorize_file(&bridge, account, &stat, StatusCode::FORBIDDEN)?;
+            if stat_before.context != source_before.context
+                || stat_before.device != source_before.device
+                || stat_before.workspace.resource != source_before.workspace.resource
+            {
+                return Err(StatusCode::CONFLICT);
+            }
+            let stat = run_file(&bridge, account, &stat, &stat_before)?;
+            let snapshot: MoveSourceStat =
+                serde_json::from_slice(&stat.bytes).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            if snapshot.identity == [0; 32] {
+                return Err(StatusCode::SERVICE_UNAVAILABLE);
+            }
+            if snapshot.size_bytes > u64::from(MAX_FILE_CREATE) {
+                return Err(StatusCode::PAYLOAD_TOO_LARGE);
+            }
+            let remove = request.source.request_with_grant(
+                remove_grant,
+                ReadRequest::FileRemove {
+                    path: request.source.path.clone(),
+                    expected_digest: operation_digest(&[]),
+                    expected_identity: Some(snapshot.identity),
+                },
+            );
+            let remove_before = authorize_file(&bridge, account, &remove, StatusCode::FORBIDDEN)?;
+            if remove_before.context != source_before.context
+                || remove_before.device != source_before.device
+                || remove_before.workspace.resource != source_before.workspace.resource
+            {
+                return Err(StatusCode::CONFLICT);
+            }
+            Some((remove, remove_before, snapshot))
+        } else {
+            None
+        };
+
         let read = run_file(&bridge, account, &source, &source_before)?;
         if read.bytes.len() > MAX_FILE_CREATE as usize {
             return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        }
+        if removal
+            .as_ref()
+            .is_some_and(|(_, _, snapshot)| snapshot.size_bytes != read.bytes.len() as u64)
+        {
+            return Err(StatusCode::CONFLICT);
         }
         let destination = create(read.bytes);
         let destination_current =
@@ -834,13 +952,41 @@ async fn copy_file(
             return Err(StatusCode::CONFLICT);
         }
         let written = run_file(&bridge, account, &destination, &destination_current)?;
-        Ok::<_, StatusCode>((destination.payload.len(), read.job, written.job))
+        let mut response = serde_json::json!({
+            "copied_bytes": destination.payload.len(),
+            "source_job": read.job,
+            "destination_job": written.job,
+        });
+        if let Some((mut removal, original, snapshot)) = removal {
+            removal.operation = ReadRequest::FileRemove {
+                path: request.source.path,
+                expected_digest: operation_digest(&destination.payload),
+                expected_identity: Some(snapshot.identity),
+            };
+            let current = authorize_file(&bridge, account, &removal, StatusCode::FORBIDDEN);
+            let removed = current
+                .ok()
+                .filter(|current| original.matches(current))
+                .and_then(|current| run_file(&bridge, account, &removal, &current).ok());
+            let destination_after =
+                authorize_file(&bridge, account, &destination, StatusCode::CONFLICT)?;
+            if !destination_current.matches(&destination_after) {
+                return Err(StatusCode::CONFLICT);
+            }
+            response["source_removal"] = serde_json::json!(if removed.is_some() {
+                "confirmed"
+            } else {
+                "unconfirmed"
+            });
+            if let Some(completed) = removed {
+                response["removal_job"] = serde_json::json!(completed.job);
+            }
+        }
+        Ok::<_, StatusCode>(response)
     })
     .await
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
-    Ok(private(
-        serde_json::json!({"copied_bytes":copied,"source_job":source_job,"destination_job":destination_job}),
-    ))
+    Ok(private(response))
 }
 
 #[cfg(test)]

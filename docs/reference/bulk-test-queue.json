@@ -242,6 +242,13 @@
         "typed_read"
       ],
       "source_revision": "6a9bbaacaa91d92b61df6168ebfb04047aaa278c"
+    },
+    {
+      "id": "T4-G06",
+      "status": "pending",
+      "environment": "isolated native Bridge fixture",
+      "requires": "Two enrolled resources with exact stat/read/create/remove grants",
+      "work": "Qualify same-Ship cross-resource move: require signed source identity, retain source on failed or uncertain create, refuse replaced source, report partial success, verify returned native jobs, reject stale grants and manual replay without overwriting destination"
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",
