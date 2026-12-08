@@ -34,6 +34,9 @@ const PROOF_BURST_WINDOW: Duration = Duration::from_millis(1_100);
 const PROOF_LIVE_WINDOW: Duration = Duration::from_millis(5_200);
 const PROOF_WAIT: Duration = Duration::from_secs(6);
 
+#[cfg(target_os = "linux")]
+mod shared_pacing;
+
 type Wake = Mutex<Vec<Instant>>;
 type Caller = ([u8; 16], [u8; 16]);
 type WakeRegistry = std::collections::HashMap<Caller, Arc<Wake>>;
@@ -56,7 +59,9 @@ fn wake_for(
     registry.retain(|_, wake| {
         Arc::strong_count(wake) > 1
             || wake.lock().map_or(true, |calls| {
-                calls.iter().any(|at| now.saturating_duration_since(*at) < window)
+                calls
+                    .iter()
+                    .any(|at| now.saturating_duration_since(*at) < window)
             })
     });
     if registry.len() >= MAX_PACED_CALLERS {
@@ -94,14 +99,21 @@ fn proof_budget_survives_reader_drop_and_expires_only_after_window() {
     let _other = wake_for(&mut registry, other, now).unwrap();
     let reopened = wake_for(&mut registry, caller, now).unwrap();
     assert_eq!(reopened.lock().unwrap().len(), PROOF_LIVE);
-    assert_eq!(proof_delay(&reopened.lock().unwrap(), now), PROOF_LIVE_WINDOW);
+    assert_eq!(
+        proof_delay(&reopened.lock().unwrap(), now),
+        PROOF_LIVE_WINDOW
+    );
     drop(reopened);
 
     let later = now + Duration::from_millis(u64::from(crate::schema::WAKE_WINDOW_MS));
     let _third = wake_for(&mut registry, ([1; 16], [4; 16]), later).unwrap();
     assert!(!registry.contains_key(&caller));
     assert!(registry.contains_key(&other));
-    assert!(wake_for(&mut registry, caller, later).unwrap().lock().unwrap().is_empty());
+    assert!(wake_for(&mut registry, caller, later)
+        .unwrap()
+        .lock()
+        .unwrap()
+        .is_empty());
 }
 
 #[cfg(test)]
@@ -113,7 +125,10 @@ fn proof_budget_registry_capacity_does_not_evict_active_callers() {
     for i in 0..MAX_PACED_CALLERS {
         readers.push(wake_for(&mut registry, ([9; 16], (i as u128).to_be_bytes()), now).unwrap());
     }
-    assert!(matches!(wake_for(&mut registry, ([8; 16], [7; 16]), now), Err(StoreError::Limit)));
+    assert!(matches!(
+        wake_for(&mut registry, ([8; 16], [7; 16]), now),
+        Err(StoreError::Limit)
+    ));
     assert_eq!(registry.len(), MAX_PACED_CALLERS);
     drop(readers.pop());
     assert!(wake_for(&mut registry, ([8; 16], [7; 16]), now).is_ok());
@@ -150,6 +165,8 @@ pub struct ShipAuthorityReader {
     scope: ScopeKey,
     session: Arc<Session>,
     wake: Arc<Wake>,
+    #[cfg(target_os = "linux")]
+    shared_pacing: Option<std::path::PathBuf>,
 }
 struct MemberRow {
     row: u64,
@@ -208,9 +225,15 @@ impl ShipAuthorityReader {
             scope,
             session: Arc::new(session),
             wake: shared_wake(&endpoint)?,
+            #[cfg(target_os = "linux")]
+            shared_pacing: shared_pacing::configured((endpoint.reception, endpoint.principal))?,
         })
     }
     fn admit(&self) -> Result<(), StoreError> {
+        #[cfg(target_os = "linux")]
+        if let Some(path) = &self.shared_pacing {
+            return shared_pacing::admit(path);
+        }
         let deadline = Instant::now() + PROOF_WAIT;
         let wake_window = Duration::from_millis(u64::from(crate::schema::WAKE_WINDOW_MS));
         loop {

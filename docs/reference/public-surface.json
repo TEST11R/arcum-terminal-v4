@@ -732,5 +732,13 @@
   "file_manager_mutation_recovery": {
     "uncertain_response": "invalidate listing and form; explicit successful listing required before further writes",
     "automatic_retry": false
+  },
+  "native_shared_pacing_candidate": {
+    "platform": "linux",
+    "environment": "ARCUM_SSDB_PACING_DIR",
+    "scope": "same host, same trusted UID, canonical private directory, exact reception and principal",
+    "default": "process_local",
+    "authority_changed": false,
+    "live_deployed": false
   }
 }

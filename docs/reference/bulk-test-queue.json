@@ -381,6 +381,27 @@
       "status": "pending",
       "environment": "local sandbox and two provisioned VPSs",
       "work": "Qualify the combined source with Bridge on srv22073 and destination on srv22075. Preserve canonical ANP and ZERO gates and verify the embedded runtime path before claiming remote execution."
+    },
+    {
+      "id": "T4-PACE-SHARED-01",
+      "status": "pending",
+      "work": "Qualify process-shared SSDB client pacing for Bridge and independent attestor, including shared caller limits, child restart, invalid ledger, time bounds and actual native HTTP write receipt.",
+      "requires": "Same host and trusted same-UID private local pacing directory supplied to both processes through ARCUM_SSDB_PACING_DIR; distinct-UID custody and cross-host budget coordination not provided by this candidate.",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-connector",
+        "--features",
+        "live",
+        "--test",
+        "native_file_fast_browser_flow",
+        "native_disposable_file_write_http_flow",
+        "--",
+        "--exact",
+        "--nocapture"
+      ]
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",
