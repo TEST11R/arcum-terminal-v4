@@ -14,26 +14,30 @@ use axum::{
 };
 use serde::Serialize;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     sync::{Arc, Mutex},
 };
 use uuid::Uuid;
 
-const MAX_OBSERVATION_AGE: u64 = 120;
-const MAX_CLOCK_SKEW: u64 = 5;
+mod cache;
+use cache::{Cache, CacheError, Stamp};
 
-fn observation_is_current(observed_at: u64, as_of: u64) -> bool {
-    observed_at != 0
-        && observed_at <= as_of.saturating_add(MAX_CLOCK_SKEW)
-        && as_of.saturating_sub(observed_at) <= MAX_OBSERVATION_AGE
+fn stamp(o: &Observation) -> Stamp {
+    Stamp {
+        ship: o.ship.as_u128(),
+        resource: o.resource.as_u128(),
+        connector: o.connector.as_u128(),
+        generation: o.generation,
+        observed_at: o.observed_at,
+    }
 }
 
-fn observation_advances(old: &Observation, next: &Observation) -> bool {
-    old.ship == next.ship
-        && (next.generation > old.generation
-            || (next.generation == old.generation
-                && next.connector == old.connector
-                && next.observed_at > old.observed_at))
+fn cache_error(error: CacheError) -> StoreError {
+    match error {
+        CacheError::Stale => StoreError::Denied,
+        CacheError::Conflict => StoreError::Conflict,
+        CacheError::Limit => StoreError::Limit,
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -49,7 +53,7 @@ pub struct Hub {
     registry: ShipRuntimeRegistry,
     master: Uuid,
     types: HashSet<ResourceType>,
-    rows: Mutex<HashMap<Uuid, (Observation, Option<f64>)>>,
+    rows: Mutex<Cache<(Observation, Option<f64>)>>,
     slot: Arc<tokio::sync::Semaphore>,
 }
 impl Hub {
@@ -62,25 +66,21 @@ impl Hub {
             registry,
             master,
             types,
-            rows: Mutex::new(HashMap::new()),
+            rows: Mutex::new(Cache::new()),
             slot: Arc::new(tokio::sync::Semaphore::new(1)),
         })
     }
     fn accept(&self, o: Observation) -> Result<(), StoreError> {
         let n = now().ok_or(StoreError::Denied)?;
-        if o.signing_bytes().is_none() || !observation_is_current(o.observed_at, n) {
+        if o.signing_bytes().is_none() || !cache::is_current(o.observed_at, n) {
             return Err(StoreError::Denied);
         }
-        // Cheap rejection of repeated samples before touching the native RACK.
-        {
-            let rows = self.rows.lock().map_err(|_| StoreError::Conflict)?;
-            if rows
-                .get(&o.resource)
-                .is_some_and(|(old, _)| !observation_advances(old, &o))
-            {
-                return Err(StoreError::Conflict);
-            }
-        }
+        let next = stamp(&o);
+        self.rows
+            .lock()
+            .map_err(|_| StoreError::Conflict)?
+            .check(next, n)
+            .map_err(cache_error)?;
         let rel = HashSet::new();
         let catalog = Catalog {
             types: &self.types,
@@ -94,43 +94,27 @@ impl Hub {
         // fresh sample to expire. Re-evaluate under the cache lock at publish.
         let mut rows = self.rows.lock().map_err(|_| StoreError::Conflict)?;
         let completed_at = now().ok_or(StoreError::Denied)?;
-        if !observation_is_current(o.observed_at, completed_at) {
-            return Err(StoreError::Denied);
-        }
-        rows.retain(|_, (v, _)| observation_is_current(v.observed_at, completed_at));
-        if rows
-            .get(&o.resource)
-            .is_some_and(|(old, _)| !observation_advances(old, &o))
-        {
-            return Err(StoreError::Conflict);
-        }
-        if rows.len() >= 128 && !rows.contains_key(&o.resource) {
-            return Err(StoreError::Limit);
-        }
-        let cpu = rows.get(&o.resource).and_then(|(old, _)| {
-            if old.ship != o.ship
-                || old.connector != o.connector
-                || old.generation != o.generation
-                || old.observed_at >= o.observed_at
-                || old.metrics.uptime_seconds > o.metrics.uptime_seconds
-            {
-                return None;
-            }
-            let dt = o
-                .metrics
-                .cpu_total_ticks
-                .checked_sub(old.metrics.cpu_total_ticks)?;
-            let di = o
-                .metrics
-                .cpu_idle_ticks
-                .checked_sub(old.metrics.cpu_idle_ticks)?;
-            if dt == 0 || di > dt {
-                return None;
-            }
-            Some(100.0 * (dt - di) as f64 / dt as f64)
-        });
-        rows.insert(o.resource, (o, cpu));
-        Ok(())
+        rows.publish(next, completed_at, |previous| {
+            let cpu = previous.and_then(|(old, _)| {
+                if old.metrics.uptime_seconds > o.metrics.uptime_seconds {
+                    return None;
+                }
+                let dt = o
+                    .metrics
+                    .cpu_total_ticks
+                    .checked_sub(old.metrics.cpu_total_ticks)?;
+                let di = o
+                    .metrics
+                    .cpu_idle_ticks
+                    .checked_sub(old.metrics.cpu_idle_ticks)?;
+                if dt == 0 || di > dt {
+                    return None;
+                }
+                Some(100.0 * (dt - di) as f64 / dt as f64)
+            });
+            (o, cpu)
+        })
+        .map_err(cache_error)
     }
     pub(crate) fn telemetry_at(&self, as_of: u64) -> TelemetryView<'_> {
         TelemetryView {
@@ -149,7 +133,7 @@ impl Hub {
 /// Reads only evidence already verified by Hub::accept. Bridge must supply
 /// the current device binding from the authorized native workspace.
 pub(crate) struct TelemetryView<'a> {
-    rows: &'a Mutex<HashMap<Uuid, (Observation, Option<f64>)>>,
+    rows: &'a Mutex<Cache<(Observation, Option<f64>)>>,
     as_of: u64,
 }
 
@@ -159,17 +143,15 @@ impl Telemetry for TelemetryView<'_> {
 
     fn latest_sample(&self, device: DeviceScope) -> Result<Option<Sample>, StoreError> {
         let rows = self.rows.lock().map_err(|_| StoreError::Conflict)?;
-        let Some((observation, cpu_percent)) = rows.get(&Uuid::from_u128(device.resource.get()))
-        else {
+        let Some((observation, cpu_percent)) = rows.latest(
+            device.ship.get(),
+            device.resource.get(),
+            device.device.get(),
+            device.generation.get(),
+            self.as_of,
+        ) else {
             return Ok(None);
         };
-        if observation.ship.as_u128() != device.ship.get()
-            || observation.connector.as_u128() != device.device.get()
-            || observation.generation != device.generation.get()
-            || !observation_is_current(observation.observed_at, self.as_of)
-        {
-            return Ok(None);
-        }
         Ok(Some(Sample {
             observed_at: observation.observed_at,
             generation: observation.generation,
@@ -238,20 +220,11 @@ mod tests {
         };
         // This projection test seeds the verified cache directly. Acceptance
         // of a signed sample itself is still enforced by the native store.
-        let mut later = observation.clone();
-        later.observed_at += 1;
-        assert!(observation_advances(&observation, &later));
-        assert!(!observation_advances(&later, &observation));
-        assert!(!observation_advances(&later, &later));
-        let mut rotated = observation.clone();
-        rotated.generation += 1;
-        rotated.connector = Uuid::from_u128(5);
-        assert!(observation_advances(&later, &rotated));
-        assert!(!observation_advances(&rotated, &later));
-        let rows = Mutex::new(HashMap::from([(
-            observation.resource,
-            (observation, Some(50.0)),
-        )]));
+        let mut cache = Cache::new();
+        cache
+            .publish(stamp(&observation), 100, |_| (observation, Some(50.0)))
+            .unwrap();
+        let rows = Mutex::new(cache);
         let view = TelemetryView {
             rows: &rows,
             as_of: 220,
@@ -295,15 +268,5 @@ mod tests {
             as_of: 95,
         };
         assert!(skew.latest_sample(scope).unwrap().is_some());
-    }
-
-    #[test]
-    fn observation_freshness_is_bounded_at_ingress_and_publication() {
-        assert!(!observation_is_current(0, 1));
-        assert!(observation_is_current(100, 220));
-        assert!(!observation_is_current(100, 221));
-        assert!(observation_is_current(105, 100));
-        assert!(!observation_is_current(106, 100));
-        assert!(observation_is_current(u64::MAX, u64::MAX));
     }
 }
