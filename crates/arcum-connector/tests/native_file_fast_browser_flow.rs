@@ -2035,6 +2035,15 @@ fn exercise_terminal_http(path: &Path, fixture: HttpFixture, visibility: Uuid, g
 
 #[test]
 fn native_enrollment_observation_http_flow() {
+    enrollment_observation_http_flow(false);
+}
+
+#[test]
+fn native_enrolled_ship_recovery() {
+    enrollment_observation_http_flow(true);
+}
+
+fn enrollment_observation_http_flow(recover: bool) {
     use arcum_domain::{
         enrollment::{InstallClaim, InstallReceipt},
         server::{Observation, ServerMetrics},
@@ -2282,4 +2291,88 @@ fn native_enrollment_observation_http_flow() {
     assert_eq!(view["terminal_ready"], false);
     server.abort();
     println!("PASS fresh LOCKED Ship: HTTP token claim, idempotent reconciliation, signed telemetry and CPU delta, tamper/replay denial, generation rotation, retired token/device denial, no execution authority");
+
+    if recover {
+        rt.block_on(server).unwrap_err();
+        drop(engine);
+        let backup = root.join("ship.bak");
+        run(&bin, &["backup", dbs, "ship", backup.to_str().unwrap()]);
+        run(
+            &bin,
+            &["restore", dbs, "ship", backup.to_str().unwrap(), "shipcopy"],
+        );
+        run(&bin, &["reconnect", dbs, "shipcopy", "recovered"]);
+
+        let mut recovered_engine = Engine {
+            bin: bin.clone(),
+            db: db.clone(),
+            process: Some(
+                Command::new(&bin)
+                    .args(["serve", dbs])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::from(
+                        fs::File::create(root.join("recovery-engine.log")).unwrap(),
+                    ))
+                    .spawn()
+                    .unwrap(),
+            ),
+        };
+        let restored_connection = db.join("apps/recovered/connection");
+        let restored_ep = Endpoint::read(&restored_connection).unwrap();
+        let restored_route = route(ship, &restored_ep);
+        assert_ne!(restored_route.identity, r.identity);
+        let restored_routes = RouteRegistry::validate(vec![restored_route]).unwrap();
+        let restored =
+            ShipRuntimeRegistry::open(&restored_routes, restored_route.scope, &restored_connection)
+                .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let restored_master = loop {
+            if let Ok(ctx) = restored.select_member(master) {
+                break ctx;
+            }
+            assert!(recovered_engine
+                .process
+                .as_mut()
+                .unwrap()
+                .try_wait()
+                .unwrap()
+                .is_none());
+            assert!(
+                Instant::now() < deadline,
+                "restored authority failed to open"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert_eq!(restored.operating_mode(&restored_master).unwrap(), "LOCKED");
+        assert!(restored.select_member(Uuid::new_v4()).is_err());
+        let types = HashSet::from([ResourceType {
+            id: "server".into(),
+            version: 1,
+        }]);
+        let relations = HashSet::new();
+        let catalog = Catalog {
+            types: &types,
+            relations: &relations,
+            tools: &[],
+            issuers: &[],
+        };
+        restored
+            .verify_server_observation(
+                master,
+                &catalog,
+                &observe(&second, &successor, 100, 50),
+                epoch(),
+            )
+            .unwrap();
+        assert!(matches!(
+            restored.verify_server_observation(
+                master,
+                &catalog,
+                &observe(&first, &device, 300, 150),
+                epoch()
+            ),
+            Err(StoreError::Denied)
+        ));
+        println!("PASS restored populated Ship: LOCKED mode, current device accepted, retired device and unknown member denied");
+    }
 }
