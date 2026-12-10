@@ -144,17 +144,29 @@ impl NativeBridge {
         Ok(self)
     }
     pub fn with_terminal_runtime(
-        mut self,
+        self,
         runtime: Arc<dyn crate::native_terminal::TerminalRuntime>,
         origin: String,
     ) -> std::io::Result<Self> {
-        if !crate::native_runtime::valid_origin(&origin) {
+        self.with_terminal_runtime_limits(runtime, origin, TerminalLimits::default())
+    }
+
+    pub(crate) fn with_terminal_runtime_limits(
+        mut self,
+        runtime: Arc<dyn crate::native_terminal::TerminalRuntime>,
+        origin: String,
+        limits: TerminalLimits,
+    ) -> std::io::Result<Self> {
+        if !crate::native_runtime::valid_origin(&origin) || !limits.valid() {
             return Err(std::io::ErrorKind::InvalidInput.into());
         }
         self.terminals = Some(Arc::new(TerminalAccess {
             runtime,
             origin,
-            slots: Arc::new(tokio::sync::Semaphore::new(TERMINAL_SLOTS)),
+            quota: Arc::new(TerminalQuota {
+                limits,
+                counts: Default::default(),
+            }),
             sessions: std::sync::Mutex::new(std::collections::HashMap::new()),
         }));
         Ok(self)
@@ -1213,7 +1225,124 @@ fn file_output_requires_current_exact_tool_and_device() {
 }
 
 // Bounded browser sessions; only trusted runtime composition can mount them.
-const TERMINAL_SLOTS: usize = 8;
+#[derive(Clone, Copy, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct TerminalLimits {
+    total: usize,
+    per_user: usize,
+    per_resource: usize,
+}
+
+impl Default for TerminalLimits {
+    fn default() -> Self {
+        Self {
+            total: 8,
+            per_user: 8,
+            per_resource: 8,
+        }
+    }
+}
+
+impl TerminalLimits {
+    pub(crate) fn valid(self) -> bool {
+        (1..=1024).contains(&self.total)
+            && (1..=self.total).contains(&self.per_user)
+            && (1..=self.total).contains(&self.per_resource)
+    }
+}
+
+#[derive(Default)]
+struct TerminalCounts {
+    total: usize,
+    users: std::collections::HashMap<Uuid, usize>,
+    resources: std::collections::HashMap<Uuid, usize>,
+}
+
+struct TerminalQuota {
+    limits: TerminalLimits,
+    counts: std::sync::Mutex<TerminalCounts>,
+}
+
+impl TerminalQuota {
+    fn try_reserve(self: &Arc<Self>, user: Uuid, resource: Uuid) -> Option<TerminalSlot> {
+        let mut counts = self.counts.lock().ok()?;
+        if counts.total >= self.limits.total
+            || counts.users.get(&user).copied().unwrap_or(0) >= self.limits.per_user
+            || counts.resources.get(&resource).copied().unwrap_or(0) >= self.limits.per_resource
+        {
+            return None;
+        }
+        counts.total += 1;
+        *counts.users.entry(user).or_default() += 1;
+        *counts.resources.entry(resource).or_default() += 1;
+        Some(TerminalSlot {
+            quota: self.clone(),
+            user,
+            resource,
+        })
+    }
+}
+
+struct TerminalSlot {
+    quota: Arc<TerminalQuota>,
+    user: Uuid,
+    resource: Uuid,
+}
+
+impl Drop for TerminalSlot {
+    fn drop(&mut self) {
+        if let Ok(mut counts) = self.quota.counts.lock() {
+            counts.total -= 1;
+            release_terminal_count(counts.users.entry(self.user));
+            release_terminal_count(counts.resources.entry(self.resource));
+        }
+    }
+}
+
+fn release_terminal_count(entry: std::collections::hash_map::Entry<'_, Uuid, usize>) {
+    if let std::collections::hash_map::Entry::Occupied(mut count) = entry {
+        if *count.get() == 1 {
+            count.remove();
+        } else {
+            *count.get_mut() -= 1;
+        }
+    }
+}
+#[cfg(test)]
+mod terminal_quota_tests {
+    use super::*;
+
+    #[test]
+    fn enforces_each_limit_and_releases_slots() {
+        let quota = Arc::new(TerminalQuota {
+            limits: TerminalLimits {
+                total: 2,
+                per_user: 1,
+                per_resource: 1,
+            },
+            counts: Default::default(),
+        });
+        let owner = Uuid::new_v4();
+        let peer = Uuid::new_v4();
+        let target = Uuid::new_v4();
+        let other = Uuid::new_v4();
+
+        let first = quota.try_reserve(owner, target).unwrap();
+        assert!(quota.try_reserve(owner, other).is_none());
+        assert!(quota.try_reserve(peer, target).is_none());
+        let second = quota.try_reserve(peer, other).unwrap();
+        assert!(quota.try_reserve(Uuid::new_v4(), Uuid::new_v4()).is_none());
+
+        drop(first);
+        assert!(quota.try_reserve(owner, target).is_some());
+        drop(second);
+        let counts = quota.counts.lock().unwrap();
+        assert_eq!(counts.total, 0);
+        assert!(counts.users.is_empty());
+        assert!(counts.resources.is_empty());
+    }
+}
+
 struct TerminalEntry {
     owner: Uuid,
     account_expires: u64,
@@ -1221,12 +1350,12 @@ struct TerminalEntry {
     expires: u64,
     cancelled: Arc<std::sync::atomic::AtomicBool>,
     session: std::sync::Mutex<crate::native_terminal::Session>,
-    _slot: tokio::sync::OwnedSemaphorePermit,
+    _slot: TerminalSlot,
 }
 struct TerminalAccess {
     runtime: Arc<dyn crate::native_terminal::TerminalRuntime>,
     origin: String,
-    slots: Arc<tokio::sync::Semaphore>,
+    quota: Arc<TerminalQuota>,
     sessions: std::sync::Mutex<std::collections::HashMap<Uuid, Arc<TerminalEntry>>>,
 }
 impl TerminalAccess {
@@ -1278,12 +1407,11 @@ async fn terminal_open(
         return Err(StatusCode::BAD_REQUEST);
     }
     let slot = t
-        .slots
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        .quota
+        .try_reserve(a.user, q.resource)
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let runtime = t.runtime.clone();
-    let session = tokio::task::spawn_blocking(move || {
+    let (session, slot) = tokio::task::spawn_blocking(move || {
         crate::native_terminal::Session::open(
             runtime.as_ref(),
             &s.registry,
@@ -1299,6 +1427,7 @@ async fn terminal_open(
                 rows: q.rows,
             },
         )
+        .map(|session| (session, slot))
         .map_err(terminal_error)
     })
     .await

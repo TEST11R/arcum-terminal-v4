@@ -1,0 +1,49 @@
+{
+  "goal": "Qualify a native Arcum release for 100 enrolled servers",
+  "inherited_gates": "v4-milestones.json",
+  "implementation_baseline": {
+    "terminal_main": "70a7a694bddbb1bd00385a1a461514dfe8a1ebf4",
+    "mini_horizon_main": "cec37174fc7042a5c9e4c37694012e03ff29da1b",
+    "terminal_ssdb_pin": "c2715349e4b3fdcfb517e6e86fd7510bdac91742",
+    "ssdb_main_reviewed": "91f94d0aa63cd92cf0b6e2785e0f71d60f36b6bf",
+    "auth_main_reviewed": "f2161be0f3f5a8590de190582a99ca1e1a574366",
+    "anp_pin": "d1d754c1c2b9490b78da8b6db2d8d20629683f0c",
+    "anp_main_reviewed": "55ee28ca5fd86043597c435e3f8d1b4ceb2bfdf7",
+    "amf_pin": "a71d5aa57d01c752aba6074050e9cb1c13415643",
+    "zero_main_reviewed": "8a64fd0e32a9c4b662737024da987b9be4aecc66"
+  },
+  "deployment": {
+    "bridge": "srv22073",
+    "destination": "srv22075",
+    "registered_hosts": 2,
+    "verified_observation": "The existing arcum-v4-bridge-421 systemd unit was active and its local /health endpoint returned native-bridge process alive.",
+    "candidate_deployed": false
+  },
+  "packages": {
+    "A": {"status": "blocked", "remaining": "Reconcile exact zeroize pins (ANP 1.9.1 and AMF vendor libssdb 1.8.2). Canonical ANP application streams, ZERO integration and cross-host qualification remain open."},
+    "B": {"status": "partial", "remaining": "Qualify shared pacing and pinned SSDB across concurrent authority/inventory access, restart, backup and restore."},
+    "C": {"status": "partial", "remaining": "Integrate independent Arcum Auth authority and qualify bootstrap, rotation and immediate revocation in Bridge."},
+    "D": {"status": "partial", "remaining": "Qualify signed installation, automatic enrollment, token replacement, reboot reconnect, upgrade and rollback."},
+    "E": {"status": "partial", "remaining": "Qualify real remote PTY streams, browser interaction, authorization interruption and measured concurrent sessions."},
+    "F": {"status": "partial", "remaining": "Complete the browser and native filesystem workflow coverage, including pagination and streaming upload/download."},
+    "G": {"status": "open", "remaining": "Qualify bounded direct and relayed streaming, verified resume, atomic publication and fresh source deletion authorization."},
+    "H": {"status": "partial", "remaining": "Qualify signed fleet telemetry, grouping and refresh with real enrolled destinations."},
+    "I": {"status": "partial", "remaining": "Measure overload, fairness, resource ceilings, database latency and transfer throughput at target concurrency."},
+    "J": {"status": "partial", "remaining": "Qualify a signed integrated release bundle with HTTPS, recovery, upgrades and rollback."}
+  },
+  "local_evidence": {
+    "terminal_candidate": "Locked offline arcum-control check and unit suite passed with verified source mirror: 65 passed, 2 non-root socket tests ignored.",
+    "mini_horizon": "Locked offline workspace check stopped before compiling because the pinned ANP Git source was absent from the local verified mirror."
+  },
+  "pending_acceptance": {
+    "real_enrolled_and_connected_servers": 100,
+    "concurrent_terminals": 100,
+    "concurrent_transfers": 20,
+    "resumable_byte_exact_file_size_gb": 100,
+    "continuous_hours": 72,
+    "recovery": ["server reconnect", "database restart", "backup restore"],
+    "authority": ["token replacement", "revocation", "cross-Ship rejection"],
+    "installation": ["fresh", "upgrade", "rollback", "automatic enrollment"]
+  },
+  "test_queue": "bulk-test-queue.json"
+}

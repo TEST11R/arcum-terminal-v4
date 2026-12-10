@@ -751,7 +751,13 @@
     "carrier": "deployment supplied TerminalRuntime",
     "browser_transport": "bounded same-origin sequential HTTP exchanges",
     "exact_credential_bound": true,
-    "session_limit": 8,
+    "session_limits": {
+      "config": "terminal_limits",
+      "defaults": {"total": 8, "per_user": 8, "per_resource": 8},
+      "maximum_total": 1024,
+      "exhausted_http_status": 503,
+      "includes_pending_opens": true
+    },
     "lease_limit_seconds": 120,
     "live_transport_mounted": false,
     "remote_qualified": false,

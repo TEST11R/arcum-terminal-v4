@@ -58,6 +58,8 @@ struct Config {
     issuers: Vec<Issuer>,
     commercial: Option<CommercialConfig>,
     observation_master: Option<Uuid>,
+    #[serde(default)]
+    terminal_limits: crate::native_bridge::TerminalLimits,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -440,6 +442,7 @@ async fn serve_native_inner(
         || cfg.relations.len() > 256
         || cfg.tools.len() > 256
         || cfg.issuers.len() > 32
+        || !cfg.terminal_limits.valid()
     {
         return Err(bad());
     }
@@ -561,7 +564,11 @@ async fn serve_native_inner(
         None => bridge,
     };
     let bridge = match terminal_runtime {
-        Some(runtime) => bridge.with_terminal_runtime(runtime, install_origin.clone())?,
+        Some(runtime) => bridge.with_terminal_runtime_limits(
+            runtime,
+            install_origin.clone(),
+            cfg.terminal_limits,
+        )?,
         None => bridge,
     };
     let bridge = bridge

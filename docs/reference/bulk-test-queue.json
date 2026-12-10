@@ -5,6 +5,12 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-OP-E02",
+      "work": "abandoned opener cleanup, overload, 100 independent interactive sessions and authorization interruption",
+      "environment": "authorized enrolled two-host lab followed by real fleet",
+      "status": "pending"
+    },
+    {
       "id": "T4-B01",
       "work": "workspace type check",
       "command": [
