@@ -43,6 +43,15 @@
     "result": "Cargo check completed in 8m 29s and the persisted remote exit file reported 0. The SentinelX relay timed out after Cargo finished, before it returned the status. The initial offline attempt lacked uuid and the subsequent offline confirmation attempt timed out at the relay.",
     "deployment": "Isolated source and build output only. No service activation."
   },
+  "lab_recovery_smoke": {
+    "host": "srv22075",
+    "engine_revision": "c2715349e4b3fdcfb517e6e86fd7510bdac91742",
+    "engine_sha256": "b80645595ba9906f0b1752212f3972f5bf4350fe10d1bf3d89d90e3efcce6dfa",
+    "fixture": "/data/arcum-lab/master-builder.snywS96C/recovery.EYP6xrsY",
+    "backup_sha256": "4c6f25e7a6fbbc1c9efd1bab3bb596c4135407d7ce7586f1faf67dc99b13e1f8",
+    "result": "Native backup, restore and reconnect commands passed for a fresh private application with the Ship membership schema. The restored connection descriptor differed from the original. The engine rejected a truncated archive and refused overwrites of an existing backup and restore target.",
+    "remaining": "Verify recovery of populated Arcum authority data, old authority fencing, restart, installer integration and recovery custody with the source host unavailable."
+  },
   "local_evidence": {
     "terminal_abandoned_open": "A focused blocking worker regression passed. Dropping the open handle kept the only slot occupied until the worker exited, after which the slot could be reserved again.",
     "terminal_candidate": "Locked offline arcum-control check and unit suite passed with verified source mirror: 65 passed in the default run, and both separately invoked non-root socket tests passed.",
