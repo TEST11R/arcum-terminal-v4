@@ -32,6 +32,17 @@
     "I": {"status": "partial", "remaining": "Measure overload, fairness, resource ceilings, database latency and transfer throughput at target concurrency."},
     "J": {"status": "partial", "remaining": "Qualify a signed integrated release bundle with HTTPS, recovery, upgrades and rollback."}
   },
+  "lab_build": {
+    "host": "srv22075",
+    "source_revision": "0186295aabe39dc67376ad9b8cbff599b8faad41",
+    "source_archive_sha256": "9fefdf9d95f05d29e39e18a32627373b780ead36f9f51dcb1ce846b9da7eaddb",
+    "verified_libssdb_archive_sha256": "28a203076fd33336d1cf75289c0cab7af1834f60f36563d35a8fa630ce79b4c3",
+    "workspace": "/data/arcum-lab/master-builder.snywS96C/stage.T65PInIn",
+    "toolchain": "Rust 1.89.0, one Cargo build job",
+    "command": "cargo --config ../sources.toml check --locked -p arcum-control",
+    "result": "Cargo check completed in 8m 29s and the persisted remote exit file reported 0. The SentinelX relay timed out after Cargo finished, before it returned the status. The initial offline attempt lacked uuid and the subsequent offline confirmation attempt timed out at the relay.",
+    "deployment": "Isolated source and build output only. No service activation."
+  },
   "local_evidence": {
     "terminal_abandoned_open": "A focused blocking worker regression passed. Dropping the open handle kept the only slot occupied until the worker exited, after which the slot could be reserved again.",
     "terminal_candidate": "Locked offline arcum-control check and unit suite passed with verified source mirror: 65 passed in the default run, and both separately invoked non-root socket tests passed.",
