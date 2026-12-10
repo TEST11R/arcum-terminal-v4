@@ -1356,6 +1356,18 @@ mod terminal_quota_tests {
     }
 
     #[test]
+    fn response_requires_live_entry_after_worker_returns() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let cancelled = AtomicBool::new(false);
+        assert!(terminal_live(&cancelled, 10, Some(9)));
+        assert!(!terminal_live(&cancelled, 10, Some(10)));
+        assert!(!terminal_live(&cancelled, 10, None));
+        cancelled.store(true, Ordering::Release);
+        assert!(!terminal_live(&cancelled, 10, Some(9)));
+    }
+
+    #[test]
     fn enforces_each_limit_and_releases_slots() {
         let quota = Arc::new(TerminalQuota {
             limits: TerminalLimits {
@@ -1545,14 +1557,21 @@ fn terminal_entry(
     {
         return Err(StatusCode::FORBIDDEN);
     }
-    if entry.cancelled.load(std::sync::atomic::Ordering::Acquire)
-        || now().is_none_or(|n| n >= entry.expires)
-    {
+    if !terminal_live(&entry.cancelled, entry.expires, now()) {
         t.remove(id);
         return Err(StatusCode::CONFLICT);
     }
     Ok(entry)
 }
+fn terminal_live(
+    cancelled: &std::sync::atomic::AtomicBool,
+    expires: u64,
+    checked_at: Option<u64>,
+) -> bool {
+    checked_at.is_some_and(|time| time < expires)
+        && !cancelled.load(std::sync::atomic::Ordering::Acquire)
+}
+
 async fn terminal_exchange(
     State(s): State<Arc<NativeBridge>>,
     auth: Option<Extension<VerifiedAccount>>,
@@ -1577,9 +1596,16 @@ async fn terminal_exchange(
         t.remove(q.session);
         return Err(StatusCode::BAD_REQUEST);
     }
+    let worker_entry = Arc::clone(&entry);
     let result = tokio::task::spawn_blocking(move || {
-        let mut session = entry.session.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-        if entry.cancelled.load(std::sync::atomic::Ordering::Acquire) {
+        let mut session = worker_entry
+            .session
+            .try_lock()
+            .map_err(|_| StatusCode::CONFLICT)?;
+        if worker_entry
+            .cancelled
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
             session.close();
             return Err(StatusCode::CONFLICT);
         }
@@ -1588,6 +1614,14 @@ async fn terminal_exchange(
             .map_err(terminal_error)
     })
     .await;
+    // A concurrent close can remove the entry after the worker's final proof.
+    // Check the same entry again before releasing its buffered output.
+    if matches!(&result, Ok(Ok(Some(Frame::Output(_)) | None)))
+        && !terminal_live(&entry.cancelled, entry.expires, now())
+    {
+        t.remove(q.session);
+        return Err(StatusCode::CONFLICT);
+    }
     match result {
         Ok(Ok(Some(Frame::Output(bytes)))) => {
             Ok(private(serde_json::json!({"bytes":bytes,"closed":false})))

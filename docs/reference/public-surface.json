@@ -751,6 +751,7 @@
     "carrier": "deployment supplied TerminalRuntime",
     "browser_transport": "bounded same-origin sequential HTTP exchanges",
     "exact_credential_bound": true,
+    "closed_or_expired_exchange_http_status": 409,
     "session_limits": {
       "config": "terminal_limits",
       "defaults": {"total": 8, "per_user": 8, "per_resource": 8},

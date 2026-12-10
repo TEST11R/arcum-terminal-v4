@@ -58,7 +58,7 @@
     "scope": "Non-root, same-host fixtures with the pinned SSDB and disposable disk-backed state.",
     "console": "Exit 101 in 204.79 s. Authenticated open completed, and exchange failed with HTTP 503.",
     "file_read": "Exit 101 in 86.94 s. Native File Read admission returned Denied in the fixture's two-step lease preparation path.",
-    "follow_up": "The File Read fixture now uses the same fenced admission and fresh signing clock as production. It passed locally in 17.26 s. Additional Console fixture diagnostics preserve worker open and exchange errors. Console passed locally in 34.03 s. Both disk-backed reruns remain pending."
+    "follow_up": "The File Read fixture now uses the same fenced admission and fresh signing clock as production. It passed locally in 17.26 s. Additional Console fixture diagnostics preserve worker open and exchange errors. Console passed locally in 34.03 s. The b2455b3 disk-backed File Read rerun passed in 173.30 s, including the signed non-root listing and cancellation denial. The b2455b3 disk-backed Console rerun exited 101 in 100.77 s with HTTP 503 at open, before any worker diagnostic was emitted. Console disk-backed availability remains open."
   },
   "lab_recovery_smoke": {
     "host": "srv22075",
@@ -71,6 +71,7 @@
   },
   "local_evidence": {
     "populated_ship_recovery": "The native_enrolled_ship_recovery regression passed in 11.92 s against pinned SSDB in the disposable Cloud lab. After enrollment and generation rotation, it stopped the engine, took a native backup, restored and reconnected under a new Rack identity, restarted the engine, and verified LOCKED mode, current device acceptance, retired device denial, and unknown member denial.",
+    "terminal_exchange_closure": "The response now rechecks local session expiry and cancellation before releasing buffered worker output. The boundary regression and 66 other control unit tests passed, and the native HTTP Console fixture passed in 32.90 s. These are Cloud sandbox results.",
     "terminal_abandoned_open": "A focused blocking worker regression passed. Dropping the open handle kept the only slot occupied until the worker exited, after which the slot could be reserved again.",
     "terminal_candidate": "Locked offline arcum-control check and unit suite passed with verified source mirror: 65 passed in the default run, and both separately invoked non-root socket tests passed.",
     "terminal_native_fixtures": {

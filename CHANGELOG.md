@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Discard native Console output when the session closes or expires before the Bridge returns the worker response.
+
 - Add configurable process, user and Inventory-resource limits for pending and active native Console sessions. Keep the quota reservation with the PTY open worker if an HTTP request disconnects.
 
 - Control-side streaming delivery claims the exact native terminal job once, verifies a distinct dispatch signature and supervisor binding, and sends ATO4 on a trusted carrier. Finite member and MCP delivery reject terminal operations before claiming. A successful open send is not session or closure evidence.
