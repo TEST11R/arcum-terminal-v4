@@ -1951,7 +1951,8 @@ fn exercise_terminal_http(path: &Path, fixture: HttpFixture, visibility: Uuid, g
     protected(
         &config,
         serde_json::json!({"bind":addr,"https_origin":ORIGIN,"route":fixture.route,"connection":fixture.connection,
-        "sessions":session,"types":fixture.types,"relations":[],"tools":fixture.tools,"issuers":fixture.issuers}),
+        "sessions":session,"types":fixture.types,"relations":[],"tools":fixture.tools,"issuers":fixture.issuers,
+        "terminal_limits":{"total":1,"per_user":1,"per_resource":1}}),
     );
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -1990,6 +1991,12 @@ fn exercise_terminal_http(path: &Path, fixture: HttpFixture, visibility: Uuid, g
     let opened: serde_json::Value =
         serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
     let id = opened["session"].as_str().unwrap();
+    let saturated = send("open", &headers, &open);
+    assert!(
+        saturated.starts_with("HTTP/1.1 503 "),
+        "concurrent open with one configured slot: {}",
+        saturated.lines().next().unwrap_or("")
+    );
     let poll = serde_json::json!({"session":id,"input":null}).to_string();
     assert!(send("exchange", &other, &poll).starts_with("HTTP/1.1 403 "));
     let input=serde_json::json!({"session":id,"input":{"type":"input","bytes":b"native-http-console-fixture\n"}}).to_string();
@@ -2023,7 +2030,7 @@ fn exercise_terminal_http(path: &Path, fixture: HttpFixture, visibility: Uuid, g
     assert!(send("exchange", &headers, &poll).starts_with("HTTP/1.1 409 "));
     assert!(done.recv_timeout(Duration::from_secs(20)).unwrap());
     server.abort();
-    println!("PASS native authenticated Console HTTP open/input/output/resize/close and exact credential isolation; same-host non-root PTY, no closure claim");
+    println!("PASS native authenticated Console HTTP open/input/output/resize/close, configured quota rejection and exact credential isolation; same-host non-root PTY, no closure claim");
 }
 
 #[test]

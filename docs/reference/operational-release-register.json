@@ -34,6 +34,13 @@
   },
   "local_evidence": {
     "terminal_candidate": "Locked offline arcum-control check and unit suite passed with verified source mirror: 65 passed in the default run, and both separately invoked non-root socket tests passed.",
+    "terminal_native_fixtures": {
+      "environment": "Disposable native SSDB and non-root workers in the Cloud sandbox. Engine revision c2715349e4b3fdcfb517e6e86fd7510bdac91742.",
+      "console": "Passed in 32.77 s. With one configured slot, the second authenticated open returned HTTP 503. The first PTY continued input/output, resized and closed. A second credential for the same account received HTTP 403 on exchange.",
+      "enrollment": "Passed in 10.95 s. A fresh LOCKED Ship accepted token claim and idempotent reconciliation, verified signed telemetry and CPU delta, rejected tamper and replay, rotated the generation and denied the retired token and device.",
+      "file_read": "Passed in 17.87 s. Native SSDB attestation authorized a non-root directory listing, the signed reply verified, and a canceled request was denied.",
+      "installer_fixtures": "60 Python tests passed, including signed bundle staging and integrity tests. This covers fixtures and preserves the separate live installation, upgrade and rollback acceptance requirements."
+    },
     "mini_horizon": "Locked offline workspace check passed with the verified AMF and ANP directory sources. Focused mh-amf, mh-anp and mh-session test command exited 0 with 16 reported passing tests. This did not qualify a remote canonical transport."
   },
   "pending_acceptance": {
