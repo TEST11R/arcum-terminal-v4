@@ -1289,6 +1289,15 @@ struct TerminalSlot {
     resource: Uuid,
 }
 
+impl TerminalSlot {
+    fn open<T: Send + 'static>(
+        self,
+        open: impl FnOnce() -> Result<T, StatusCode> + Send + 'static,
+    ) -> tokio::task::JoinHandle<Result<(T, Self), StatusCode>> {
+        tokio::task::spawn_blocking(move || open().map(|session| (session, self)))
+    }
+}
+
 impl Drop for TerminalSlot {
     fn drop(&mut self) {
         if let Ok(mut counts) = self.quota.counts.lock() {
@@ -1311,6 +1320,40 @@ fn release_terminal_count(entry: std::collections::hash_map::Entry<'_, Uuid, usi
 #[cfg(test)]
 mod terminal_quota_tests {
     use super::*;
+
+    #[test]
+    fn abandoned_open_holds_slot_until_worker_exits() {
+        let quota = Arc::new(TerminalQuota {
+            limits: TerminalLimits {
+                total: 1,
+                per_user: 1,
+                per_resource: 1,
+            },
+            counts: Default::default(),
+        });
+        let user = Uuid::new_v4();
+        let resource = Uuid::new_v4();
+        let (started, worker_started) = std::sync::mpsc::channel();
+        let (finish, worker_finish) = std::sync::mpsc::channel();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+
+        runtime.block_on(async {
+            let open = quota.try_reserve(user, resource).unwrap().open(move || {
+                started.send(()).unwrap();
+                worker_finish.recv().unwrap();
+                Ok(())
+            });
+            worker_started.recv().unwrap();
+            drop(open);
+            let still_reserved = quota.try_reserve(user, resource).is_none();
+            finish.send(()).unwrap();
+            assert!(still_reserved);
+        });
+        drop(runtime);
+        assert!(quota.try_reserve(user, resource).is_some());
+    }
 
     #[test]
     fn enforces_each_limit_and_releases_slots() {
@@ -1411,27 +1454,27 @@ async fn terminal_open(
         .try_reserve(a.user, q.resource)
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let runtime = t.runtime.clone();
-    let (session, slot) = tokio::task::spawn_blocking(move || {
-        crate::native_terminal::Session::open(
-            runtime.as_ref(),
-            &s.registry,
-            &s.catalog(),
-            crate::native_terminal::OpenRequest {
-                user: a.user,
-                account_expires: a.expires,
-                resource: q.resource,
-                visibility: q.visibility,
-                tool: q.tool,
-                grant: q.grant,
-                cols: q.cols,
-                rows: q.rows,
-            },
-        )
-        .map(|session| (session, slot))
-        .map_err(terminal_error)
-    })
-    .await
-    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
+    let (session, slot) = slot
+        .open(move || {
+            crate::native_terminal::Session::open(
+                runtime.as_ref(),
+                &s.registry,
+                &s.catalog(),
+                crate::native_terminal::OpenRequest {
+                    user: a.user,
+                    account_expires: a.expires,
+                    resource: q.resource,
+                    visibility: q.visibility,
+                    tool: q.tool,
+                    grant: q.grant,
+                    cols: q.cols,
+                    rows: q.rows,
+                },
+            )
+            .map_err(terminal_error)
+        })
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
     let id = Uuid::new_v4();
     let expires = session.expires();
     let delay = expires
