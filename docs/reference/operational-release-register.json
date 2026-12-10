@@ -17,6 +17,7 @@
     "destination": "srv22075",
     "registered_hosts": 2,
     "verified_observation": "The existing arcum-v4-bridge-421 systemd unit was active and its local /health endpoint returned native-bridge process alive.",
+    "destination_observation": "SSH through SentinelX verified srv22075 and confirmed /data mounted directly with 396 GiB available. A fresh private repository clone from the destination lacked GitHub credentials.",
     "candidate_deployed": false
   },
   "packages": {
@@ -32,8 +33,8 @@
     "J": {"status": "partial", "remaining": "Qualify a signed integrated release bundle with HTTPS, recovery, upgrades and rollback."}
   },
   "local_evidence": {
-    "terminal_candidate": "Locked offline arcum-control check and unit suite passed with verified source mirror: 65 passed, 2 non-root socket tests ignored.",
-    "mini_horizon": "Locked offline workspace check stopped before compiling because the pinned ANP Git source was absent from the local verified mirror."
+    "terminal_candidate": "Locked offline arcum-control check and unit suite passed with verified source mirror: 65 passed in the default run, and both separately invoked non-root socket tests passed.",
+    "mini_horizon": "Locked offline workspace check passed with the verified AMF and ANP directory sources. Focused mh-amf, mh-anp and mh-session test command exited 0 with 16 reported passing tests. This did not qualify a remote canonical transport."
   },
   "pending_acceptance": {
     "real_enrolled_and_connected_servers": 100,
