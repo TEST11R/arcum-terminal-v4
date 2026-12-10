@@ -549,16 +549,19 @@ fn disposable_file_flow(write: bool, terminal: bool, http_terminal: bool) {
             .unwrap()
     };
     let resolved = resolve();
-    let current = resolved.prepare_member(&ctx).unwrap();
-    let t = now();
-    let lease = Lease {
-        binding: current.binding,
-        nonce: uid(),
-        issued_at: t,
-        expires_at: current.valid_until.min(t + 90),
-    };
-    let sig = arcum_domain::sign_connector(&issuer_key, &lease.signing_bytes());
-    resolved.admit_member(&ctx, &lease, &sig).unwrap();
+    let (admitted, sig) = resolved
+        .admit_member_signed(&ctx, |current, issued_at| {
+            let lease = Lease {
+                binding: current.binding.clone(),
+                nonce: uid(),
+                issued_at,
+                expires_at: current.valid_until.min(issued_at + 90),
+            };
+            let signature = arcum_domain::sign_connector(&issuer_key, &lease.signing_bytes());
+            Ok::<_, StoreError>((lease, signature))
+        })
+        .unwrap();
+    let lease = admitted.lease;
     if terminal {
         use arcum_connector::{
             file_attestor::{issue_claimed_terminal_authority, TerminalAttestorPins},
@@ -1850,13 +1853,19 @@ impl arcum_control::native_terminal_unix::TerminalAuthorityProvider for Terminal
                     uid,
                     pid,
                 )
-                .map_err(|_| WorkerError::Authority)?;
+                .map_err(|error| {
+                    eprintln!("Console fixture worker open failed: {error}");
+                    WorkerError::Authority
+                })?;
                 while !worker_stop.load(Ordering::Acquire) && Instant::now() < deadline {
                     match session.step() {
                         Ok(true) => std::thread::sleep(Duration::from_millis(50)),
                         Ok(false) => break,
                         Err(_) if worker_stop.load(Ordering::Acquire) => break,
-                        Err(_) => return Err(WorkerError::Authority),
+                        Err(error) => {
+                            eprintln!("Console fixture worker exchange failed: {error}");
+                            return Err(WorkerError::Authority);
+                        }
                     }
                 }
                 session.close();

@@ -52,6 +52,14 @@
     "result": "Exit 0 in 177.34 s on the mounted disk-backed non-root lab. Token claim, idempotent reconciliation, signed telemetry and CPU delta, tamper and replay denial, generation rotation, and retired token and device rejection all passed. The fresh Ship stayed LOCKED.",
     "scope": "Disposable same-host HTTP fixture. Cross-host enrollment and production activation remain pending."
   },
+  "lab_console_and_file": {
+    "host": "srv22075",
+    "source_revision": "0186295aabe39dc67376ad9b8cbff599b8faad41",
+    "scope": "Non-root, same-host fixtures with the pinned SSDB and disposable disk-backed state.",
+    "console": "Exit 101 in 204.79 s. Authenticated open completed, and exchange failed with HTTP 503.",
+    "file_read": "Exit 101 in 86.94 s. Native File Read admission returned Denied in the fixture's two-step lease preparation path.",
+    "follow_up": "The File Read fixture now uses the same fenced admission and fresh signing clock as production. It passed locally in 17.26 s. Additional Console fixture diagnostics preserve worker open and exchange errors. Console passed locally in 34.03 s. Both disk-backed reruns remain pending."
+  },
   "lab_recovery_smoke": {
     "host": "srv22075",
     "engine_revision": "c2715349e4b3fdcfb517e6e86fd7510bdac91742",
