@@ -43,6 +43,15 @@
     "result": "Cargo check completed in 8m 29s and the persisted remote exit file reported 0. The SentinelX relay timed out after Cargo finished, before it returned the status. The initial offline attempt lacked uuid and the subsequent offline confirmation attempt timed out at the relay.",
     "deployment": "Isolated source and build output only. No service activation."
   },
+  "lab_native_enrollment": {
+    "host": "srv22075",
+    "source_revision": "0186295aabe39dc67376ad9b8cbff599b8faad41",
+    "engine_revision": "c2715349e4b3fdcfb517e6e86fd7510bdac91742",
+    "engine_sha256": "b80645595ba9906f0b1752212f3972f5bf4350fe10d1bf3d89d90e3efcce6dfa",
+    "fixture": "native_enrollment_observation_http_flow",
+    "result": "Exit 0 in 177.34 s on the mounted disk-backed non-root lab. Token claim, idempotent reconciliation, signed telemetry and CPU delta, tamper and replay denial, generation rotation, and retired token and device rejection all passed. The fresh Ship stayed LOCKED.",
+    "scope": "Disposable same-host HTTP fixture. Cross-host enrollment and production activation remain pending."
+  },
   "lab_recovery_smoke": {
     "host": "srv22075",
     "engine_revision": "c2715349e4b3fdcfb517e6e86fd7510bdac91742",
