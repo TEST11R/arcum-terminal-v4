@@ -13,11 +13,27 @@ const makeResource=(id,name,type,version)=>({id,name,ship_id:ship,revision:1,res
 const resources=[makeResource('33333333-3333-4333-8333-333333333333','Lab Server','server',1),makeResource('44444444-4444-4444-8444-444444444444','Future Server','server',2),makeResource('55555555-5555-4555-8555-555555555555','Lab Storage','storage',1)];
 const expires=Math.floor(Date.now()/1000)+300;
 const requests=[];
-let provideObservation=false;
+const tokenId='66666666-6666-4666-8666-666666666666';
+let provideObservation=false,role='Pilot',revokeStatus=503;
+const tokenRevocations=[];
+
 const server=createServer(async(req,res)=>{
  try{
   const u=new URL(req.url,'http://127.0.0.1');
   requests.push([req.method,u.pathname]);
+  if(req.method==='POST'&&['/v4/ship/install-token','/v4/ship/install-token/revoke'].includes(u.pathname)){
+   assert.equal(role,'Master');
+   let raw='';for await(const part of req)raw+=part;
+   const body=JSON.parse(raw);
+   if(u.pathname.endsWith('/revoke')){
+    assert.deepEqual(body,{id:tokenId});
+    tokenRevocations.push(body.id);
+    return res.writeHead(revokeStatus).end();
+   }
+   return res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({
+    token:tokenId+'.'+'a'.repeat(64),id:tokenId,expires_at:body.expires_at
+   }));
+  }
   assert.equal(req.method,'GET');
   const asset={'/':'bridge.html','/v4/bridge.css':'bridge.css','/v4/bridge.js':'bridge.js','/v4/server-files.js':'server-files.js'}[u.pathname];
   if(asset){
@@ -26,7 +42,7 @@ const server=createServer(async(req,res)=>{
    res.end(await readFile(new URL(asset,assets)));return;
   }
   let value;
-  if(u.pathname==='/v4/ship/bootstrap')value={ship,role:'Pilot',mode:'ready',membership_revision:1,policy_revision:1,fence:1,grants:[{id:grant,capability:'InventoryRead',target:'Ship',expires}]};
+  if(u.pathname==='/v4/ship/bootstrap')value={ship,role,mode:'ready',membership_revision:1,policy_revision:1,fence:1,grants:[{id:grant,capability:'InventoryRead',target:'Ship',expires}]};
   else if(u.pathname==='/v4/ship/inventory'){assert.equal(u.searchParams.get('grant'),grant);value={ship,fence:1,resources,relations:[]};}
   else if(u.pathname==='/v4/ship/workspace'){
    assert.equal(u.searchParams.get('grant'),grant);
@@ -90,7 +106,28 @@ try{
  assert.equal(requests.length,beforeExpiry,'expiry must not poll native authority');
  assert.deepEqual(errors,[]);
  assert.ok(requests.every(([method])=>method==='GET'));
- console.log('PASS real Bridge DOM: versioned quick options, unsupported type/version isolation, unavailable File Manager, Server filter, signed observation expires locally, no execution requests.');
+ role='Master';
+ await page.reload({waitUntil:'networkidle0'});
+ await page.waitForFunction(()=>!document.querySelector('#enroll-open').hidden);
+ await page.click('#enroll-open');
+ await page.click('#enroll-form button[type=submit]');
+ await page.waitForFunction(()=>!document.querySelector('#enroll-command').hidden);
+ const revokeId=()=>page.$eval('#enroll-revoke-id',e=>e.value);
+ assert.equal(await revokeId(),tokenId);
+ await page.click('#revoke-enrollment summary');
+ await page.click('#enroll-revoke-form button[type=submit]');
+ await page.waitForFunction(()=>document.querySelector('#enroll-revoke-result').textContent.includes('503'));
+ assert.equal(await page.$eval('#enroll-command',e=>e.hidden),false);
+ assert.equal(await revokeId(),tokenId);
+ revokeStatus=204;
+ await page.click('#enroll-revoke-form button[type=submit]');
+ await page.waitForFunction(()=>document.querySelector('#enroll-revoke-result').textContent==='Installer token revoked.');
+ assert.equal(await page.$eval('#enroll-command',e=>e.hidden&&!e.textContent),true);
+ assert.equal(await page.$eval('#enroll-copy',e=>e.hidden),true);
+ assert.equal(await revokeId(),'');
+ assert.deepEqual(tokenRevocations,[tokenId,tokenId]);
+ assert.deepEqual(errors,[]);
+ console.log('PASS real Bridge DOM: versioned quick options, unsupported type/version isolation, unavailable File Manager, Server filter, signed observation expires locally, Master token revocation clears the installer command after confirmation.');
 }finally{
  if(browser)await browser.close();
  server.closeAllConnections();await new Promise(r=>server.close(r));

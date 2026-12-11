@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add installer-token revocation to the Bridge enrollment panel.
+
 - Allow a Ship Master to revoke an installer token and retire its linked generation.
 
 - Allow signed Bridge launch with private Arcum Auth runtime configuration.

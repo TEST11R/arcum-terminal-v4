@@ -6,8 +6,8 @@
   "pending": [
     {
       "id": "T4-INSTALL-TOKEN-REVOCATION",
-      "work": "Verify cross-Ship refusal and deployed agent disconnect after explicit revocation",
-      "development": "Disposable native HTTP and SSDB fixture covers open and spent revocation, telemetry refusal and fresh generation replacement",
+      "work": "Verify native browser revocation, cross-Ship refusal and deployed agent disconnect after explicit revocation",
+      "development": "Disposable native HTTP and SSDB fixture covers open and spent revocation, telemetry refusal and fresh generation replacement. Chromium route fixture covers refused and confirmed browser revocation.",
       "status": "pending"
     },
     {
