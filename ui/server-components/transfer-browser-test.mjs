@@ -10,7 +10,8 @@ const asset=await readFile(new URL('../../crates/arcum-control/src/native_bridge
 const source={resource:{id:'source'},tools:['DirectoryList','FileRead','FileStat','FileRemove'].map(operation=>({id:'s-'+operation,operation,availability:'candidate',grants:['g-'+operation]}))};
 const destination={resource:{id:'dest'},file_manager:true,tools:[{id:'d-create',operation:'FileCreate',availability:'candidate',grants:['d-grant']}]};
 const calls=[];
-let mode='copy', entries=['a.txt'], deny=false, stream=false;
+let mode='copy', entries=['a.txt'], deny=false, stream=false, folderMode=false, delayFolderCopy=false;
+const folderCalls=[];
 const json=(res,v)=>res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(v));
 const server=createServer(async(req,res)=>{
  try{
@@ -19,10 +20,37 @@ const server=createServer(async(req,res)=>{
   if(u.pathname==='/files.js')return res.writeHead(200,{'Content-Type':'text/javascript'}).end(asset);
   if(u.pathname==='/v4/ship/workspace'){
    assert.equal(req.method,'GET');assert.equal(u.searchParams.get('grant'),'visibility');assert.equal(u.searchParams.get('resource'),'dest');
-   calls.push('workspace');if(deny)return res.writeHead(403).end();return json(res,stream?{...destination,tools:[...destination.tools,{id:"d-upload",operation:"FileUpload",availability:"candidate",grants:["g-upload"]}]}:destination);
+   calls.push('workspace');if(deny)return res.writeHead(403).end();return json(res,stream?{...destination,tools:[...destination.tools,{id:"d-upload",operation:"FileUpload",availability:"candidate",grants:["g-upload"]},{id:"d-mkdir",operation:"DirectoryCreate",availability:"candidate",grants:["g-mkdir"]}]}:destination);
   }
   assert.equal(req.method,'POST');let body='';for await(const part of req)body+=part;
   const q=JSON.parse(body);
+  if(folderMode&&u.pathname==='/v4/ship/files'){
+   assert.equal(q.visibility,'visibility');
+   if(q.resource==='dest'){
+    assert.equal(q.tool,'d-mkdir');assert.equal(q.grant,'g-mkdir');assert.equal(q.operation.operation,'directory_create');
+    folderCalls.push(['mkdir',q.operation.path]);
+    return json(res,{bytes:Array.from(Buffer.from('{"created":true}'))});
+   }
+   assert.equal(q.resource,'source');assert.equal(q.tool,'s-DirectoryList');
+   assert.equal(q.operation.operation,'directory_page');
+   assert.equal(q.operation.contains,undefined);
+   const path=q.operation.path;
+   const cursor=q.operation.cursor;
+   const page=path===null?{entries:[{name:'folder',kind:'directory'}]}:
+    path==='folder'&&!cursor?{entries:[{name:'a.txt',kind:'file'}],next:{after:'a.txt',identity:Array(32).fill(2)}}:
+    path==='folder'?{entries:[{name:'nested',kind:'directory'}]}:
+    path==='folder/nested'?{entries:[{name:'b.txt',kind:'file'}]}:null;
+   assert.ok(page);
+   return json(res,{bytes:Array.from(Buffer.from(JSON.stringify({...page,omitted_names:false})))});
+  }
+  if(folderMode&&u.pathname==='/v4/ship/files/copy-stream'){
+   assert.equal(q.source.resource,'source');assert.equal(q.source.grant,'g-FileRead');
+   assert.equal(q.destination.resource,'dest');assert.equal(q.destination.grant,'g-upload');
+   assert.equal(q.stat.grant,'g-FileStat');assert.deepEqual(q.source.path,q.destination.path);
+   folderCalls.push(['copy',q.source.path]);
+   if(delayFolderCopy)await new Promise(resolve=>setTimeout(resolve,400));
+   return json(res,{copied_bytes:3,upload:q.upload});
+  }
   if(u.pathname==='/v4/ship/files'){
    assert.equal(q.resource,'source');assert.equal(q.visibility,'visibility');calls.push(q.operation.operation);
    if(q.operation.operation==='directory_page')return json(res,{bytes:Array.from(Buffer.from(JSON.stringify({entries:entries.map(name=>({kind:'file',name}))})))});
@@ -95,6 +123,23 @@ try{
  entries=['a.txt'];await page.evaluate(v=>{window.dispose();window.dispose=ArcumFiles.mount(document.querySelector('main'),v,'visibility',()=>{},[{id:'dest',name:'Destination'}]);},{...source,tools:source.tools.filter(t=>!['FileStat','FileRemove'].includes(t.operation))});
  await select();assert.equal(await page.$eval('.fm-toolbar button:nth-last-of-type(1)',e=>e.disabled),true);
  await page.click('.fm-entry',{button:'right'});await page.waitForSelector('dialog[open]');assert.deepEqual(await page.$$eval('dialog select:not([required]) option',els=>els.map(e=>e.value)),['copy']);await click('dialog button','Cancel');await closed();
+ folderMode=true;stream=true;
+ await page.reload({waitUntil:'networkidle0'});
+ await page.waitForSelector('.fm-entry');
+ assert.equal(await page.$eval('.fm-entry span:nth-child(2)',e=>e.textContent),'folder');
+ await page.click('.fm-entry');
+ await page.waitForFunction(()=>document.querySelector('.fm-path')?.textContent==='/folder');
+ await click('.fm-toolbar button','Copy folder');
+ await page.select('dialog select[required]','dest');
+ await send();await closed();await status('2 files and 2 folders copied to Destination.');
+ assert.deepEqual(folderCalls,[['mkdir','folder'],['copy','folder/a.txt'],['mkdir','folder/nested'],['copy','folder/nested/b.txt']]);
+ folderCalls.length=0;delayFolderCopy=true;
+ await click('.fm-toolbar button','Copy folder');
+ await page.select('dialog select[required]','dest');
+ await Promise.all([page.waitForRequest(r=>r.url().endsWith('/v4/ship/files/copy-stream')),send()]);
+ await click('dialog button','Cancel');
+ await closed();await status('Folder copy stopped.');
+ assert.deepEqual(folderCalls,[['mkdir','folder'],['copy','folder/a.txt']]);
  assert.deepEqual(errors,[]);
- console.log('PASS transfer browser: copy, context cancellation, destination denial, exact grants, partial move, uncertain POST, malformed receipt, timeout without replay, confirmed move, one listing refresh, missing move grants.');
+ console.log('PASS transfer browser: copy, context cancellation, destination denial, exact grants, partial move, uncertain POST, malformed receipt, timeout without replay, confirmed move, one listing refresh, missing move grants, paginated recursive folder copy and cancellation between files.');
 }finally{if(browser)await browser.close();server.closeAllConnections();await new Promise(r=>server.close(r));}

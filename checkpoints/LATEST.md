@@ -305,3 +305,5 @@ Passive telemetry now includes signed root filesystem capacity and non-loopback 
 File Manager now exposes Unix mode and an owner-execute toggle for owner-only files. The connector filesystem test passed for authorized mode changes, denied broader mode, stale identity and mode preservation on replacement. The disposable Chromium fixture verified the stat and signed-request shape and display refresh. Native dispatch and deployed qualification remain queued.
 
 Empty-folder removal passed focused Linux and Chromium checks. The filesystem retained a populated folder with a hidden file, rejected a stale identity, and removed an empty folder with a current identity. Chromium returned to the parent after a confirmed removal. Native remote dispatch remains queued.
+
+File Manager now coordinates recursive folder copy through unfiltered signed listing pages and the bounded Bridge relay. The disposable Chromium fixture verified nested copies across two pages, exact source and destination grants, progress completion and cancellation before the next operation. Deployed two-resource transfer, whole-folder restart recovery and cross-host verification remain queued.

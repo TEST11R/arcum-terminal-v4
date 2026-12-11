@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add recursive File Manager folder copy over the bounded Bridge relay.
+
 - Add identity-checked empty-folder deletion in File Manager.
 
 - Add File Manager mode inspection and a separately qualified owner-execute toggle.

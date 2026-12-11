@@ -5,6 +5,12 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-RECURSIVE-FOLDER-COPY",
+      "work": "Verify native two-resource folder copy, interruption and conflict reconciliation, and cross-host dispatch",
+      "development": "Disposable Chromium paginated nested copy and cancellation check",
+      "status": "pending"
+    },
+    {
       "id": "T4-EMPTY-FOLDER-REMOVAL",
       "work": "Verify native remote dispatch, qualification of the separate tool and mixed-version rollout",
       "development": "Focused filesystem protection and disposable Chromium removal and parent refresh",

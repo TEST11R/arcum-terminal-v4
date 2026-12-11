@@ -562,6 +562,7 @@
         "response": ["copied_bytes", "upload", "source_job", "destination_job"],
         "browser_action": true
       },
+      "folder_copy_candidate": "File Manager walks unfiltered signed source pages and creates destination folders and files with exact grants; cancellation stops before the next operation",
       "stream_move_candidate": {
         "route": "POST /v4/ship/files/move-stream",
         "scope": "stream copy grants plus source FileRemove",

@@ -130,11 +130,12 @@
     const edit=button('Edit text',()=>changeSelected(false)),remove=button('Delete file',()=>changeSelected(true));
     const download=button('Download',()=>{if(!selected)return;downloadFile(selected);});
     const cancelDownload=button('Cancel download',()=>{downloadAbort?.abort();cancelDownload.disabled=true;});
+    const copyFolder=button('Copy folder',()=>openTransfer(path,'folder'));
     const copy=button('Copy to resource',()=>openTransfer(selected,'copy'));
     const moveResource=button('Move to resource',()=>openTransfer(selected,'move'));
     const canMove=()=>toolFor(view,'FileRead')&&toolFor(view,'FileStat')&&toolFor(view,'FileRemove');
-    copy.hidden=moveResource.hidden=destinations.length===0;
-    bar.append(up,reload,previous,next,newDir,deleteFolder,newFile,pick,move,permissions,edit,remove,download,cancelDownload,pauseUpload,resumeUpload,cancelUpload,copy,moveResource,upload);
+    copyFolder.hidden=copy.hidden=moveResource.hidden=destinations.length===0;
+    bar.append(up,reload,previous,next,newDir,deleteFolder,newFile,pick,move,permissions,edit,remove,download,cancelDownload,pauseUpload,resumeUpload,cancelUpload,copyFolder,copy,moveResource,upload);
     host.append(title,bar,crumb,search,message,list,preview);
     function update(){
       up.disabled=busy||!path||!toolFor(view,'DirectoryList');reload.disabled=busy||!toolFor(view,'DirectoryList');
@@ -158,6 +159,7 @@
       download.disabled=busy||!selected||!toolFor(view,'FileRead')||!toolFor(view,'FileStat');
       cancelDownload.hidden=downloadAbort===null;
       cancelDownload.disabled=downloadAbort===null||downloadAbort.signal.aborted;
+      copyFolder.disabled=busy||!listingReady||!path||!toolFor(view,'DirectoryList')||!toolFor(view,'FileRead')||!toolFor(view,'FileStat');
       copy.disabled=busy||!listingReady||!selected||!toolFor(view,'FileRead');
       moveResource.disabled=busy||!listingReady||!selected||!canMove();
     }
@@ -388,20 +390,73 @@
     });}
     async function submitCreate(p,bytes){if(bytes.length>2048)throw Error('New files are limited to 2 KiB.');const hash=await digest(bytes);if(!active)return;await request('FileCreate',{operation:'file_create',path:p,length:bytes.length,content_digest:hash},bytes);}
     async function createBytes(p,bytes){return run(async seq=>{await submitCreate(p,bytes);await mutationDone(seq,'File created.');});}
+    async function copyFolderTree(source,destination,onProgress,stopped){
+      const {endpoint,create,upload,sourceRead,sourceStat}=destination;
+      let files=0,folders=0;
+      const check=()=>{if(stopped()||!active)throw Error('Folder copy stopped.');};
+      async function copyDirectory(from,to){
+        check();
+        let cursor=null,created=false;
+        do{
+          const page=await listPage(from,cursor,'');
+          check();
+          if(!Array.isArray(page.entries)||page.omitted_names!==false||
+            page.entries.some(entry=>!entry||!['file','directory'].includes(entry.kind))){
+            throw Error('Folder contains entries that cannot be copied.');
+          }
+          const entries=page.entries.map(entry=>({kind:entry.kind,from:join(from,entry.name),to:join(to,entry.name)}));
+          const next=page.next??null;
+          if(next&&(!entries.length||typeof next.after!=='string'||next.after===cursor?.after)){
+            throw Error('Directory continuation could not be confirmed.');
+          }
+          if(!created){
+            const result=json(decode((await post('/v4/ship/files',{
+              ...endpoint,tool:create.id,grant:create.grants[0],
+              operation:{operation:'directory_create',path:to},payload:[]
+            })).bytes));
+            if(result.created!==true)throw Error('Destination folder creation could not be confirmed.');
+            folders++;
+            created=true;
+            onProgress(files,folders);
+          }
+          for(const entry of entries){
+            check();
+            if(entry.kind==='directory'){
+              await copyDirectory(entry.from,entry.to);
+              continue;
+            }
+            const id=crypto.randomUUID();
+            const result=await post('/v4/ship/files/copy-stream',{
+              source:{resource:view.resource.id,visibility,tool:sourceRead.id,grant:sourceRead.grants[0],path:entry.from},
+              destination:{...endpoint,tool:upload.id,grant:upload.grants[0],path:entry.to},
+              stat:{tool:sourceStat.id,grant:sourceStat.grants[0]},upload:id
+            });
+            if(result.upload!==id||!Number.isSafeInteger(result.copied_bytes)||result.copied_bytes<0){
+              throw Error('File copy outcome could not be confirmed.');
+            }
+            files++;
+            onProgress(files,folders);
+          }
+          cursor=next;
+        }while(cursor);
+      }
+      await copyDirectory(source,destination.path);
+      return {files,folders};
+    }
     function openTransfer(sourcePath,initialMode){
-      const read=toolFor(view,'FileRead');
+      const read=toolFor(view,'FileRead'),folder=initialMode==='folder';
       if(!active||busy||!listingReady||!sourcePath||!read||!destinations.length)return;
       const dialog=make('dialog',undefined,'fm-copy-dialog');
-      const heading=make('h3',initialMode==='move'?'Move file':initialMode==='copy'?'Copy file':'Transfer file');
+      const heading=make('h3',folder?'Copy folder':initialMode==='move'?'Move file':initialMode==='copy'?'Copy file':'Transfer file');
       dialog.setAttribute('aria-label',heading.textContent);
       const form=make('form',undefined,'fm-create');
       const actionLabel=make('label','Action');
       const action=make('select');
       for(const [value,label] of [['copy','Copy file'],['move','Move file']]){
-        if(value==='move'&&!canMove())continue;
+        if(value==='move'&&(folder||!canMove()))continue;
         const option=make('option',label);option.value=value;action.append(option);
       }
-      action.value=initialMode??'copy';
+      action.value=folder?'copy':initialMode??'copy';
       actionLabel.hidden=Boolean(initialMode);
       actionLabel.append(action);
       const targetLabel=make('label','Destination resource');
@@ -416,11 +471,15 @@
       destinationPath.value=sourcePath;pathLabel.append(destinationPath);
       const submit=make('button',action.value==='move'?'Move file':'Copy file');submit.type='submit';
       const impact=make('p','');
-      const updateAction=()=>{const moving=action.value==='move';submit.textContent=moving?'Move file':'Copy file';impact.textContent=moving?'The source file will be removed after the destination copy is confirmed.':'';};
+      const updateAction=()=>{const moving=action.value==='move';submit.textContent=folder?'Copy folder':moving?'Move file':'Copy file';impact.textContent=moving?'The source file will be removed after the destination copy is confirmed.':'';};
       action.addEventListener('change',updateAction);updateAction();
       const cancel=make('button','Cancel');cancel.type='button';
       const copyStatus=make('p','', 'fm-status');copyStatus.setAttribute('role','status');
-      cancel.addEventListener('click',()=>dialog.close());
+      let stopped=false;
+      cancel.addEventListener('click',()=>{
+        if(folder&&busy){stopped=true;cancel.disabled=true;copyStatus.textContent='Stopping after the current operation…';}
+        else dialog.close();
+      });
       dialog.addEventListener('close',()=>dialog.remove(),{once:true});
       dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
       form.append(make('p',sourcePath),actionLabel,targetLabel,pathLabel,impact,submit,cancel,copyStatus);
@@ -437,13 +496,31 @@
         const stat=toolFor(view,'FileStat'),removeTool=moving&&toolFor(view,'FileRemove');
         if(moving&&(!stat||!removeTool))return;
         run(async seq=>{
-          submit.disabled=cancel.disabled=action.disabled=target.disabled=destinationPath.disabled=true;
+          stopped=false;
+          submit.disabled=action.disabled=target.disabled=destinationPath.disabled=true;cancel.disabled=!folder;
           copyStatus.textContent='Checking destination access…';
           let posted=false,uploadId=null;
           try{
             const destinationView=await fileFetch('/v4/ship/workspace?'+new URLSearchParams({grant:visibility,resource:resource.id}));
             if(!active||seq!==serial)return;
             const eligible=destinationView.resource?.id===resource.id&&destinationView.file_manager;
+            if(folder){
+              if(stopped){dialog.close();message.textContent='Folder copy stopped.';return;}
+              const create=eligible&&toolFor(destinationView,'DirectoryCreate');
+              const upload=eligible&&toolFor(destinationView,'FileUpload');
+              if(!create||!upload||!stat)throw Error('Folder creation or file transfer is unavailable on the selected resource.');
+              posted=true;
+              const progress=(files,folders)=>{
+                if(!stopped&&active&&seq===serial)copyStatus.textContent=files+' files, '+folders+' folders copied';
+              };
+              const result=await copyFolderTree(sourcePath,{
+                path:destination,endpoint:{resource:resource.id,visibility},create,upload,sourceRead:read,sourceStat:stat
+              },progress,()=>stopped);
+              if(!active||seq!==serial)return;
+              dialog.close();
+              message.textContent=result.files+' files and '+result.folders+' folders copied to '+resource.name+'.';
+              return;
+            }
             const create=eligible&&toolFor(destinationView,'FileCreate');
             const stream=eligible&&stat&&toolFor(destinationView,'FileUpload');
             const write=stream||create;
@@ -478,7 +555,7 @@
               // source removal. Discard stale entries and require a fresh list
               // and selection rather than letting this dialog replay the POST.
               dialog.close();invalidateListing();
-              message.textContent=error.message+' Check both resources and operation history; refresh before a new transfer.'+(uploadId?' Transfer ID '+uploadId+'.':'');
+              message.textContent=error.message+(folder?' Check the destination for a partial folder copy.':' Check both resources and operation history; refresh before a new transfer.')+(uploadId?' Transfer ID '+uploadId+'.':'');
             }else{
               copyStatus.textContent=error.message;message.textContent='Destination access was not confirmed; no transfer submitted.';
             }
