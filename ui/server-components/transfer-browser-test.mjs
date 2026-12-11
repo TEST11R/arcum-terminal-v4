@@ -25,7 +25,7 @@ const server=createServer(async(req,res)=>{
   const q=JSON.parse(body);
   if(u.pathname==='/v4/ship/files'){
    assert.equal(q.resource,'source');assert.equal(q.visibility,'visibility');calls.push(q.operation.operation);
-   if(q.operation.operation==='directory_list')return json(res,{bytes:Array.from(Buffer.from(JSON.stringify({entries:entries.map(name=>({kind:'file',name}))})))});
+   if(q.operation.operation==='directory_page')return json(res,{bytes:Array.from(Buffer.from(JSON.stringify({entries:entries.map(name=>({kind:'file',name}))})))});
    assert.equal(q.operation.operation,'file_read');return json(res,{bytes:[97,98,99]});
   }
   assert.ok(['/v4/ship/files/copy','/v4/ship/files/move'].includes(u.pathname));
@@ -75,7 +75,7 @@ try{
  await page.evaluate(()=>{const original=window.setTimeout.bind(window);window.restoreDeadline=()=>window.setTimeout=original;let count=0;window.setTimeout=(fn,ms,...args)=>original(fn,ms===90000&&++count===2?200:ms,...args);});
  await send();await closed();await status('timed out');assert.equal(await page.$$eval('.fm-entry',e=>e.length),0);
  await page.evaluate(()=>window.restoreDeadline());await new Promise(resolve=>setTimeout(resolve,750));assert.equal(calls.filter(x=>x==='move').length,4);
- await click('.fm-toolbar button','Refresh');await select();await open(true);mode='confirmed';const before=calls.filter(x=>x==='directory_list').length;await send();await closed();await status('Moved to Destination.');assert.equal(calls.filter(x=>x==='directory_list').length,before+1);assert.equal(await page.$$eval('.fm-entry',e=>e.length),0);assert.equal(calls.filter(x=>x==='move').length,5);
+ await click('.fm-toolbar button','Refresh');await select();await open(true);mode='confirmed';const before=calls.filter(x=>x==='directory_page').length;await send();await closed();await status('Moved to Destination.');assert.equal(calls.filter(x=>x==='directory_page').length,before+1);assert.equal(await page.$$eval('.fm-entry',e=>e.length),0);assert.equal(calls.filter(x=>x==='move').length,5);
  // Mount with only list/read scopes: neither toolbar nor context picker may offer a move.
  entries=['a.txt'];await page.evaluate(v=>{window.dispose();window.dispose=ArcumFiles.mount(document.querySelector('main'),v,'visibility',()=>{},[{id:'dest',name:'Destination'}]);},{...source,tools:source.tools.filter(t=>!['FileStat','FileRemove'].includes(t.operation))});
  await select();assert.equal(await page.$eval('.fm-toolbar button:nth-last-of-type(1)',e=>e.disabled),true);

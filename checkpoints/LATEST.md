@@ -275,3 +275,5 @@ querying staging or sending bytes. An uncertain publication requires
 manual reconciliation. The Chromium fixture passed a lost-acknowledgment
 reload, rejected a same-name and same-size file with different contents,
 then sent the remaining 11 bytes and published the exact original bytes.
+
+File Manager directory pagination adds signed continuations, bounded connector scans and browser page navigation. Focused Rust coverage exercises 71 entries across three pages, symlink classification and stale-cursor refusal. The disposable Chromium fixture covers Next and Previous. Live mixed-version and native dispatch checks are queued.

@@ -57,7 +57,11 @@ const server=createServer(async(req,res)=>{
    const chunks=[];let total=0;for await(const c of req){total+=c.length;assert.ok(total<=16384);chunks.push(c);}
    const q=JSON.parse(Buffer.concat(chunks));assert.equal(q.resource,'test-resource');assert.equal(q.visibility,'test-visibility');assert.equal(q.grant,'test-grant');assert.ok(allowed.has(q.tool));
    const o=q.operation;let result;
-   if(o.operation==='directory_list'){assert.equal(q.tool,'DirectoryList');if(failNextList){failNextList=false;res.writeHead(503).end();return;}const dir=o.path===null?root:pathFor(o.path);const entries=(await readdir(dir,{withFileTypes:true})).map(e=>({name:e.name,kind:e.isDirectory()?'directory':'file'})).sort((a,b)=>a.name.localeCompare(b.name));result=bytes({entries,truncated:false,omitted_names:false});}
+   if(o.operation==='directory_page'){assert.equal(q.tool,'DirectoryList');if(failNextList){failNextList=false;res.writeHead(503).end();return;}const dir=o.path===null?root:pathFor(o.path);const entries=(await readdir(dir,{withFileTypes:true})).map(e=>({name:e.name,kind:e.isDirectory()?'directory':'file'})).sort((a,b)=>Buffer.compare(Buffer.from(a.name),Buffer.from(b.name)));
+     const remaining=entries.filter(e=>!o.cursor||Buffer.compare(Buffer.from(e.name),Buffer.from(o.cursor.after))>0);
+     const page=remaining.slice(0,o.max_entries);
+     const next=remaining.length>page.length?{after:page.at(-1).name,identity:Array(32).fill(1)}:null;
+     result=bytes({entries:page,next,omitted_names:false});}
    else if(o.operation==='file_stat'){
      assert.equal(q.tool,'FileStat');const data=await readFile(pathFor(o.path));
      result=bytes({size_bytes:data.length,identity:identity(data)});
@@ -123,6 +127,19 @@ try{
  const page=await browser.newPage();const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('Browser error:',e.message);});page.on('console',m=>{if(m.type()==='error')console.error('Browser console:',m.text());});
  const clickText=async(selector,text)=>{await page.waitForFunction((s,t)=>Array.from(document.querySelectorAll(s)).some(b=>b.textContent.includes(t)&&!b.disabled),{},selector,text);await page.evaluate((s,t)=>Array.from(document.querySelectorAll(s)).find(b=>b.textContent.includes(t)&&!b.disabled).click(),selector,text);};
  await page.goto('http://127.0.0.1:'+server.address().port+'/',{waitUntil:'networkidle0'});
+ const paginationDir=join(root,'pagination');
+ await mkdir(paginationDir);
+ for(let i=0;i<35;i++)await writeFile(join(paginationDir,'item-'+String(i).padStart(2,'0')),'');
+ await clickText('.fm-toolbar button','Refresh');
+ await clickText('.fm-entry','pagination');
+ await page.waitForFunction(()=>document.querySelectorAll('.fm-entry').length===32);
+ await clickText('.fm-toolbar button','Next page');
+ await page.waitForFunction(()=>document.querySelectorAll('.fm-entry').length===3);
+ assert.match(await page.$eval('.fm-entry',e=>e.textContent),/item-32/);
+ await clickText('.fm-toolbar button','Previous page');
+ await page.waitForFunction(()=>document.querySelectorAll('.fm-entry').length===32);
+ assert.match(await page.$eval('.fm-entry',e=>e.textContent),/item-00/);
+ await clickText('.fm-toolbar button','↑ Parent');
  await clickText('.fm-entry','docs');await clickText('.fm-entry','report.txt');
  await page.waitForFunction(()=>document.querySelector('.fm-preview pre')?.textContent.includes('actual disposable file'));
  await page.evaluate(()=>{

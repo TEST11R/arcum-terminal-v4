@@ -107,6 +107,9 @@
       }catch(e){message.textContent=e.message;}
     });
     const move=button('Rename / move',()=>moveSelected());
+    let pageCursors=[null],pageIndex=0,nextCursor=null;
+    const previous=button('Previous page',()=>load(path,pageIndex-1));
+    const next=button('Next page',()=>load(path,pageIndex+1));
     const edit=button('Edit text',()=>changeSelected(false)),remove=button('Delete file',()=>changeSelected(true));
     const download=button('Download',()=>{if(!selected)return;downloadFile(selected);});
     const cancelDownload=button('Cancel download',()=>{downloadAbort?.abort();cancelDownload.disabled=true;});
@@ -114,10 +117,12 @@
     const moveResource=button('Move to resource',()=>openTransfer(selected,'move'));
     const canMove=()=>toolFor(view,'FileRead')&&toolFor(view,'FileStat')&&toolFor(view,'FileRemove');
     copy.hidden=moveResource.hidden=destinations.length===0;
-    bar.append(up,reload,newDir,newFile,pick,move,edit,remove,download,cancelDownload,pauseUpload,resumeUpload,cancelUpload,copy,moveResource,upload);
+    bar.append(up,reload,previous,next,newDir,newFile,pick,move,edit,remove,download,cancelDownload,pauseUpload,resumeUpload,cancelUpload,copy,moveResource,upload);
     host.append(title,bar,crumb,message,list,preview);
     function update(){
       up.disabled=busy||!path||!toolFor(view,'DirectoryList');reload.disabled=busy||!toolFor(view,'DirectoryList');
+      previous.disabled=busy||!listingReady||pageIndex===0;
+      next.disabled=busy||!listingReady||nextCursor===null;
       newDir.disabled=busy||!listingReady||!toolFor(view,'DirectoryCreate')||!toolFor(view,'DirectoryList');newFile.disabled=busy||!listingReady||!toolFor(view,'FileCreate')||!toolFor(view,'DirectoryList');
       pick.disabled=busy||!listingReady||stagedUpload!==null||!(toolFor(view,'FileCreate')||toolFor(view,'FileUpload'));
       pauseUpload.hidden=!stagedUpload?.sending||stagedUpload.publishing;
@@ -136,7 +141,7 @@
       moveResource.disabled=busy||!listingReady||!selected||!canMove();
     }
     function invalidateListing(){
-      listingReady=false;selected=null;selectedBytes=null;selectedText=null;
+      listingReady=false;pageCursors=[null];pageIndex=0;nextCursor=null;selected=null;selectedBytes=null;selectedText=null;
       list.replaceChildren();preview.replaceChildren();update();
     }
     async function fileFetch(url, options){
@@ -179,11 +184,29 @@
         }
         row.disabled=!['directory','file'].includes(e.kind);row.addEventListener('click',()=>{if(busy)return;if(e.kind==='directory')load(p);else{selected=p;selectedBytes=null;selectedText=null;preview.replaceChildren();for(const r of list.children)r.removeAttribute('aria-current');row.setAttribute('aria-current','true');update();readFile(p);}});list.append(row);}
       if(!data.entries.length)list.append(make('p','This directory is empty.','meta'));
-      listingReady=true;
+      listingReady=true;nextCursor=data.next??null;
       if(stagedUpload?.publishing){message.textContent='Upload publication may have occurred. Check the destination and operation history.';return;}
       message.textContent=data.truncated?'Directory preview limited to 32 entries.':data.omitted_names?'Some unsupported names were omitted.':data.entries.length+' entries';
     }
-    async function load(p){return run(async seq=>{try{const data=json(await request('DirectoryList',{operation:'directory_list',path:p||null,max_entries:32}));if(!active||seq!==serial)return;path=p;crumb.textContent='/'+path;render(data);}catch(e){if(active&&seq===serial)invalidateListing();throw e;}});}
+    const listPage=async(p,cursor)=>json(await request('DirectoryList',{
+      operation:'directory_page',path:p||null,max_entries:32,cursor
+    }));
+    async function load(p,target=0){
+      return run(async seq=>{
+        const cursor=target===0?null:target>pageIndex?nextCursor:pageCursors[target];
+        try{
+          const data=await listPage(p,cursor);
+          if(!active||seq!==serial)return;
+          path=p;crumb.textContent='/'+path;
+          pageCursors=pageCursors.slice(0,target);pageCursors.push(cursor);pageIndex=target;
+          render(data);
+        }catch(e){
+          if(active&&seq===serial)invalidateListing();
+          if(target>0)throw Error(e.message+' Refresh to restart directory browsing.');
+          throw e;
+        }
+      });
+    }
     const readRange=(path,offset,length,identity)=>request('FileRead',{
       operation:'file_read',path,offset,length,...(identity?{expected_identity:identity}:{})
     });
@@ -258,7 +281,7 @@
     async function mutationDone(seq,notice){
       if(!active||seq!==serial)return;
       invalidateListing();
-      try{const data=json(await request('DirectoryList',{operation:'directory_list',path:path||null,max_entries:32}));if(active&&seq===serial){render(data);message.textContent=notice;}}
+      try{const data=await listPage(path,null);if(active&&seq===serial){pageCursors=[null];pageIndex=0;render(data);message.textContent=notice;}}
       catch{if(active&&seq===serial){invalidateListing();message.textContent=notice+' Directory refresh failed; refresh manually.';}}
     }
     const uploadStep=async(state,action,payload)=>json(await request('FileUpload',{

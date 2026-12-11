@@ -5,6 +5,12 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-DIRECTORY-PAGE",
+      "work": "Qualify pagination through native dispatch and mixed-version Bridge and connector combinations",
+      "development": "Focused filesystem page ordering and stale cursor test, plus disposable Chromium navigation",
+      "status": "pending"
+    },
+    {
       "id": "T4-CHUNKED-UPLOAD",
       "work": "Qualify recovery across deployed hosts and durable connector restart resume, mixed-version refusal, per-agent capacity and interrupted publication",
       "development": "Focused staging filesystem test and same-host native HTTP upload fixture",

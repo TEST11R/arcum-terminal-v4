@@ -84,6 +84,11 @@ pub enum OperationRequest {
         upload: Uuid,
         action: UploadStep,
     },
+    DirectoryPage {
+        path: Option<String>,
+        max_entries: u32,
+        cursor: Option<DirectoryCursor>,
+    },
     DirectoryList {
         path: Option<String>,
         max_entries: u32,
@@ -104,6 +109,13 @@ pub enum Error {
     Invalid,
     Unsupported,
 }
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DirectoryCursor {
+    pub after: String,
+    pub identity: [u8; 32],
+}
+
 impl OperationRequest {
     pub fn kind(&self) -> OperationKind {
         match self {
@@ -118,7 +130,7 @@ impl OperationRequest {
             Self::FileMove { .. } => OperationKind::FileMove,
             Self::FileReplace { .. } => OperationKind::FileReplace,
             Self::FileRemove { .. } => OperationKind::FileRemove,
-            Self::DirectoryList { .. } => OperationKind::DirectoryList,
+            Self::DirectoryList { .. } | Self::DirectoryPage { .. } => OperationKind::DirectoryList,
             Self::FileStat { .. } => OperationKind::FileStat,
             Self::FileRead { .. } => OperationKind::FileRead,
         }
@@ -288,6 +300,32 @@ impl OperationRequest {
                 b.extend_from_slice(content_digest);
             }
 
+            Self::DirectoryPage {
+                path,
+                max_entries,
+                cursor,
+            } => {
+                b.push(16);
+                b.extend_from_slice(
+                    &Self::DirectoryList {
+                        path: path.clone(),
+                        max_entries: *max_entries,
+                    }
+                    .canonical_bytes()?,
+                );
+                if let Some(cursor) = cursor {
+                    validate_path(&cursor.after)?;
+                    if cursor.after.contains('/') {
+                        return Err(Error::Invalid);
+                    }
+                    b.push(1);
+                    b.extend_from_slice(&(cursor.after.len() as u32).to_be_bytes());
+                    b.extend_from_slice(cursor.after.as_bytes());
+                    b.extend_from_slice(&cursor.identity);
+                } else {
+                    b.push(0);
+                }
+            }
             Self::DirectoryList { path, max_entries } => {
                 if *max_entries == 0 || *max_entries > 32 {
                     return Err(Error::Invalid);

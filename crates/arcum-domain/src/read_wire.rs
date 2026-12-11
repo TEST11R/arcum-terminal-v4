@@ -131,7 +131,9 @@ impl Receipt {
             | ReadRequest::FileMove { .. }
             | ReadRequest::FileReplace { .. }
             | ReadRequest::FileRemove { .. } => 1024,
-            ReadRequest::DirectoryList { .. } => MAX_FILE_READ as usize,
+            ReadRequest::DirectoryList { .. } | ReadRequest::DirectoryPage { .. } => {
+                MAX_FILE_READ as usize
+            }
             ReadRequest::FileRead { length, .. } => *length as usize,
         };
         let pinned_read = matches!(

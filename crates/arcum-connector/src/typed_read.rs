@@ -6,9 +6,10 @@ use arcum_domain::{
     common_authority::{request_digest, Connection, ExecutionPolicy, Tool},
     execution_authority::{operation_digest, verify_exact_lease, CurrentAuthority},
     inventory::InventoryResource,
-    typed_read::{ReadDispatch, ReadRequest, ReadTool},
+    typed_read::{DirectoryCursor, ReadDispatch, ReadRequest, ReadTool},
 };
 use std::{
+    collections::BTreeMap,
     ffi::CString,
     fs::{File, Metadata, OpenOptions},
     io::{Read, Write},
@@ -206,6 +207,106 @@ fn directory_list(root: &File, path: Option<&str>, max_entries: u32) -> Result<V
     }
     Ok(output)
 }
+fn directory_page(
+    root: &File,
+    path: Option<&str>,
+    max_entries: u32,
+    cursor: Option<&DirectoryCursor>,
+    deadline: u64,
+) -> Result<Vec<u8>, ReadError> {
+    const SCAN_LIMIT: usize = 131_072;
+    let pinned = match path {
+        Some(path) => pinned_path(root, path)?,
+        None => root.try_clone().map_err(|_| ReadError::Io)?,
+    };
+    let metadata = pinned.metadata().map_err(|_| ReadError::Io)?;
+    if !metadata.is_dir() || !(1..=32).contains(&max_entries) {
+        return Err(ReadError::Denied);
+    }
+    let identity = file_identity(&metadata);
+    if cursor.is_some_and(|cursor| cursor.identity != identity) {
+        return Err(ReadError::Stale);
+    }
+    let iter = std::fs::read_dir(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
+        .map_err(|_| ReadError::Io)?;
+    let limit = max_entries as usize;
+    let mut page = BTreeMap::<String, std::fs::DirEntry>::new();
+    let mut omitted_names = false;
+    for (index, entry) in iter.enumerate() {
+        if index >= SCAN_LIMIT {
+            return Err(ReadError::Denied);
+        }
+        if index % 256 == 0 && unix_now()? >= deadline {
+            return Err(ReadError::Stale);
+        }
+        let entry = entry.map_err(|_| ReadError::Io)?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str().filter(|name| {
+            name.len() <= 255
+                && path.map_or(0, |path| path.len() + 1) + name.len() <= 1024
+                && !name.contains('\\')
+                && !name.chars().any(char::is_control)
+        }) else {
+            omitted_names = true;
+            continue;
+        };
+        if cursor.is_some_and(|cursor| name <= cursor.after.as_str())
+            || (page.len() > limit
+                && page
+                    .last_key_value()
+                    .is_some_and(|(last, _)| name >= last.as_str()))
+        {
+            continue;
+        }
+        page.insert(name.to_owned(), entry);
+        if page.len() > limit + 1 {
+            page.pop_last();
+        }
+    }
+    let has_more = page.len() > limit;
+    if has_more {
+        page.pop_last();
+    }
+    let next = page
+        .last_key_value()
+        .filter(|_| has_more)
+        .map(|(name, _)| DirectoryCursor {
+            after: name.clone(),
+            identity,
+        });
+    let entries = page
+        .into_iter()
+        .map(|(name, entry)| {
+            let kind = entry.file_type().map_err(|_| ReadError::Io)?;
+            let kind = if kind.is_symlink() {
+                "symlink"
+            } else if kind.is_dir() {
+                "directory"
+            } else if kind.is_file() {
+                "file"
+            } else {
+                "other"
+            };
+            Ok(serde_json::json!({"name": name, "kind": kind}))
+        })
+        .collect::<Result<Vec<_>, ReadError>>()?;
+    if unix_now()? >= deadline
+        || file_identity(&pinned.metadata().map_err(|_| ReadError::Io)?) != identity
+    {
+        return Err(ReadError::Stale);
+    }
+    let bytes = serde_json::to_vec(&serde_json::json!({
+        "entries": entries,
+        "next": next,
+        "omitted_names": omitted_names,
+    }))
+    .map_err(|_| ReadError::Io)?;
+    if bytes.len() > arcum_domain::typed_read::MAX_FILE_READ as usize {
+        return Err(ReadError::Denied);
+    }
+    Ok(bytes)
+}
+
 fn file_identity(metadata: &Metadata) -> [u8; 32] {
     let mut identity = b"arcum/file-identity/v1\0".to_vec();
     for field in [
@@ -731,7 +832,8 @@ pub fn execute_operation(
 
         ReadRequest::FileRead { .. }
         | ReadRequest::FileStat { .. }
-        | ReadRequest::DirectoryList { .. } => {
+        | ReadRequest::DirectoryList { .. }
+        | ReadRequest::DirectoryPage { .. } => {
             let path = file_root.ok_or(ReadError::Denied)?;
             if path.starts_with(journal) || journal.starts_with(path) {
                 return Err(ReadError::Denied);
@@ -831,6 +933,21 @@ pub fn execute_operation(
                 .min(pin.authority.valid_until),
         )?,
 
+        ReadRequest::DirectoryPage {
+            path,
+            max_entries,
+            cursor,
+        } => directory_page(
+            root.as_ref().ok_or(ReadError::Denied)?,
+            path.as_deref(),
+            *max_entries,
+            cursor.as_ref(),
+            dispatch
+                .lease
+                .expires_at
+                .min(pin.dispatch_key_expires)
+                .min(pin.authority.valid_until),
+        )?,
         ReadRequest::DirectoryList { path, max_entries } => directory_list(
             root.as_ref().ok_or(ReadError::Denied)?,
             path.as_deref(),
@@ -872,6 +989,46 @@ pub fn execute_operation(
 mod file_operation_tests {
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};
+    #[test]
+    fn directory_pages_are_ordered_and_reject_stale_cursors() {
+        let temp = std::env::temp_dir().join(format!("arcum-page-test-{}", Uuid::new_v4()));
+        std::fs::create_dir(&temp).unwrap();
+        for i in (0..70).rev() {
+            std::fs::write(temp.join(format!("entry-{i:02}")), []).unwrap();
+        }
+        std::os::unix::fs::symlink("/outside", temp.join("z-link")).unwrap();
+        let dir = File::open(&temp).unwrap();
+        let deadline = unix_now().unwrap() + 30;
+        let mut cursor = None;
+        let mut names = Vec::new();
+        for expected_len in [32, 32, 7] {
+            let bytes = directory_page(&dir, None, 32, cursor.as_ref(), deadline).unwrap();
+            let page: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let entries = page["entries"].as_array().unwrap();
+            assert_eq!(entries.len(), expected_len);
+            names.extend(
+                entries
+                    .iter()
+                    .map(|entry| entry["name"].as_str().unwrap().to_owned()),
+            );
+            if expected_len == 7 {
+                assert_eq!(entries.last().unwrap()["kind"], "symlink");
+                assert!(page["next"].is_null());
+            } else {
+                cursor = Some(serde_json::from_value(page["next"].clone()).unwrap());
+            }
+        }
+        let expected: Vec<_> = (0..70)
+            .map(|i| format!("entry-{i:02}"))
+            .chain(std::iter::once("z-link".to_owned()))
+            .collect();
+        assert_eq!(names, expected);
+        std::fs::write(temp.join("changed"), []).unwrap();
+        let stale = directory_page(&dir, None, 32, cursor.as_ref(), deadline);
+        std::fs::remove_dir_all(temp).unwrap();
+        assert!(matches!(stale, Err(ReadError::Stale)));
+    }
+
     #[test]
     fn actual_directory_and_file_operations() {
         let path = std::env::temp_dir().join(format!("arcum-file-test-{}", Uuid::new_v4()));

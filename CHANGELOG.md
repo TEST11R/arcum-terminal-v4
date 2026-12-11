@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add File Manager directory pagination with signed continuations and stale-cursor detection.
+
 - Connect the browser picker to FileUpload with bounded reads, incremental integrity verification and explicit resume.
 
 - Add a separately authorized FileUpload tool for journal-backed chunk staging, resume, cancellation and verified create-only publication.

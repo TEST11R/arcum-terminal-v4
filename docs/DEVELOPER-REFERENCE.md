@@ -555,3 +555,5 @@ binding. Sender-constrained tokens require a proof-capable integration before
 use. Native Bridge operations continue to check SSDB membership and Ship
 grants. Arcum Auth failures or malformed responses return HTTP 503, and
 failed identity checks return HTTP 401.
+
+The File Manager uses the signed `directory_page` request under the existing DirectoryList capability. It returns up to 32 bytewise ordered entries and an optional continuation with the last name and the directory metadata identity. A stale continuation requires refresh. Connector scans are limited to 131,072 entries and the operation deadline.

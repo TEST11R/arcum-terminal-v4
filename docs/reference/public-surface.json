@@ -570,6 +570,7 @@
       "workspace_field": "file_manager: bool; true only with qualified runtime and candidate tools",
       "operations": [
         "directory_list",
+        "directory_page",
         "file_stat",
         "file_read",
         "file_create",
