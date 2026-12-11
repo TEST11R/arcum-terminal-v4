@@ -3,10 +3,10 @@
 //! identity is an in-process extension, never a header or query parameter.
 use arcum_domain::{
     common_authority::{Issuer, Target},
-    execution_authority::{operation_digest, Capability},
+    execution_authority::{operation_digest, operation_hasher, Capability},
     inventory::{InventoryResource, RelationRule, ResourceRelation, ResourceType},
     ship::{ShipContext, ShipRole},
-    typed_read::{ReadRequest, ReadTool, MAX_FILE_CREATE},
+    typed_read::{ReadRequest, ReadTool, UploadStep, MAX_FILE_CREATE, MAX_UPLOAD_BYTES},
 };
 use arcum_store::{
     commercial::ship::ShipCommercial,
@@ -25,6 +25,7 @@ use axum::{
     Extension, Json, Router,
 };
 use serde::{Deserialize, Serialize};
+use sha2::Digest;
 use std::{
     collections::HashSet,
     sync::Arc,
@@ -207,6 +208,10 @@ impl NativeBridge {
             .route(
                 "/v4/ship/files/copy",
                 post(copy_file).layer(axum::extract::DefaultBodyLimit::max(8192)),
+            )
+            .route(
+                "/v4/ship/files/copy-stream",
+                post(copy_file_stream).layer(axum::extract::DefaultBodyLimit::max(8192)),
             )
             .route(
                 "/v4/ship/files/move",
@@ -657,7 +662,9 @@ async fn file_script(auth: Option<Extension<VerifiedAccount>>) -> Result<Respons
         include_str!("native_bridge_assets/server-files.js"),
     ))
 }
-async fn file_hash_script(auth: Option<Extension<VerifiedAccount>>) -> Result<Response, StatusCode> {
+async fn file_hash_script(
+    auth: Option<Extension<VerifiedAccount>>,
+) -> Result<Response, StatusCode> {
     account(auth)?;
     Ok(asset(
         "text/javascript; charset=utf-8",
@@ -869,6 +876,29 @@ struct MoveFileBody {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StreamCopyBody {
+    source: CopyEndpoint,
+    destination: CopyEndpoint,
+    stat: FileGrant,
+    upload: Uuid,
+    #[serde(default)]
+    resume: bool,
+}
+
+#[derive(Deserialize)]
+struct StageProgress {
+    received: u64,
+    staged: bool,
+}
+
+#[derive(Deserialize)]
+struct PublishedCopy {
+    published: bool,
+    size_bytes: u64,
+}
+
+#[derive(Deserialize)]
 struct MoveSourceStat {
     identity: [u8; 32],
     size_bytes: u64,
@@ -901,6 +931,194 @@ async fn copy_file(
     Json(request): Json<CopyFileBody>,
 ) -> Result<Response, StatusCode> {
     transfer_file(bridge, account(auth)?, headers, request, None).await
+}
+
+fn relay_chunks(
+    size: u64,
+    mut read: impl FnMut(u64, u32) -> Result<Vec<u8>, StatusCode>,
+    mut append: impl FnMut(u64, Vec<u8>) -> Result<(), StatusCode>,
+) -> Result<[u8; 32], StatusCode> {
+    let mut digest = operation_hasher();
+    let mut offset = 0;
+    while offset < size {
+        let length = (size - offset).min(u64::from(MAX_FILE_CREATE)) as u32;
+        let bytes = read(offset, length)?;
+        if bytes.len() != length as usize {
+            return Err(StatusCode::CONFLICT);
+        }
+        digest.update(&bytes);
+        append(offset, bytes)?;
+        offset += u64::from(length);
+    }
+    Ok(digest.finalize().into())
+}
+
+async fn copy_file_stream(
+    State(bridge): State<Arc<NativeBridge>>,
+    auth: Option<Extension<VerifiedAccount>>,
+    headers: HeaderMap,
+    Json(request): Json<StreamCopyBody>,
+) -> Result<Response, StatusCode> {
+    let account = account(auth)?;
+    let permit = admit_file_worker(&bridge, &headers)?;
+    if request.source.resource == request.destination.resource || request.upload.is_nil() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let response = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let destination = |action, payload| {
+            request.destination.request(
+                ReadRequest::FileUpload {
+                    path: request.destination.path.clone(),
+                    upload: request.upload,
+                    action,
+                },
+                payload,
+            )
+        };
+        let source = |offset, length, expected_identity| {
+            request.source.request(
+                ReadRequest::FileRead {
+                    path: request.source.path.clone(),
+                    offset,
+                    length,
+                    expected_identity,
+                },
+                Vec::new(),
+            )
+        };
+        let stat = request.source.request_with_grant(
+            request.stat,
+            ReadRequest::FileStat {
+                path: request.source.path.clone(),
+            },
+        );
+        let stage = destination(UploadStep::Status, Vec::new());
+        let read_probe = source(0, 1, None);
+        for request in [&stage, &stat, &read_probe] {
+            request
+                .operation
+                .validate_payload(&request.payload)
+                .map_err(|_| StatusCode::BAD_REQUEST)?;
+        }
+        let destination_before = authorize_file(&bridge, account, &stage, StatusCode::FORBIDDEN)?;
+        let source_before = authorize_file(&bridge, account, &read_probe, StatusCode::FORBIDDEN)?;
+        let stat_before = authorize_file(&bridge, account, &stat, StatusCode::FORBIDDEN)?;
+        if destination_before.context != source_before.context
+            || stat_before.context != source_before.context
+            || stat_before.workspace.resource != source_before.workspace.resource
+            || stat_before.device != source_before.device
+        {
+            return Err(StatusCode::CONFLICT);
+        }
+        let run_current = |request: &FileBody, expected: &FileAuthorization| {
+            let current = authorize_file(&bridge, account, request, StatusCode::FORBIDDEN)?;
+            if !expected.matches(&current) {
+                return Err(StatusCode::CONFLICT);
+            }
+            run_file(&bridge, account, request, &current)
+        };
+        let stat_reply = run_current(&stat, &stat_before)?;
+        let snapshot: MoveSourceStat = serde_json::from_slice(&stat_reply.bytes)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        if snapshot.identity == [0; 32] {
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
+        if snapshot.size_bytes == 0 {
+            return Err(StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        if snapshot.size_bytes > MAX_UPLOAD_BYTES {
+            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        }
+        let stage_reply = run_current(&stage, &destination_before)?;
+        let stage_progress: StageProgress = serde_json::from_slice(&stage_reply.bytes)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        if (!stage_progress.staged && stage_progress.received != 0)
+            || (stage_progress.staged && !request.resume)
+            || stage_progress.received > snapshot.size_bytes
+        {
+            return Err(StatusCode::CONFLICT);
+        }
+        let digest = relay_chunks(
+            snapshot.size_bytes,
+            |offset, length| {
+                run_current(
+                    &source(offset, length, Some(snapshot.identity)),
+                    &source_before,
+                )
+                .map(|reply| reply.bytes)
+            },
+            |offset, bytes| {
+                let length = bytes.len() as u32;
+                let append = destination(
+                    UploadStep::Append {
+                        offset,
+                        length,
+                        content_digest: operation_digest(&bytes),
+                    },
+                    bytes,
+                );
+                let result = run_current(&append, &destination_before)?;
+                let progress: StageProgress = serde_json::from_slice(&result.bytes)
+                    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+                let expected = stage_progress.received.max(offset + u64::from(length));
+                if !progress.staged || progress.received != expected {
+                    return Err(StatusCode::CONFLICT);
+                }
+                Ok(())
+            },
+        )?;
+        let publish = destination(
+            UploadStep::Publish {
+                size: snapshot.size_bytes,
+                content_digest: digest,
+            },
+            Vec::new(),
+        );
+        let result = run_current(&publish, &destination_before)?;
+        let publication: PublishedCopy =
+            serde_json::from_slice(&result.bytes).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        if !publication.published || publication.size_bytes != snapshot.size_bytes {
+            return Err(StatusCode::CONFLICT);
+        }
+        Ok(serde_json::json!({
+            "copied_bytes": snapshot.size_bytes,
+            "upload": request.upload,
+            "source_job": stat_reply.job,
+            "destination_job": result.job,
+        }))
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
+    Ok(private(response))
+}
+
+#[cfg(test)]
+#[test]
+fn file_relay_hashes_each_bounded_range_before_publication() {
+    let bytes = vec![0x9c; MAX_FILE_CREATE as usize + 13];
+    let mut received = Vec::new();
+    let digest = relay_chunks(
+        bytes.len() as u64,
+        |offset, length| Ok(bytes[offset as usize..offset as usize + length as usize].to_vec()),
+        |offset, chunk| {
+            assert_eq!(received.len(), offset as usize);
+            assert!(chunk.len() <= MAX_FILE_CREATE as usize);
+            received.extend(chunk);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(received, bytes);
+    assert_eq!(digest, operation_digest(&bytes));
+    assert_eq!(
+        relay_chunks(
+            2,
+            |_, _| Ok(vec![0]),
+            |_, _| panic!("short source range must not be staged")
+        ),
+        Err(StatusCode::CONFLICT)
+    );
 }
 
 async fn move_resource_file(

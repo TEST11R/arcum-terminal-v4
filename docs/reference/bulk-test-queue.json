@@ -5,6 +5,12 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-BOUNDED-RESOURCE-COPY",
+      "work": "Verify a native two-resource copy, conflicting destination, interrupted stage recovery, revoked grants during transfer and cross-host dispatch",
+      "development": "Bounded relay digest and short-read checks with Chromium exact-grant route selection",
+      "status": "pending"
+    },
+    {
       "id": "T4-DIRECTORY-PAGE",
       "work": "Verify pagination and filtered filename search with mixed-version Bridge and connector combinations and deployed cross-host dispatch",
       "development": "Focused filesystem page ordering and stale cursor test. Disposable Chromium against native Bridge, pinned SSDB, and a separate connector process passed with ARCUM_SSDB_PACING_DIR configured. Unpaced runs intermittently returned HTTP 503 during post-operation workspace reauthorization.",

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a bounded, source-pinned Bridge relay for resource-to-resource copy.
+
 - Add filename search across File Manager directory pages.
 
 - Add File Manager directory pagination with signed continuations and stale-cursor detection.

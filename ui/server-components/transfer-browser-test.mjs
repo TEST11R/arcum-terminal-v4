@@ -10,7 +10,7 @@ const asset=await readFile(new URL('../../crates/arcum-control/src/native_bridge
 const source={resource:{id:'source'},tools:['DirectoryList','FileRead','FileStat','FileRemove'].map(operation=>({id:'s-'+operation,operation,availability:'candidate',grants:['g-'+operation]}))};
 const destination={resource:{id:'dest'},file_manager:true,tools:[{id:'d-create',operation:'FileCreate',availability:'candidate',grants:['d-grant']}]};
 const calls=[];
-let mode='copy', entries=['a.txt'], deny=false;
+let mode='copy', entries=['a.txt'], deny=false, stream=false;
 const json=(res,v)=>res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(v));
 const server=createServer(async(req,res)=>{
  try{
@@ -19,7 +19,7 @@ const server=createServer(async(req,res)=>{
   if(u.pathname==='/files.js')return res.writeHead(200,{'Content-Type':'text/javascript'}).end(asset);
   if(u.pathname==='/v4/ship/workspace'){
    assert.equal(req.method,'GET');assert.equal(u.searchParams.get('grant'),'visibility');assert.equal(u.searchParams.get('resource'),'dest');
-   calls.push('workspace');if(deny)return res.writeHead(403).end();return json(res,destination);
+   calls.push('workspace');if(deny)return res.writeHead(403).end();return json(res,stream?{...destination,tools:[...destination.tools,{id:"d-upload",operation:"FileUpload",availability:"candidate",grants:["g-upload"]}]}:destination);
   }
   assert.equal(req.method,'POST');let body='';for await(const part of req)body+=part;
   const q=JSON.parse(body);
@@ -27,6 +27,15 @@ const server=createServer(async(req,res)=>{
    assert.equal(q.resource,'source');assert.equal(q.visibility,'visibility');calls.push(q.operation.operation);
    if(q.operation.operation==='directory_page')return json(res,{bytes:Array.from(Buffer.from(JSON.stringify({entries:entries.map(name=>({kind:'file',name}))})))});
    assert.equal(q.operation.operation,'file_read');return json(res,{bytes:[97,98,99]});
+  }
+  if(u.pathname==='/v4/ship/files/copy-stream'){
+   calls.push('stream');
+   assert.deepEqual(q.source,{resource:'source',visibility:'visibility',tool:'s-FileRead',grant:'g-FileRead',path:'a.txt'});
+   assert.deepEqual(q.destination,{resource:'dest',visibility:'visibility',tool:'d-upload',grant:'g-upload',path:'a.txt'});
+   assert.deepEqual(q.stat,{tool:'s-FileStat',grant:'g-FileStat'});
+   assert.match(q.upload,/^[0-9a-f-]{36}$/);
+   assert.equal(q.remove,undefined);
+   return json(res,{copied_bytes:2061,upload:q.upload});
   }
   assert.ok(['/v4/ship/files/copy','/v4/ship/files/move'].includes(u.pathname));
   const moving=u.pathname.endsWith('/move');calls.push(moving?'move':'copy');
@@ -59,6 +68,8 @@ try{
  await page.goto('http://127.0.0.1:'+server.address().port+'/',{waitUntil:'networkidle0'});
  await select();await open(false);await send();await closed();await status('Copied to Destination.');
  assert.equal(calls.filter(x=>x==='copy').length,1);
+ stream=true;await select();await open(false);await send();await closed();await status('Copied to Destination.');
+ assert.equal(calls.filter(x=>x==='stream').length,1);stream=false;
  // Context picker and cancellation issue no transfer POST.
  await page.click('.fm-entry',{button:'right'});await page.waitForSelector('dialog[open]');assert.deepEqual(await page.$$eval('dialog select:not([required]) option',els=>els.map(e=>e.value)),['copy','move']);await page.select('dialog select:not([required])','move');assert.match(await page.$eval('dialog form',e=>e.textContent),/source file will be removed/);await click('dialog button','Cancel');await closed();
  assert.equal(calls.filter(x=>x==='copy'||x==='move').length,1);

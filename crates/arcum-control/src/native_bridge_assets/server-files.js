@@ -413,7 +413,7 @@
       cancel.addEventListener('click',()=>dialog.close());
       dialog.addEventListener('close',()=>dialog.remove(),{once:true});
       dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
-      form.append(make('p',sourcePath+' · up to 2 KiB'),actionLabel,targetLabel,pathLabel,impact,submit,cancel,copyStatus);
+      form.append(make('p',sourcePath),actionLabel,targetLabel,pathLabel,impact,submit,cancel,copyStatus);
       dialog.append(heading,form);preview.append(dialog);
       form.addEventListener('submit',event=>{
         event.preventDefault();
@@ -424,30 +424,35 @@
         const resource=destinations.find(item=>item.id===target.value);
         if(!resource)return;
         const moving=action.value==='move';
-        const stat=moving&&toolFor(view,'FileStat'),removeTool=moving&&toolFor(view,'FileRemove');
+        const stat=toolFor(view,'FileStat'),removeTool=moving&&toolFor(view,'FileRemove');
         if(moving&&(!stat||!removeTool))return;
         run(async seq=>{
           submit.disabled=cancel.disabled=action.disabled=target.disabled=destinationPath.disabled=true;
           copyStatus.textContent='Checking destination access…';
-          let posted=false;
+          let posted=false,uploadId=null;
           try{
             const destinationView=await fileFetch('/v4/ship/workspace?'+new URLSearchParams({grant:visibility,resource:resource.id}));
             if(!active||seq!==serial)return;
-            const write=destinationView.resource?.id===resource.id&&destinationView.file_manager&&toolFor(destinationView,'FileCreate');
+            const eligible=destinationView.resource?.id===resource.id&&destinationView.file_manager;
+            const create=eligible&&toolFor(destinationView,'FileCreate');
+            const upload=eligible&&!moving&&stat&&toolFor(destinationView,'FileUpload');
+            const emptySelection=selected===sourcePath&&selectedBytes?.length===0;
+            const stream=upload&&!(emptySelection&&create);
+            const write=stream?upload:create;
             if(!write)throw Error('File creation is unavailable on the selected resource.');
+            if(stream)uploadId=global.crypto.randomUUID();
             copyStatus.textContent=moving?'Moving…':'Copying…';
             const request={
               source:{resource:view.resource.id,visibility,tool:read.id,grant:read.grants[0],path:sourcePath},
               destination:{resource:resource.id,visibility,tool:write.id,grant:write.grants[0],path:destination},
             };
-            if(moving){
-              request.stat={tool:stat.id,grant:stat.grants[0]};
-              request.remove={tool:removeTool.id,grant:removeTool.grants[0]};
-            }
+            if(moving||stream)request.stat={tool:stat.id,grant:stat.grants[0]};
+            if(moving)request.remove={tool:removeTool.id,grant:removeTool.grants[0]};
+            if(stream)request.upload=uploadId;
             posted=true;
-            const result=await post(moving?'/v4/ship/files/move':'/v4/ship/files/copy',request);
+            const result=await post(moving?'/v4/ship/files/move':stream?'/v4/ship/files/copy-stream':'/v4/ship/files/copy',request);
             if(!active||seq!==serial)return;
-            if(!Number.isInteger(result?.copied_bytes)||result.copied_bytes<0||result.copied_bytes>2048||
+            if(!Number.isInteger(result?.copied_bytes)||result.copied_bytes<0||(stream?result.upload!==uploadId:result.copied_bytes>2048)||
               (moving&&!['confirmed','unconfirmed'].includes(result.source_removal)))throw Error('Transfer outcome could not be confirmed.');
             dialog.close();
             if(moving){
@@ -464,7 +469,7 @@
               // source removal. Discard stale entries and require a fresh list
               // and selection rather than letting this dialog replay the POST.
               dialog.close();invalidateListing();
-              message.textContent=error.message+' Check both resources and operation history; refresh before a new transfer.';
+              message.textContent=error.message+' Check both resources and operation history; refresh before a new transfer.'+(uploadId?' Transfer ID '+uploadId+'.':'');
             }else{
               copyStatus.textContent=error.message;message.textContent='Destination access was not confirmed; no transfer submitted.';
             }
