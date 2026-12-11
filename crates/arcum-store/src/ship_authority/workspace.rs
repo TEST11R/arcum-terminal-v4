@@ -106,7 +106,7 @@ impl ShipRuntimeRegistry {
         Ok((ctx, workspace))
     }
 
-    fn workspace_at(
+    pub(super) fn workspace_at(
         &self,
         snap: &super::Snapshot,
         ctx: &ShipContext,

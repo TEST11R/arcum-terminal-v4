@@ -97,6 +97,15 @@ fn workspace(
         return Err(DeliveryError::Clock);
     }
     let (ctx, w) = registry.workspace_with_member(r.user, catalog, r.visibility, r.resource, n)?;
+    let expires = workspace_expiry(&w, r, account_expires)?;
+    Ok((ctx, w.resource, expires))
+}
+
+fn workspace_expiry(
+    w: &arcum_store::ship_authority::workspace::Workspace,
+    r: &OpenRequest,
+    account_expires: u64,
+) -> Result<u64, DeliveryError> {
     let checked = now()?;
     if w.resource.resource_type.id != "server"
         || checked
@@ -131,7 +140,7 @@ fn workspace(
     if checked >= expires {
         return Err(DeliveryError::Clock);
     }
-    Ok((ctx, w.resource, expires))
+    Ok(expires)
 }
 
 impl Session {
@@ -316,28 +325,28 @@ impl Session {
         {
             return Err(DeliveryError::Clock);
         }
-        let (ctx, resource, _) = workspace(registry, catalog, &self.request, account_expires)?;
-        if ctx != self.context || resource != self.resource {
-            return Err(DeliveryError::Transport);
-        }
         let channel = self.channel.as_ref().ok_or(DeliveryError::Transport)?;
-        let c = channel;
-        let resolved = registry.resolve_operation(
-            &ctx,
+        let (ctx, workspace, resolved) = registry.resolve_visible_terminal(
+            user,
             catalog,
+            self.request.visibility,
             &ReadQuery {
-                resource: resource.id,
+                resource: self.resource.id,
                 tool: self.request.tool,
                 grant: self.request.grant,
                 job: self.job(),
                 operation: &self.open.dispatch.operation,
-                observation: &c.observation,
-                observation_signature: &c.signature,
-                independent_host_identity: c.independent_host,
+                observation: &channel.observation,
+                observation_signature: &channel.signature,
+                independent_host_identity: channel.independent_host,
                 allocation: None,
                 now: now()?,
             },
         )?;
+        workspace_expiry(&workspace, &self.request, account_expires)?;
+        if ctx != self.context || workspace.resource != self.resource {
+            return Err(DeliveryError::Transport);
+        }
         let sig: [u8; 64] = self
             .open
             .lease_signature

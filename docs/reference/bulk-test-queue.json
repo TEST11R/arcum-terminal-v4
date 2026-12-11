@@ -42,7 +42,7 @@
       "work": "Reject a competing same-session HTTP exchange while an admitted exchange holds the PTY, then verify normal input, output, resize, and close",
       "environment": "unprivileged Linux native SSDB and same-host PTY fixture",
       "status": "executed-local",
-      "scope": "Optimized pinned engine passed on tmpfs. Mounted-disk and deployed cross-host Console checks remain open.",
+      "scope": "Optimized pinned engine passed on tmpfs and with file-backed local sandbox storage and private shared pacing after sharing the exchange authority snapshot. Mounted laboratory disk and deployed cross-host Console checks remain open.",
       "command": ["cargo", "test", "--locked", "-p", "arcum-connector", "--features", "live", "-p", "arcum-store", "--features", "live", "--test", "native_file_fast_browser_flow", "native_terminal_http_flow", "--", "--exact", "--nocapture"]
     },
     {

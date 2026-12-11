@@ -677,16 +677,51 @@ impl ShipRuntimeRegistry {
         catalog: &Catalog<'_>,
         query: &ReadQuery<'_>,
     ) -> Result<ResolvedRead, StoreError> {
-        let started_at = resolution_time()?;
-        if started_at < query.now || started_at - query.now > RESOLUTION_FRESH_SECONDS {
+        let started_at = resolution_started(query)?;
+        let snap = self.reader().snapshot(self.reader().scope)?;
+        self.resolve_operation_at(&snap, ctx, catalog, query, started_at)
+    }
+
+    /// Check member visibility and resolve the current terminal operation
+    /// against the same native snapshot. Claim checks remain separate.
+    pub fn resolve_visible_terminal(
+        &self,
+        user: Uuid,
+        catalog: &Catalog<'_>,
+        visibility: Uuid,
+        query: &ReadQuery<'_>,
+    ) -> Result<(ShipContext, super::workspace::Workspace, ResolvedRead), StoreError> {
+        if query.operation.kind() != arcum_domain::typed_read::OperationKind::TerminalOpen {
             return Err(StoreError::Denied);
         }
+        let started_at = resolution_started(query)?;
         let snap = self.reader().snapshot(self.reader().scope)?;
+        let context = snap.domain.select(user).map_err(|_| StoreError::Denied)?;
+        let workspace = self.workspace_at(
+            &snap,
+            &context,
+            catalog,
+            visibility,
+            query.resource,
+            query.now,
+        )?;
+        let resolved = self.resolve_operation_at(&snap, &context, catalog, query, started_at)?;
+        Ok((context, workspace, resolved))
+    }
+
+    fn resolve_operation_at(
+        &self,
+        snap: &Snapshot,
+        ctx: &ShipContext,
+        catalog: &Catalog<'_>,
+        query: &ReadQuery<'_>,
+        started_at: u64,
+    ) -> Result<ResolvedRead, StoreError> {
         let scope = self.reader().scope;
         snap.domain
             .revalidate(ctx)
             .map_err(|_| StoreError::Denied)?;
-        let resources = self.resources(&snap, catalog)?;
+        let resources = self.resources(snap, catalog)?;
         let r = resources
             .iter()
             .find(|r| r.value.record.id == query.resource)
@@ -694,7 +729,7 @@ impl ShipRuntimeRegistry {
             .value
             .clone();
         let b = self
-            .binding(&snap, query.resource)?
+            .binding(snap, query.resource)?
             .ok_or(StoreError::Denied)?
             .value;
         if !r.active
@@ -728,7 +763,7 @@ impl ShipRuntimeRegistry {
             return Err(StoreError::Denied);
         }
         let g = super::enrollment::ShipEnrollmentStore(self.reader().clone())
-            .active_generation(&snap, query.resource)?
+            .active_generation(snap, query.resource)?
             .ok_or(StoreError::Denied)?;
         let o = query.observation;
         if g.connector != b.connector
@@ -799,7 +834,7 @@ impl ShipRuntimeRegistry {
             revision: b.revision,
             active: true,
         };
-        self.rows().recheck(&snap)?;
+        self.rows().recheck(snap)?;
         // The cache age starts when the checked snapshot is ready for use.
         // Keep the signed observation, issuer and allocation deadlines intact.
         let resolved_at = resolution_time()?;
@@ -859,6 +894,14 @@ pub struct ReadQuery<'a> {
     pub now: u64,
 }
 const RESOLUTION_FRESH_SECONDS: u64 = 5;
+
+fn resolution_started(query: &ReadQuery<'_>) -> Result<u64, StoreError> {
+    let started_at = resolution_time()?;
+    if started_at < query.now || started_at - query.now > RESOLUTION_FRESH_SECONDS {
+        return Err(StoreError::Denied);
+    }
+    Ok(started_at)
+}
 
 fn resolution_time() -> Result<u64, StoreError> {
     std::time::SystemTime::now()
