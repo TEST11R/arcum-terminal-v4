@@ -435,10 +435,8 @@
             if(!active||seq!==serial)return;
             const eligible=destinationView.resource?.id===resource.id&&destinationView.file_manager;
             const create=eligible&&toolFor(destinationView,'FileCreate');
-            const upload=eligible&&stat&&toolFor(destinationView,'FileUpload');
-            const emptySelection=selected===sourcePath&&selectedBytes?.length===0;
-            const stream=upload&&!(emptySelection&&create);
-            const write=stream?upload:create;
+            const stream=eligible&&stat&&toolFor(destinationView,'FileUpload');
+            const write=stream||create;
             if(!write)throw Error('File creation is unavailable on the selected resource.');
             if(stream)uploadId=global.crypto.randomUUID();
             copyStatus.textContent=moving?'Moving…':'Copying…';

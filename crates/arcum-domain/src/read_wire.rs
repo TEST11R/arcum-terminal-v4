@@ -3,7 +3,9 @@
 //! A lost/malformed reply is UNKNOWN, never permission to resend a dispatch.
 use crate::{
     execution_authority::operation_digest,
-    typed_read::{ReadDispatch, ReadRequest, MAX_FILE_READ},
+    typed_read::{
+        ReadDispatch, ReadRequest, UploadStep, MAX_FILE_CREATE, MAX_FILE_READ, MAX_UPLOAD_CHUNK,
+    },
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::io::{self, Read, Write};
@@ -12,6 +14,11 @@ use uuid::Uuid;
 const MAGIC: &[u8; 4] = b"ARV4";
 pub const MAX_REQUEST: usize = 16_384;
 pub const MAX_REPLY: usize = 196_608;
+const DISPATCH: u8 = 1;
+const REPLY: u8 = 2;
+const UPLOAD_DISPATCH: u8 = 3;
+// Each byte can take three decimal digits and a comma in the JSON array.
+const MAX_UPLOAD_REQUEST: usize = 4 * MAX_UPLOAD_CHUNK as usize + MAX_REQUEST;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SignedDispatch {
@@ -220,27 +227,55 @@ fn write_frame<T: Serialize>(
     stream.write_all(&bytes)?;
     stream.flush()
 }
-fn read_frame<T: DeserializeOwned>(stream: &mut impl Read, kind: u8, max: usize) -> io::Result<T> {
+fn read_frame<T: DeserializeOwned>(
+    stream: &mut impl Read,
+    limits: &[(u8, usize)],
+) -> io::Result<(u8, T)> {
     let mut header = [0u8; 9];
     stream.read_exact(&mut header)?;
-    if &header[..4] != MAGIC || header[4] != kind {
+    if &header[..4] != MAGIC {
         return Err(invalid());
     }
+    let kind = header[4];
+    let (_, max) = limits
+        .iter()
+        .find(|(allowed, _)| *allowed == kind)
+        .ok_or_else(invalid)?;
     let n = u32::from_be_bytes(header[5..9].try_into().map_err(|_| invalid())?) as usize;
-    if n == 0 || n > max {
+    if n == 0 || n > *max {
         return Err(invalid());
     }
     let mut bytes = vec![0; n];
     stream.read_exact(&mut bytes)?;
-    serde_json::from_slice(&bytes).map_err(|_| invalid())
+    let value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    Ok((kind, value))
+}
+fn dispatch_kind(d: &SignedDispatch) -> (u8, usize) {
+    match &d.dispatch.operation {
+        ReadRequest::FileUpload {
+            action: UploadStep::Append { length, .. },
+            ..
+        } if *length > MAX_FILE_CREATE => (UPLOAD_DISPATCH, MAX_UPLOAD_REQUEST),
+        _ => (DISPATCH, MAX_REQUEST),
+    }
 }
 pub fn send_dispatch(stream: &mut impl Write, d: &SignedDispatch) -> io::Result<()> {
     d.signatures()?;
-    write_frame(stream, 1, d, MAX_REQUEST)
+    let (kind, max) = dispatch_kind(d);
+    write_frame(stream, kind, d, max)
 }
 pub fn receive_dispatch(stream: &mut impl Read) -> io::Result<SignedDispatch> {
-    let d: SignedDispatch = read_frame(stream, 1, MAX_REQUEST)?;
+    let (kind, d): (_, SignedDispatch) = read_frame(
+        stream,
+        &[
+            (DISPATCH, MAX_REQUEST),
+            (UPLOAD_DISPATCH, MAX_UPLOAD_REQUEST),
+        ],
+    )?;
     d.signatures()?;
+    if kind != dispatch_kind(&d).0 {
+        return Err(invalid());
+    }
     Ok(d)
 }
 pub fn send_reply(stream: &mut impl Write, r: &SignedReply) -> io::Result<()> {
@@ -250,10 +285,10 @@ pub fn send_reply(stream: &mut impl Write, r: &SignedReply) -> io::Result<()> {
     {
         return Err(invalid());
     }
-    write_frame(stream, 2, r, MAX_REPLY)
+    write_frame(stream, REPLY, r, MAX_REPLY)
 }
 pub fn receive_reply(stream: &mut impl Read) -> io::Result<SignedReply> {
-    let r: SignedReply = read_frame(stream, 2, MAX_REPLY)?;
+    let (_, r): (_, SignedReply) = read_frame(stream, &[(REPLY, MAX_REPLY)])?;
     if r.output.len() > MAX_FILE_READ as usize
         || r.receipt_signature.len() != 64
         || r.outcome_signature.len() != 64

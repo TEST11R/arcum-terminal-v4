@@ -243,6 +243,9 @@ pub(super) fn execute(
             size,
             content_digest,
         } => {
+            if *size == 0 && append(&dir, &name, 0, &[], expires)? != 0 {
+                return Err(ReadError::Stale);
+            }
             publish(
                 (&dir, &name),
                 (&parent, &destination_name),
@@ -273,6 +276,39 @@ mod tests {
     use crate::{file_attestor::proof_test_dispatch, typed_read::root_dir};
     use std::{fs, os::unix::fs::DirBuilderExt, path::PathBuf};
     use uuid::Uuid;
+
+    #[test]
+    fn upload_dispatch_preserves_small_frames_and_accepts_bounded_large_payloads() {
+        use arcum_domain::{
+            read_wire::{receive_dispatch, send_dispatch, SignedDispatch, MAX_REQUEST},
+            typed_read::{MAX_FILE_CREATE, MAX_UPLOAD_CHUNK},
+        };
+        for length in [MAX_FILE_CREATE, MAX_UPLOAD_CHUNK] {
+            let payload = vec![255; length as usize];
+            let dispatch = proof_test_dispatch(ReadRequest::FileUpload {
+                path: "output".into(),
+                upload: Uuid::new_v4(),
+                action: UploadStep::Append {
+                    offset: 0,
+                    length,
+                    content_digest: operation_digest(&payload),
+                },
+            });
+            let request = SignedDispatch {
+                dispatch,
+                lease_signature: vec![0; 64],
+                dispatch_signature: vec![0; 64],
+                payload,
+            };
+            let mut wire = Vec::new();
+            send_dispatch(&mut wire, &request).unwrap();
+            assert_eq!(wire[4], if length == MAX_FILE_CREATE { 1 } else { 3 });
+            assert_eq!(wire.len() > MAX_REQUEST, length > MAX_FILE_CREATE);
+            assert_eq!(receive_dispatch(&mut wire.as_slice()).unwrap(), request);
+            wire[4] = if length == MAX_FILE_CREATE { 3 } else { 1 };
+            assert!(receive_dispatch(&mut wire.as_slice()).is_err());
+        }
+    }
 
     #[test]
     fn upload_survives_reopen_and_publishes_only_verified_bytes() {
@@ -315,6 +351,7 @@ mod tests {
         };
         let first = vec![7; 2048];
         let second = b"tail";
+        let large = vec![255; arcum_domain::typed_read::MAX_UPLOAD_CHUNK as usize];
         assert_eq!(run(UploadStep::Status, &[]).unwrap()["received"], 0);
         assert_eq!(run(append(0, &first), &first).unwrap()["received"], 2048);
         assert!(!destination.join("output").exists());
@@ -329,8 +366,23 @@ mod tests {
             Err(ReadError::Stale)
         ));
         assert_eq!(run(append(2048, second), second).unwrap()["received"], 2052);
+        let complete = 2052 + large.len() as u64;
+        assert_eq!(
+            run(append(2052, &large), &large).unwrap()["received"],
+            complete
+        );
+        assert_eq!(
+            run(append(2052, &large), &large).unwrap()["received"],
+            complete
+        );
+        let empty = UploadStep::Publish {
+            size: 0,
+            content_digest: operation_digest(&[]),
+        };
+        assert!(matches!(run(empty.clone(), &[]), Err(ReadError::Stale)));
         let mut expected = first;
         expected.extend_from_slice(second);
+        expected.extend_from_slice(&large);
         let publish = |digest| UploadStep::Publish {
             size: expected.len() as u64,
             content_digest: digest,
@@ -353,5 +405,8 @@ mod tests {
         assert_eq!(run(UploadStep::Abort, &[]).unwrap()["discarded"], true);
         assert_eq!(run(UploadStep::Status, &[]).unwrap()["staged"], false);
         assert_eq!(fs::read(destination.join("output")).unwrap(), expected);
+        fs::remove_file(destination.join("output")).unwrap();
+        assert_eq!(run(empty, &[]).unwrap()["published"], true);
+        assert_eq!(fs::metadata(destination.join("output")).unwrap().len(), 0);
     }
 }

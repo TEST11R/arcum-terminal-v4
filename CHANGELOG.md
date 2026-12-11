@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Support configurable relay chunks up to 32 KiB and verified empty-file publication.
+
 - Add streaming resource moves with verified destination publication and bounded source removal.
 
 - Add a bounded, source-pinned Bridge relay for resource-to-resource copy.

@@ -6,7 +6,9 @@ use arcum_domain::{
     execution_authority::{operation_digest, operation_hasher, Capability},
     inventory::{InventoryResource, RelationRule, ResourceRelation, ResourceType},
     ship::{ShipContext, ShipRole},
-    typed_read::{ReadRequest, ReadTool, UploadStep, MAX_FILE_CREATE, MAX_UPLOAD_BYTES},
+    typed_read::{
+        ReadRequest, ReadTool, UploadStep, MAX_FILE_CREATE, MAX_UPLOAD_BYTES, MAX_UPLOAD_CHUNK,
+    },
 };
 use arcum_store::{
     commercial::ship::ShipCommercial,
@@ -889,6 +891,7 @@ struct StreamCopyBody {
     #[serde(default)]
     resume: bool,
     remove: Option<FileGrant>,
+    chunk_bytes: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -940,13 +943,17 @@ async fn copy_file(
 
 fn relay_chunks(
     size: u64,
+    chunk_bytes: u32,
     mut read: impl FnMut(u64, u32) -> Result<Vec<u8>, StatusCode>,
     mut append: impl FnMut(u64, Vec<u8>) -> Result<(), StatusCode>,
 ) -> Result<[u8; 32], StatusCode> {
+    if !(1..=MAX_UPLOAD_CHUNK).contains(&chunk_bytes) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     let mut digest = operation_hasher();
     let mut offset = 0;
     while offset < size {
-        let length = (size - offset).min(u64::from(MAX_FILE_CREATE)) as u32;
+        let length = (size - offset).min(u64::from(chunk_bytes)) as u32;
         let bytes = read(offset, length)?;
         if bytes.len() != length as usize {
             return Err(StatusCode::CONFLICT);
@@ -989,7 +996,11 @@ async fn transfer_file_stream(
     request: StreamCopyBody,
 ) -> Result<Response, StatusCode> {
     let permit = admit_file_worker(&bridge, &headers)?;
-    if request.source.resource == request.destination.resource || request.upload.is_nil() {
+    let chunk_bytes = request.chunk_bytes.unwrap_or(MAX_FILE_CREATE);
+    if request.source.resource == request.destination.resource
+        || request.upload.is_nil()
+        || !(1..=MAX_UPLOAD_CHUNK).contains(&chunk_bytes)
+    {
         return Err(StatusCode::BAD_REQUEST);
     }
     let response = tokio::task::spawn_blocking(move || {
@@ -1052,9 +1063,6 @@ async fn transfer_file_stream(
         if snapshot.identity == [0; 32] {
             return Err(StatusCode::SERVICE_UNAVAILABLE);
         }
-        if snapshot.size_bytes == 0 {
-            return Err(StatusCode::UNPROCESSABLE_ENTITY);
-        }
         if snapshot.size_bytes > MAX_UPLOAD_BYTES {
             return Err(StatusCode::PAYLOAD_TOO_LARGE);
         }
@@ -1087,6 +1095,7 @@ async fn transfer_file_stream(
         }
         let digest = relay_chunks(
             snapshot.size_bytes,
+            chunk_bytes,
             |offset, length| {
                 run_current(
                     &source(offset, length, Some(snapshot.identity)),
@@ -1177,14 +1186,15 @@ async fn transfer_file_stream(
 #[cfg(test)]
 #[test]
 fn file_relay_hashes_each_bounded_range_before_publication() {
-    let bytes = vec![0x9c; MAX_FILE_CREATE as usize + 13];
+    let bytes = vec![0x9c; MAX_UPLOAD_CHUNK as usize + 13];
     let mut received = Vec::new();
     let digest = relay_chunks(
         bytes.len() as u64,
+        MAX_UPLOAD_CHUNK,
         |offset, length| Ok(bytes[offset as usize..offset as usize + length as usize].to_vec()),
         |offset, chunk| {
             assert_eq!(received.len(), offset as usize);
-            assert!(chunk.len() <= MAX_FILE_CREATE as usize);
+            assert!(chunk.len() <= MAX_UPLOAD_CHUNK as usize);
             received.extend(chunk);
             Ok(())
         },
@@ -1195,6 +1205,7 @@ fn file_relay_hashes_each_bounded_range_before_publication() {
     assert_eq!(
         relay_chunks(
             2,
+            MAX_FILE_CREATE,
             |_, _| Ok(vec![0]),
             |_, _| panic!("short source range must not be staged")
         ),

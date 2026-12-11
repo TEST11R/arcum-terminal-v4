@@ -555,9 +555,9 @@
       "stream_copy_candidate": {
         "route": "POST /v4/ship/files/copy-stream",
         "scope": "two distinct resources in the same Ship with source FileStat and FileRead and destination FileUpload",
-        "chunk_bytes": 2048,
+        "chunk_bytes": {"default": 2048, "minimum": 1, "maximum": 32768},
         "destination": "create only, whole-file digest verified before publication",
-        "request_fields": ["source", "destination", "stat", "upload", "resume"],
+        "request_fields": ["source", "destination", "stat", "upload", "resume", "chunk_bytes"],
         "response": ["copied_bytes", "upload", "source_job", "destination_job"],
         "browser_action": true
       },

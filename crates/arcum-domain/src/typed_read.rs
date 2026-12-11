@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 pub const MAX_FILE_READ: u32 = 32_768;
 pub const MAX_FILE_CREATE: u32 = 2048;
+pub const MAX_UPLOAD_CHUNK: u32 = MAX_FILE_READ;
 pub const MAX_UPLOAD_BYTES: u64 = 128 * 1024 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -395,7 +396,7 @@ impl OperationRequest {
                         length,
                         content_digest,
                     } => {
-                        if !(1..=MAX_FILE_CREATE).contains(length)
+                        if !(1..=MAX_UPLOAD_CHUNK).contains(length)
                             || offset
                                 .checked_add(u64::from(*length))
                                 .is_none_or(|end| end > MAX_UPLOAD_BYTES)
@@ -412,7 +413,12 @@ impl OperationRequest {
                         size,
                         content_digest,
                     } => {
-                        if !(1..=MAX_UPLOAD_BYTES).contains(size) || *content_digest == [0; 32] {
+                        if *size > MAX_UPLOAD_BYTES
+                            || *content_digest == [0; 32]
+                            || (*size == 0
+                                && *content_digest
+                                    != crate::execution_authority::operation_digest(&[]))
+                        {
                             return Err(Error::Invalid);
                         }
                         b.push(3);
