@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a separately authorized FileUpload tool for journal-backed chunk staging, resume, cancellation and verified create-only publication.
+
 - Stream native File Manager downloads to a browser save destination with signed, identity-matched ranges, progress and cancellation.
 
 - Add opt-in Arcum Auth bearer identity for the native Bridge using HTTPS introspection and explicit Ship/account bindings.

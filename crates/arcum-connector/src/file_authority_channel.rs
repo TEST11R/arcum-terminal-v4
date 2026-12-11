@@ -65,7 +65,8 @@ impl ProofScope {
                 d.lease.binding.capability == Capability::FilesWrite
                     && matches!(
                         d.operation.kind(),
-                        OperationKind::FileCreate
+                        OperationKind::FileUpload
+                            | OperationKind::FileCreate
                             | OperationKind::DirectoryCreate
                             | OperationKind::FileMove
                             | OperationKind::FileReplace

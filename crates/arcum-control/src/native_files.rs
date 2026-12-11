@@ -90,6 +90,7 @@ pub fn is_file_operation(k: OperationKind) -> bool {
         OperationKind::DirectoryList
             | OperationKind::FileStat
             | OperationKind::FileRead
+            | OperationKind::FileUpload
             | OperationKind::FileCreate
             | OperationKind::DirectoryCreate
             | OperationKind::FileMove

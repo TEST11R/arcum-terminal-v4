@@ -127,7 +127,23 @@ fn native_terminal_http_flow() {
     disposable_file_flow(true, true, true);
 }
 
+#[test]
+fn native_disposable_chunked_upload_http_flow() {
+    use arcum_domain::typed_read::OperationKind;
+    disposable_file_flow_with_tool(true, false, false, OperationKind::FileUpload);
+}
+
 fn disposable_file_flow(write: bool, terminal: bool, http_terminal: bool) {
+    use arcum_domain::typed_read::OperationKind;
+    disposable_file_flow_with_tool(write, terminal, http_terminal, OperationKind::FileCreate);
+}
+
+fn disposable_file_flow_with_tool(
+    write: bool,
+    terminal: bool,
+    http_terminal: bool,
+    file_write_tool: arcum_domain::typed_read::OperationKind,
+) {
     use arcum_domain::{
         common_authority::Target, enrollment::InstallClaim, execution_authority::Capability,
     };
@@ -316,7 +332,7 @@ fn disposable_file_flow(write: bool, terminal: bool, http_terminal: bool) {
         if terminal {
             OperationKind::TerminalOpen
         } else if write {
-            OperationKind::FileCreate
+            file_write_tool
         } else {
             OperationKind::DirectoryList
         },
@@ -1278,12 +1294,33 @@ fn exercise_http(
             "relations":[], "tools":fixture.tools, "issuers":fixture.issuers
         }),
     );
-    let payload = if write {
+    use arcum_domain::{
+        execution_authority::operation_digest,
+        typed_read::{OperationKind, UploadStep},
+    };
+    let chunked = fixture.tools[0].kind == OperationKind::FileUpload;
+    let upload = Uuid::new_v4();
+    let first_chunk = vec![0xa5; 2048];
+    let second_chunk = b"native tail";
+    let upload_operation = |action| ReadRequest::FileUpload {
+        path: "uploaded.bin".into(),
+        upload,
+        action,
+    };
+    let payload = if chunked {
+        first_chunk.clone()
+    } else if write {
         b"native separate write fixture".to_vec()
     } else {
         Vec::new()
     };
-    let operation = if write {
+    let operation = if chunked {
+        upload_operation(UploadStep::Append {
+            offset: 0,
+            length: first_chunk.len() as u32,
+            content_digest: operation_digest(&first_chunk),
+        })
+    } else if write {
         ReadRequest::FileCreate {
             path: "created.txt".into(),
             length: payload.len() as u32,
@@ -1295,8 +1332,14 @@ fn exercise_http(
             max_entries: 8,
         }
     };
-    let req = serde_json::json!({"resource":fixture.resource.id, "visibility":visibility, "tool":fixture.tools[0].id,
-        "grant":grant, "operation":operation, "payload":payload}).to_string();
+    let resource = fixture.resource.id;
+    let tool = fixture.tools[0].id;
+    let request_body = |operation: ReadRequest, payload: &[u8]| {
+        serde_json::json!({"resource":resource,"visibility":visibility,"tool":tool,
+            "grant":grant,"operation":operation,"payload":payload})
+        .to_string()
+    };
+    let req = request_body(operation, &payload);
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -1401,7 +1444,60 @@ fn exercise_http(
         serde_json::from_str(valid.split_once("\r\n\r\n").unwrap().1).unwrap();
     let bytes: Vec<u8> = serde_json::from_value(payload["bytes"].clone()).unwrap();
     let listing: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    if write {
+    if chunked {
+        assert_eq!(listing["received"], first_chunk.len());
+        assert!(!root.join("uploaded.bin").exists());
+        let request_step = |action, bytes: &[u8]| {
+            let response = post(
+                addr,
+                file_route,
+                "application/json",
+                &format!("Cookie: {cookie}\r\n{headers}"),
+                &request_body(upload_operation(action), bytes),
+            );
+            assert!(
+                response.starts_with("HTTP/1.1 200 "),
+                "{}",
+                response.lines().next().unwrap_or("")
+            );
+            let payload: serde_json::Value =
+                serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+            let bytes: Vec<u8> = serde_json::from_value(payload["bytes"].clone()).unwrap();
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+        };
+        assert_eq!(
+            request_step(UploadStep::Status, &[])["received"],
+            first_chunk.len()
+        );
+        let mut expected = first_chunk;
+        let offset = expected.len() as u64;
+        expected.extend_from_slice(second_chunk);
+        assert_eq!(
+            request_step(
+                UploadStep::Append {
+                    offset,
+                    length: second_chunk.len() as u32,
+                    content_digest: operation_digest(second_chunk),
+                },
+                second_chunk
+            )["received"],
+            expected.len()
+        );
+        assert_eq!(
+            request_step(
+                UploadStep::Publish {
+                    size: expected.len() as u64,
+                    content_digest: operation_digest(&expected),
+                },
+                &[]
+            )["published"],
+            true
+        );
+        assert_eq!(fs::read(root.join("uploaded.bin")).unwrap(), expected);
+        println!(
+            "PASS authenticated chunked upload through independent worker and attestor children"
+        );
+    } else if write {
         assert_eq!(listing["created"], true);
         assert_eq!(
             fs::read(root.join("created.txt")).unwrap(),
@@ -1604,7 +1700,6 @@ fn native_http_write_attestor_child() {
         file_attestor::{issue_claimed_file_write_authority, FileWriteAttestorPins},
         file_authority_channel::{serve_write_only_unix, FileAttestorPeer},
     };
-    use arcum_domain::typed_read::OperationKind;
     use arcum_store::{route_registry::RouteRegistry, ship_authority::runtime_registry::ReadQuery};
     use std::os::unix::{fs::PermissionsExt, net::UnixListener};
     let config =
@@ -1641,7 +1736,12 @@ fn native_http_write_attestor_child() {
         generation: cfg.observation.generation,
         grant: cfg.grant,
         tool: cfg.tool,
-        operation: OperationKind::FileCreate,
+        operation: cfg
+            .tools
+            .iter()
+            .find(|tool| tool.id == cfg.tool)
+            .unwrap()
+            .kind,
     };
     let mut signer = SignerKey(SigningKey::from_bytes(&cfg.attestor_seed));
     serve_write_only_unix(&mut worker, &peer, |d, lease, dispatch| {

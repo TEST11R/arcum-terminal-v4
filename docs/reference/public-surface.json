@@ -581,6 +581,14 @@
       "max_entries": 32,
       "max_read_bytes": 32768,
       "max_create_bytes": 2048,
+      "chunked_upload": {
+        "tool": "FileUpload",
+        "actions": ["status", "append", "publish", "abort"],
+        "max_chunk_bytes": 2048,
+        "max_file_bytes": 137438953472,
+        "max_stages_per_journal": 32,
+        "publication": "same-filesystem create-only rename after streamed exact size and digest verification"
+      },
       "managed_root": "qualified connector private root",
       "overwrite": false,
       "conditional_replace": "separately qualified FileReplace; exact prior content digest and new payload digest; old and new files up to 2048 bytes",

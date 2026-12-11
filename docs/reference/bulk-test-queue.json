@@ -5,6 +5,12 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-CHUNKED-UPLOAD",
+      "work": "Integrate browser upload and qualify durable connector restart resume, mixed-version refusal, per-agent capacity and interrupted publication",
+      "development": "Focused staging filesystem test and same-host native HTTP upload fixture",
+      "status": "pending"
+    },
+    {
       "id": "T4-PINNED-DOWNLOAD",
       "work": "Qualify native multi-range downloads across deployed hosts, including source replacement, interruption and durable resume",
       "development": "Focused Rust identity/range tests and disposable Chromium two-range byte reconstruction, failed range and cancellation",

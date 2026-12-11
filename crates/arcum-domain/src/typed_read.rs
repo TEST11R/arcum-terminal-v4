@@ -6,6 +6,23 @@ use uuid::Uuid;
 
 pub const MAX_FILE_READ: u32 = 32_768;
 pub const MAX_FILE_CREATE: u32 = 2048;
+pub const MAX_UPLOAD_BYTES: u64 = 128 * 1024 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "step", deny_unknown_fields, rename_all = "snake_case")]
+pub enum UploadStep {
+    Status,
+    Append {
+        offset: u64,
+        length: u32,
+        content_digest: [u8; 32],
+    },
+    Publish {
+        size: u64,
+        content_digest: [u8; 32],
+    },
+    Abort,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OperationKind {
     HostFacts,
@@ -21,6 +38,7 @@ pub enum OperationKind {
     FileRemove,
     FileCreate,
     TerminalOpen,
+    FileUpload,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "operation", deny_unknown_fields, rename_all = "snake_case")]
@@ -61,6 +79,11 @@ pub enum OperationRequest {
         length: u32,
         content_digest: [u8; 32],
     },
+    FileUpload {
+        path: String,
+        upload: Uuid,
+        action: UploadStep,
+    },
     DirectoryList {
         path: Option<String>,
         max_entries: u32,
@@ -89,6 +112,7 @@ impl OperationRequest {
             Self::ServerMetrics => OperationKind::ServerMetrics,
             Self::ServerDescribe { .. } => OperationKind::ServerDescribe,
             Self::ServiceStatus { .. } => OperationKind::ServiceStatus,
+            Self::FileUpload { .. } => OperationKind::FileUpload,
             Self::FileCreate { .. } => OperationKind::FileCreate,
             Self::DirectoryCreate { .. } => OperationKind::DirectoryCreate,
             Self::FileMove { .. } => OperationKind::FileMove,
@@ -106,7 +130,8 @@ impl OperationRequest {
             | OperationKind::ServerMetrics
             | OperationKind::ServerDescribe
             | OperationKind::ServiceStatus => Capability::InventoryRead,
-            OperationKind::FileCreate
+            OperationKind::FileUpload
+            | OperationKind::FileCreate
             | OperationKind::DirectoryCreate
             | OperationKind::FileMove
             | OperationKind::FileReplace
@@ -121,7 +146,16 @@ impl OperationRequest {
     pub fn validate_payload(&self, payload: &[u8]) -> Result<(), Error> {
         self.canonical_bytes()?;
         match self {
-            Self::FileCreate {
+            Self::FileUpload {
+                action:
+                    UploadStep::Append {
+                        length,
+                        content_digest,
+                        ..
+                    },
+                ..
+            }
+            | Self::FileCreate {
                 length,
                 content_digest,
                 ..
@@ -135,7 +169,12 @@ impl OperationRequest {
             {
                 Ok(())
             }
-            Self::FileCreate { .. } | Self::FileReplace { .. } => Err(Error::Invalid),
+            Self::FileUpload {
+                action: UploadStep::Append { .. },
+                ..
+            }
+            | Self::FileCreate { .. }
+            | Self::FileReplace { .. } => Err(Error::Invalid),
             _ if payload.is_empty() => Ok(()),
             _ => Err(Error::Invalid),
         }
@@ -265,6 +304,54 @@ impl OperationRequest {
                 b.extend_from_slice(&max_entries.to_be_bytes());
             }
 
+            Self::FileUpload {
+                path,
+                upload,
+                action,
+            } => {
+                validate_path(path)?;
+                if upload.is_nil() {
+                    return Err(Error::Invalid);
+                }
+                b.push(15);
+                b.extend_from_slice(&(path.len() as u32).to_be_bytes());
+                b.extend_from_slice(path.as_bytes());
+                b.extend_from_slice(upload.as_bytes());
+                match action {
+                    UploadStep::Status => b.push(1),
+                    UploadStep::Append {
+                        offset,
+                        length,
+                        content_digest,
+                    } => {
+                        if !(1..=MAX_FILE_CREATE).contains(length)
+                            || offset
+                                .checked_add(u64::from(*length))
+                                .is_none_or(|end| end > MAX_UPLOAD_BYTES)
+                            || *content_digest == [0; 32]
+                        {
+                            return Err(Error::Invalid);
+                        }
+                        b.push(2);
+                        b.extend_from_slice(&offset.to_be_bytes());
+                        b.extend_from_slice(&length.to_be_bytes());
+                        b.extend_from_slice(content_digest);
+                    }
+                    UploadStep::Publish {
+                        size,
+                        content_digest,
+                    } => {
+                        if !(1..=MAX_UPLOAD_BYTES).contains(size) || *content_digest == [0; 32] {
+                            return Err(Error::Invalid);
+                        }
+                        b.push(3);
+                        b.extend_from_slice(&size.to_be_bytes());
+                        b.extend_from_slice(content_digest);
+                    }
+                    UploadStep::Abort => b.push(4),
+                }
+            }
+
             Self::FileStat { path } => {
                 validate_path(path)?;
                 b.push(3);
@@ -337,7 +424,8 @@ impl OperationTool {
                 OperationKind::TerminalOpen => {
                     resource_type.id == "server" && capability == Capability::TerminalOpen
                 }
-                OperationKind::FileCreate
+                OperationKind::FileUpload
+                | OperationKind::FileCreate
                 | OperationKind::DirectoryCreate
                 | OperationKind::FileMove
                 | OperationKind::FileReplace

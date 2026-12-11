@@ -1100,7 +1100,8 @@ impl ResolvedRead {
             ),
             Some(_) => matches!(
                 self.operation.kind(),
-                OperationKind::FileCreate
+                OperationKind::FileUpload
+                    | OperationKind::FileCreate
                     | OperationKind::DirectoryCreate
                     | OperationKind::FileMove
                     | OperationKind::FileReplace

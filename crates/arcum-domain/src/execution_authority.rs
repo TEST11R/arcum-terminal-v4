@@ -66,10 +66,16 @@ impl Binding {
 /// Canonical bytes must be produced from the validated typed tool request, not
 /// a client-supplied digest or an ambiguous string concatenation.
 pub fn operation_digest(canonical_parameters: &[u8]) -> [u8; 32] {
-    let mut h = Sha256::new();
-    h.update(b"arcum-v4/operation/v1\0");
+    let mut h = operation_hasher();
     h.update(canonical_parameters);
     h.finalize().into()
+}
+
+/// Start a streaming digest with the same domain separator as `operation_digest`.
+pub fn operation_hasher() -> Sha256 {
+    let mut h = Sha256::new();
+    h.update(b"arcum-v4/operation/v1\0");
+    h
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

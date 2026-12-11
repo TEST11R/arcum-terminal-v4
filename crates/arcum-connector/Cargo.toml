@@ -17,6 +17,7 @@ arcum-domain = { path = "../arcum-domain" }
 arcum-fleet = { path = "../arcum-fleet" }
 arcum-store = { path = "../arcum-store" }
 hex = { workspace = true }
+sha2 = { workspace = true }
 libc = "=0.2.191"
 serde_json = { workspace = true }
 uuid = { workspace = true }

@@ -21,6 +21,8 @@ use std::{
 };
 use uuid::Uuid;
 
+mod upload;
+
 #[derive(Debug)]
 pub enum ReadError {
     Denied,
@@ -714,7 +716,8 @@ pub fn execute_operation(
         | ReadRequest::ServerMetrics
         | ReadRequest::ServerDescribe { .. }
         | ReadRequest::ServiceStatus { .. } => None,
-        ReadRequest::FileCreate { .. }
+        ReadRequest::FileUpload { .. }
+        | ReadRequest::FileCreate { .. }
         | ReadRequest::DirectoryCreate { .. }
         | ReadRequest::FileMove { .. }
         | ReadRequest::FileReplace { .. }
@@ -800,6 +803,17 @@ pub fn execute_operation(
         ReadRequest::DirectoryCreate { path } => create_directory(
             root.as_ref().ok_or(ReadError::Denied)?,
             path,
+            dispatch
+                .lease
+                .expires_at
+                .min(pin.dispatch_key_expires)
+                .min(pin.authority.valid_until),
+        )?,
+        ReadRequest::FileUpload { .. } => upload::execute(
+            root.as_ref().ok_or(ReadError::Denied)?,
+            &journal_dir,
+            dispatch,
+            payload,
             dispatch
                 .lease
                 .expires_at

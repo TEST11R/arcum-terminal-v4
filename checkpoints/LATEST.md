@@ -238,3 +238,18 @@ used a lab path too long for the worker Unix socket. A shorter isolated
 path resolved fixture startup. T4-PINNED-DOWNLOAD tracks cross-host and
 durable resume verification. Uploads and remote direct transfers still
 use their existing limits.
+
+Connector-staged upload continuation. The separately registered FileUpload
+tool authorizes each append, status, abort and publish through native Bridge
+and independent file-write attestation. Private journal data survives
+reopening, matching chunk retries reconcile without duplication, and
+publication checks the full size and digest before create-only rename.
+Browser upload integration, orphan cleanup policy and cross-host
+qualification remain in T4-CHUNKED-UPLOAD.
+
+Locked connector/control check passed. The filesystem test verified
+reopened staging, overlap and gap refusal, bad digest refusal, destination
+conflict and cancellation. The unprivileged native HTTP fixture used
+separate worker and attestor processes, pinned SSDB and a 2059-byte
+two-chunk file. It passed in 41.27 seconds, including status and confirmed
+byte-exact publication. No deployment was changed.

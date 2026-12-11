@@ -57,7 +57,8 @@ impl FileWriteAttestorPins {
             && dispatch.operation.kind() == self.operation
             && matches!(
                 self.operation,
-                OperationKind::FileCreate
+                OperationKind::FileUpload
+                    | OperationKind::FileCreate
                     | OperationKind::DirectoryCreate
                     | OperationKind::FileMove
                     | OperationKind::FileReplace

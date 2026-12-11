@@ -418,6 +418,26 @@ when every range succeeds. Cancel aborts the current request and discards
 the staged output. Browsers without the save picker retain the 32 KiB
 download limit. The FileRead grant and per-operation limit still apply.
 
+A separately registered FileUpload tool exposes create-only uploads through
+the existing authenticated file route. Send `operation: "file_upload"`
+with the destination `path`, a caller-generated `upload` UUID, and an
+`action` object. `append` takes an exact offset, length and operation
+digest, with up to 2048 bytes in the request payload. `status` reports the
+contiguous offset, and `abort` discards the staged file. `publish` takes
+the full size and operation digest. Each action uses a fresh authorization
+and signed receipt. After an uncertain append, query status or submit the
+same bytes under a fresh authorized request. Conflicting overlap and gaps
+are refused. A failed or uncertain publish needs destination reconciliation.
+
+Stages live in the connector's private journal. The journal and destination
+must share a filesystem for atomic create-only rename. Publication streams
+the SHA-256 verification within the current lease before rename, and the
+worker syncs the destination and staging directories. The stage can survive
+worker restart. Reuse the same path, upload ID and current authorization
+binding to resume. Stage count is bounded at 32 per journal and the file
+ceiling is 128 GiB. Explicit abort and operator-managed cleanup reclaim
+unpublished stages. Browser upload still uses the existing small-file tool.
+
 Native File Manager integration (V4-011, MAPT-024/026/050): a scoped Linux Unix-peer channel is deferred until the native signed dispatch is claimed. The runtime accepts trusted pre-provisioned resource, connector, generation and signer pins, never a browser-selected destination. Independently supplied attestation, signed response and worker closure remain mandatory. The isolated non-root same-host Chromium fixture on 2026-12-06 passed login, real directory listing, preview and byte-exact download against the pinned SSDB engine. Writes remained disabled. The preview is one bounded read; download checks fresh metadata and exact returned length. This is a lab runtime composition API, not cross-host deployment or independent signer custody qualification. The default Bridge listener still has no mounted file runtime; terminal transport and full remote write qualification remain open. No new account, grant, authority mode or schema change.
 
 Terminal lifecycle candidate (TYP-01 / ACT-04): the existing Rust PTY watchdog independently closes the master descriptor at the lease deadline, including retained idle sessions, and reaps its direct child. Trusted adapters can explicitly revalidate fresh authority while idle; this does not replace durable admission or establish a continuous revocation source. Nonblocking I/O releases the descriptor and closes on fatal errors, not WouldBlock/Interrupted. The xterm 6.0.0 renderer serializes asynchronous sends/resizes, bounds input frames at 8192 bytes and output frames at 32768, limits outstanding input/output to 65536/262144 bytes and queued events to 128, clamps dimensions to 500x200, closes on invalid/excessive output or transport rejection, and closes a connection that finishes after disconnect. No remote transport, new authority, shell activation, or containment qualification is claimed.

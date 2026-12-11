@@ -125,6 +125,7 @@ impl Receipt {
             | ReadRequest::ServerMetrics
             | ReadRequest::ServiceStatus { .. }
             | ReadRequest::FileStat { .. }
+            | ReadRequest::FileUpload { .. }
             | ReadRequest::FileCreate { .. }
             | ReadRequest::DirectoryCreate { .. }
             | ReadRequest::FileMove { .. }
