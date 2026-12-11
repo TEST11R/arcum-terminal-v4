@@ -164,11 +164,21 @@ try{
  await page.waitForFunction(()=>document.querySelector('.fm-status')?.textContent.includes('unconfirmed'));
  assert.equal(uploadStages.size,1);
  assert.equal(Array.from(uploadStages.values())[0].length,2048);
- await clickText('.fm-toolbar button','Resume upload');
+ await page.reload({waitUntil:'networkidle0'});
+ await page.waitForFunction(()=>Array.from(document.querySelectorAll('.fm-toolbar button')).some(b=>
+   b.textContent==='Reselect file to resume'&&!b.hidden&&!b.disabled));
+ const wrongSource=join(lab,'wrong-source');
+ await mkdir(wrongSource);
+ await writeFile(join(wrongSource,'browser-upload.bin'),Buffer.alloc(2059,52));
+ await (await page.$('.fm-toolbar input[type=file]')).uploadFile(join(wrongSource,'browser-upload.bin'));
+ await page.waitForFunction(()=>document.querySelector('.fm-status')?.textContent.includes('differs from the original'));
+ assert.equal(uploadStatusCalls,1);
+ await (await page.$('.fm-toolbar input[type=file]')).uploadFile(uploadSource);
  await page.waitForFunction(()=>document.querySelector('.fm-status')?.textContent==='File uploaded.');
  assert.equal(uploadStatusCalls,2);
  assert.equal(uploadStages.size,0);
  assert.deepEqual(await readFile(join(root,'docs','browser-upload.bin')),uploadBytes);
+ await clickText('.fm-entry','docs');
 
  await clickText('.fm-toolbar button','+ Folder');await page.type('.fm-create input','nested');await clickText('.fm-create button','Create');
  await page.waitForFunction(()=>Array.from(document.querySelectorAll('.fm-entry')).some(x=>x.textContent.includes('nested')));

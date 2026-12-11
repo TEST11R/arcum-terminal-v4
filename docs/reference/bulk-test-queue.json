@@ -6,7 +6,7 @@
   "pending": [
     {
       "id": "T4-CHUNKED-UPLOAD",
-      "work": "Qualify browser recovery after reload and durable connector restart resume, mixed-version refusal, per-agent capacity and interrupted publication",
+      "work": "Qualify recovery across deployed hosts and durable connector restart resume, mixed-version refusal, per-agent capacity and interrupted publication",
       "development": "Focused staging filesystem test and same-host native HTTP upload fixture",
       "status": "pending"
     },

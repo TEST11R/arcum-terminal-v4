@@ -268,3 +268,10 @@ bytes. Explicit resume queried status, sent the remaining 11 bytes, and
 published exact bytes with a verified whole-file digest. Rebuilding the
 browser digest asset matched the embedded bytes. Browser reload recovery
 and cross-host upload remain in T4-CHUNKED-UPLOAD.
+
+Browser upload reload recovery stores scoped metadata in tab session
+storage. It verifies the digest of the reselected original file before
+querying staging or sending bytes. An uncertain publication requires
+manual reconciliation. The Chromium fixture passed a lost-acknowledgment
+reload, rejected a same-name and same-size file with different contents,
+then sent the remaining 11 bytes and published the exact original bytes.

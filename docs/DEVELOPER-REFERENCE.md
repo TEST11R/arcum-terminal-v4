@@ -440,7 +440,10 @@ unpublished stages. When FileUpload is available, the browser reads 2 KiB slices
 complete digest incrementally, and publishes only after the final offset
 is acknowledged. Pause stops before the next chunk. Resume queries the
 connector offset and rehashes the original file before completing. The
-browser retains the selected File while the workspace stays open. Discard
+browser retains the selected File while the workspace stays open. The tab
+also stores upload ID, path, size and complete digest for reload recovery.
+Reselect the original file to resume after reload. Bridge checks current
+authority for every action. An uncertain publication cannot auto-resume. Discard
 removes the staged upload. FileCreate remains available for empty files and
 the original small-file workflow.
 

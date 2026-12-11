@@ -587,7 +587,7 @@
         "max_chunk_bytes": 2048,
         "max_file_bytes": 137438953472,
         "max_stages_per_journal": 32,
-        "browser": "2 KiB file slices, incremental SHA-256, acknowledged progress, pause, explicit resume and discard within the open workspace",
+        "browser": "2 KiB file slices, incremental SHA-256, acknowledged progress, pause, explicit resume and discard; tab reload recovery requires reselecting the original file",
         "browser_asset": "/v4/file-sha256.mjs",
         "publication": "same-filesystem create-only rename after streamed exact size and digest verification"
       },
