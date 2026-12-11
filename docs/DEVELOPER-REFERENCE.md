@@ -577,3 +577,5 @@ The Master enrollment panel includes installer-token revocation by ID. Issuing a
 Device observations can include signed `io.root_filesystem` capacity from statvfs on the agent-visible root and `io.network` byte counters summed across agent-visible non-loopback interfaces. Each sensor is optional. Observations with I/O fields use the v2 signature domain. Bridge applies the same generation and freshness checks to v1 and v2.
 
 File Manager can inspect a regular file’s Unix mode through FileStat. FileSetMode requires its own qualified tool with FilesWrite and a fresh FileStat identity. It can toggle owner execute on a connector-owned single-link private file between 0600 and 0700. The connector refuses linked or extended-attribute files. Text replacement preserves either supported mode.
+
+File Manager can delete the current empty folder when it has a qualified DirectoryRemove tool and an unfiltered directory-page identity. The request targets a non-root path and binds the identity. The connector checks owner-only directory custody and uses nonrecursive removal. Success returns the browser to the parent listing.

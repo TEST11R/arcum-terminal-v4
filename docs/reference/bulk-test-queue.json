@@ -5,6 +5,12 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-EMPTY-FOLDER-REMOVAL",
+      "work": "Verify native remote dispatch, qualification of the separate tool and mixed-version rollout",
+      "development": "Focused filesystem protection and disposable Chromium removal and parent refresh",
+      "status": "pending"
+    },
+    {
       "id": "T4-FILE-PERMISSIONS",
       "work": "Verify native permission dispatch, mixed-version readers and revocation during mode change",
       "development": "Focused Linux mode and identity check with disposable Chromium request and refresh",

@@ -55,6 +55,7 @@ fn cap(t: &ReadTool) -> Capability {
         ReadKind::FileUpload
         | ReadKind::FileCreate
         | ReadKind::DirectoryCreate
+        | ReadKind::DirectoryRemove
         | ReadKind::FileMove
         | ReadKind::FileReplace
         | ReadKind::FileSetMode

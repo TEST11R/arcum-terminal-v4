@@ -303,3 +303,5 @@ The Bridge enrollment panel now exposes installer-token revocation. The disposab
 Passive telemetry now includes signed root filesystem capacity and non-loopback received and transmitted byte counters. Native coverage verifies old observations, rejection of altered or stripped I/O counters, and verified workspace projection. Chromium covers the new display within the existing freshness window.
 
 File Manager now exposes Unix mode and an owner-execute toggle for owner-only files. The connector filesystem test passed for authorized mode changes, denied broader mode, stale identity and mode preservation on replacement. The disposable Chromium fixture verified the stat and signed-request shape and display refresh. Native dispatch and deployed qualification remain queued.
+
+Empty-folder removal passed focused Linux and Chromium checks. The filesystem retained a populated folder with a hidden file, rejected a stale identity, and removed an empty folder with a current identity. Chromium returned to the parent after a confirmed removal. Native remote dispatch remains queued.

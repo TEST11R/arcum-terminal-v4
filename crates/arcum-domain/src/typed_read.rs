@@ -34,6 +34,7 @@ pub enum OperationKind {
     FileStat,
     DirectoryList,
     DirectoryCreate,
+    DirectoryRemove,
     FileMove,
     FileReplace,
     FileSetMode,
@@ -59,6 +60,10 @@ pub enum OperationRequest {
     },
     DirectoryCreate {
         path: String,
+    },
+    DirectoryRemove {
+        path: String,
+        expected_identity: [u8; 32],
     },
     FileMove {
         from: String,
@@ -141,6 +146,7 @@ impl OperationRequest {
             Self::FileUpload { .. } => OperationKind::FileUpload,
             Self::FileCreate { .. } => OperationKind::FileCreate,
             Self::DirectoryCreate { .. } => OperationKind::DirectoryCreate,
+            Self::DirectoryRemove { .. } => OperationKind::DirectoryRemove,
             Self::FileMove { .. } => OperationKind::FileMove,
             Self::FileReplace { .. } => OperationKind::FileReplace,
             Self::FileSetMode { .. } => OperationKind::FileSetMode,
@@ -160,6 +166,7 @@ impl OperationRequest {
             OperationKind::FileUpload
             | OperationKind::FileCreate
             | OperationKind::DirectoryCreate
+            | OperationKind::DirectoryRemove
             | OperationKind::FileMove
             | OperationKind::FileReplace
             | OperationKind::FileSetMode
@@ -322,6 +329,19 @@ impl OperationRequest {
                 b.extend_from_slice(&(path.len() as u32).to_be_bytes());
                 b.extend_from_slice(path.as_bytes());
                 b.extend_from_slice(expected_digest);
+                b.extend_from_slice(expected_identity);
+            }
+            Self::DirectoryRemove {
+                path,
+                expected_identity,
+            } => {
+                validate_path(path)?;
+                if *expected_identity == [0; 32] {
+                    return Err(Error::Invalid);
+                }
+                b.push(19);
+                b.extend_from_slice(&(path.len() as u32).to_be_bytes());
+                b.extend_from_slice(path.as_bytes());
                 b.extend_from_slice(expected_identity);
             }
             Self::DirectoryCreate { path } => {
@@ -527,6 +547,7 @@ impl OperationTool {
                 OperationKind::FileUpload
                 | OperationKind::FileCreate
                 | OperationKind::DirectoryCreate
+                | OperationKind::DirectoryRemove
                 | OperationKind::FileMove
                 | OperationKind::FileReplace
                 | OperationKind::FileSetMode

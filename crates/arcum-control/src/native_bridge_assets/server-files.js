@@ -19,6 +19,7 @@
   const activityEvents=['click','keydown','input'];
   function mount(host,view,visibility,reopen,destinations=[]){
     host.replaceChildren();
+    let emptyFolderIdentity=null;
     let path='',active=true,busy=false,listingReady=false,serial=0,selected=null,selectedBytes=null,selectedText=null;
     const abort=new AbortController(), buttons=[];
     let idleTimer,downloadAbort=null;
@@ -76,6 +77,7 @@
     const button=(label,fn)=>{const b=make('button',label);b.type='button';b.addEventListener('click',fn);buttons.push(b);return b;};
     const up=button('↑ Parent',()=>load(parent(path))),reload=button('Refresh',()=>load(path));
     const newDir=button('+ Folder',()=>create('directory')),newFile=button('+ File',()=>create('file'));
+    const deleteFolder=button('Delete empty folder',()=>confirmEmptyFolder());
     const upload=make('input');upload.type='file';upload.hidden=true;
     const pick=button('Upload',()=>upload.click());
     const pauseUpload=button('Pause upload',()=>{if(stagedUpload){stagedUpload.paused=true;update();}});
@@ -132,13 +134,15 @@
     const moveResource=button('Move to resource',()=>openTransfer(selected,'move'));
     const canMove=()=>toolFor(view,'FileRead')&&toolFor(view,'FileStat')&&toolFor(view,'FileRemove');
     copy.hidden=moveResource.hidden=destinations.length===0;
-    bar.append(up,reload,previous,next,newDir,newFile,pick,move,permissions,edit,remove,download,cancelDownload,pauseUpload,resumeUpload,cancelUpload,copy,moveResource,upload);
+    bar.append(up,reload,previous,next,newDir,deleteFolder,newFile,pick,move,permissions,edit,remove,download,cancelDownload,pauseUpload,resumeUpload,cancelUpload,copy,moveResource,upload);
     host.append(title,bar,crumb,search,message,list,preview);
     function update(){
       up.disabled=busy||!path||!toolFor(view,'DirectoryList');reload.disabled=busy||!toolFor(view,'DirectoryList');
       searchInput.disabled=searchButton.disabled=busy||!toolFor(view,'DirectoryList');
       previous.disabled=busy||!listingReady||pageIndex===0;
       next.disabled=busy||!listingReady||nextCursor===null;
+      deleteFolder.hidden=!toolFor(view,'DirectoryRemove');
+      deleteFolder.disabled=busy||!listingReady||!emptyFolderIdentity;
       newDir.disabled=busy||!listingReady||!toolFor(view,'DirectoryCreate')||!toolFor(view,'DirectoryList');newFile.disabled=busy||!listingReady||!toolFor(view,'FileCreate')||!toolFor(view,'DirectoryList');
       pick.disabled=busy||!listingReady||stagedUpload!==null||!(toolFor(view,'FileCreate')||toolFor(view,'FileUpload'));
       pauseUpload.hidden=!stagedUpload?.sending||stagedUpload.publishing;
@@ -158,7 +162,7 @@
       moveResource.disabled=busy||!listingReady||!selected||!canMove();
     }
     function invalidateListing(){
-      listingReady=false;pageCursors=[null];pageIndex=0;nextCursor=null;selected=null;selectedBytes=null;selectedText=null;
+      listingReady=false;emptyFolderIdentity=null;pageCursors=[null];pageIndex=0;nextCursor=null;selected=null;selectedBytes=null;selectedText=null;
       list.replaceChildren();preview.replaceChildren();update();
     }
     async function fileFetch(url, options){
@@ -180,7 +184,7 @@
     async function request(kind,operation,payload=[]){
       if(!active)throw Error('File workspace closed.');
       const t=toolFor(view,kind);if(!t)throw Error('Operation is not currently authorized.');
-      const mutating=['DirectoryCreate','FileCreate','FileMove','FileReplace','FileRemove','FileSetMode'].includes(kind);
+      const mutating=['DirectoryCreate','DirectoryRemove','FileCreate','FileMove','FileReplace','FileRemove','FileSetMode'].includes(kind);
       if(mutating&&!listingReady)throw Error('Refresh directory before modifying files.');
       try{
         const result=await post('/v4/ship/files',{resource:view.resource.id,visibility,tool:t.id,grant:t.grants[0],operation,payload:Array.from(payload)});
@@ -202,6 +206,10 @@
         row.disabled=!['directory','file'].includes(e.kind);row.addEventListener('click',()=>{if(busy)return;if(e.kind==='directory')load(p);else{selected=p;selectedBytes=null;selectedText=null;preview.replaceChildren();for(const r of list.children)r.removeAttribute('aria-current');row.setAttribute('aria-current','true');update();readFile(p);}});list.append(row);}
       if(!data.entries.length)list.append(make('p',query?'No matching names.':'This directory is empty.','meta'));
       listingReady=true;nextCursor=data.next??null;
+      const identity=data.identity;
+      emptyFolderIdentity=path&&!query&&pageIndex===0&&nextCursor===null&&data.omitted_names===false&&
+        data.entries.length===0&&Array.isArray(identity)&&identity.length===32&&
+        identity.every(n=>Number.isInteger(n)&&n>=0&&n<=255)?identity:null;
       if(stagedUpload?.publishing){message.textContent='Upload publication may have occurred. Check the destination and operation history.';return;}
       message.textContent=data.truncated?'Directory preview limited to 32 entries.':data.omitted_names?'Some unsupported names were omitted.':data.entries.length+' entries';
     }
@@ -484,6 +492,31 @@
       const prefix=new TextEncoder().encode('arcum-v4/operation/v1\0');
       const canonical=new Uint8Array(prefix.length+bytes.length);canonical.set(prefix);canonical.set(bytes,prefix.length);
       return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',canonical)));
+    }
+    function confirmEmptyFolder(){
+      if(busy||!listingReady||!emptyFolderIdentity)return;
+      const folder=path,identity=emptyFolderIdentity;
+      const form=make('form',undefined,'fm-create'),remove=make('button','Confirm folder deletion');
+      const cancel=make('button','Cancel');cancel.type='button';remove.type='submit';
+      cancel.addEventListener('click',()=>form.remove());
+      form.append(make('p','Permanently delete empty folder /'+folder+'?'),remove,cancel);
+      preview.replaceChildren(form);cancel.focus();
+      form.addEventListener('submit',event=>{
+        event.preventDefault();
+        if(!active||!listingReady||path!==folder||!preview.contains(form))return;
+        run(async seq=>{
+          const result=json(await request('DirectoryRemove',{
+            operation:'directory_remove',path:folder,expected_identity:identity
+          }));
+          if(!active||seq!==serial)return;
+          if(result.removed!==true){
+            invalidateListing();
+            throw Error('Folder removal could not be confirmed. Refresh before trying again.');
+          }
+          path=parent(folder);query='';searchInput.value='';crumb.textContent='/'+path;
+          await mutationDone(seq,'Empty folder deleted.');
+        });
+      });
     }
     function showPermissions(p){
       if(!p||busy||!listingReady)return;

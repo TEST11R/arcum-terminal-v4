@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add identity-checked empty-folder deletion in File Manager.
+
 - Add File Manager mode inspection and a separately qualified owner-execute toggle.
 
 - Show signed filesystem capacity and network byte totals in Server monitoring.

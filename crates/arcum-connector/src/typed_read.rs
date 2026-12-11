@@ -318,6 +318,7 @@ fn directory_page(
     }
     let bytes = serde_json::to_vec(&serde_json::json!({
         "entries": entries,
+        "identity": identity,
         "next": next,
         "omitted_names": omitted_names,
     }))
@@ -660,6 +661,31 @@ fn remove_file(
     )
 }
 
+fn remove_empty_directory(
+    root: &File,
+    path: &str,
+    identity: &[u8; 32],
+    expires: u64,
+) -> Result<Vec<u8>, ReadError> {
+    let (parent, name) = move_parent(root, path)?;
+    let folder = pinned_path(&parent, name.to_str().map_err(|_| ReadError::Denied)?)?;
+    let metadata = folder.metadata().map_err(|_| ReadError::Io)?;
+    if !metadata.is_dir()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o7777 != 0o700
+    {
+        return Err(ReadError::Denied);
+    }
+    if file_identity(&metadata) != *identity || unix_now()? >= expires {
+        return Err(ReadError::Stale);
+    }
+    if unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), libc::AT_REMOVEDIR) } != 0 {
+        return Err(ReadError::Io);
+    }
+    parent.sync_all().map_err(|_| ReadError::Io)?;
+    Ok(br#"{"removed":true}"#.to_vec())
+}
+
 fn set_file_mode(
     root: &File,
     path: &str,
@@ -929,6 +955,7 @@ pub fn execute_operation(
         ReadRequest::FileUpload { .. }
         | ReadRequest::FileCreate { .. }
         | ReadRequest::DirectoryCreate { .. }
+        | ReadRequest::DirectoryRemove { .. }
         | ReadRequest::FileMove { .. }
         | ReadRequest::FileReplace { .. }
         | ReadRequest::FileSetMode { .. }
@@ -1038,6 +1065,19 @@ pub fn execute_operation(
             expected_digest,
             Some(expected_identity),
             MAX_UPLOAD_BYTES,
+            dispatch
+                .lease
+                .expires_at
+                .min(pin.dispatch_key_expires)
+                .min(pin.authority.valid_until),
+        )?,
+        ReadRequest::DirectoryRemove {
+            path,
+            expected_identity,
+        } => remove_empty_directory(
+            root.as_ref().ok_or(ReadError::Denied)?,
+            path,
+            expected_identity,
             dispatch
                 .lease
                 .expires_at
@@ -1215,6 +1255,21 @@ mod file_operation_tests {
         let expires = unix_now().unwrap() + 30;
         create_directory(&dir, "docs", expires).unwrap();
         assert!(create_directory(&dir, "docs", expires).is_err());
+        create_directory(&dir, "remove-me", expires).unwrap();
+        let folder = path.join("remove-me");
+        let initial = file_identity(&std::fs::metadata(&folder).unwrap());
+        std::fs::write(folder.join(".hidden"), []).unwrap();
+        assert!(matches!(
+            remove_empty_directory(&dir, "remove-me", &initial, expires),
+            Err(ReadError::Stale)
+        ));
+        let occupied = file_identity(&std::fs::metadata(&folder).unwrap());
+        assert!(remove_empty_directory(&dir, "remove-me", &occupied, expires).is_err());
+        assert!(folder.join(".hidden").exists());
+        std::fs::remove_file(folder.join(".hidden")).unwrap();
+        let empty = file_identity(&std::fs::metadata(&folder).unwrap());
+        remove_empty_directory(&dir, "remove-me", &empty, expires).unwrap();
+        assert!(!folder.exists());
         let data = b"real filesystem fixture\n";
         create_file(&dir, "docs/report.txt", data, expires).unwrap();
         assert!(create_file(&dir, "docs/report.txt", b"replace", expires).is_err());

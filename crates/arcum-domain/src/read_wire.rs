@@ -135,6 +135,7 @@ impl Receipt {
             | ReadRequest::FileUpload { .. }
             | ReadRequest::FileCreate { .. }
             | ReadRequest::DirectoryCreate { .. }
+            | ReadRequest::DirectoryRemove { .. }
             | ReadRequest::FileMove { .. }
             | ReadRequest::FileReplace { .. }
             | ReadRequest::FileSetMode { .. }
