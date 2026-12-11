@@ -439,7 +439,12 @@ impl<'a, S: crate::read_worker::AuthorityProofSource> AttestedTerminal<'a, S> {
             .map_err(|_| invalid())?;
         let local = loader
             .load(&open.dispatch, &lease, &signature)
-            .map_err(|_| invalid())?;
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "terminal authority proof rejected",
+                )
+            })?;
         crate::typed_read::verify_dispatch_pin(
             &open.dispatch,
             &lease,
@@ -447,7 +452,12 @@ impl<'a, S: crate::read_worker::AuthorityProofSource> AttestedTerminal<'a, S> {
             &Self::pin(device, &local),
             &[],
         )
-        .map_err(|_| invalid())?;
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "terminal dispatch binding rejected",
+            )
+        })?;
         if local.connection.allocation.is_some() || local.authority.read_only {
             return Err(invalid());
         }

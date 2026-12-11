@@ -73,7 +73,7 @@
     "workspace": "/data/arcum-lab/master-builder.snywS96C/stage.T65PInIn/candidate-66b5a3c",
     "patch_sha256": "5202943f04bdb6515b1f2ef62398065140f16b062b43bc2be53a0fd579f45dd4",
     "job": "job_d204db0d8da3",
-    "status": "staged and launched; result pending"
+    "status": "Console fixture failed with exit 101 in 102.13 s. Build passed in 5m 23s. HTTP Open succeeded, exchange returned 503, and the worker refused the stream during initialization. The failure stage inside worker verification remained ambiguous."
   },
   "lab_populated_recovery": {
     "host": "srv22075",
