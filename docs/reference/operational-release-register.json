@@ -12,6 +12,13 @@
     "amf_pin": "a71d5aa57d01c752aba6074050e9cb1c13415643",
     "zero_main_reviewed": "8a64fd0e32a9c4b662737024da987b9be4aecc66"
   },
+  "latest_upstream_review": {
+    "terminal_main": "70a7a694bddbb1bd00385a1a461514dfe8a1ebf4",
+    "mini_horizon_main": "2366bee760597e47dd683b11d387522b5d18d7a5",
+    "ssdb_canonical": "91f94d0aa63cd92cf0b6e2785e0f71d60f36b6bf",
+    "arcum_auth_main": "92272950898602ae463ea1f7c25468e409ca6694",
+    "result": "Mini Horizon CP-012 passed a locked offline workspace check against the verified directory sources. Remote dispatch and ANP remain gated with unchanged pins. Arcum Auth checkpoint 019 adds exact opaque-token resource binding. Bridge integration remains open."
+  },
   "deployment": {
     "bridge": "srv22073",
     "destination": "srv22075",
@@ -60,6 +67,12 @@
     "file_read": "Exit 101 in 86.94 s. Native File Read admission returned Denied in the fixture's two-step lease preparation path.",
     "follow_up": "The File Read fixture now uses the same fenced admission and fresh signing clock as production. It passed locally in 17.26 s. Additional Console fixture diagnostics preserve worker open and exchange errors. Console passed locally in 34.03 s. The b2455b3 disk-backed File Read rerun passed in 173.30 s, including the signed non-root listing and cancellation denial. The b2455b3 disk-backed Console rerun exited 101 in 100.77 s with HTTP 503 at open, before any worker diagnostic was emitted. Console disk-backed availability remains open."
   },
+  "lab_populated_recovery": {
+    "host": "srv22075",
+    "source_revision": "b2455b3870394dc65eb915d63c14330e3fccbeca",
+    "fixture": "native_enrolled_ship_recovery",
+    "result": "Passed on mounted disk as an unprivileged user in 205.96 s. Restored data kept LOCKED mode and accepted the current device, while denying the retired device and an unknown member."
+  },
   "lab_recovery_smoke": {
     "host": "srv22075",
     "engine_revision": "c2715349e4b3fdcfb517e6e86fd7510bdac91742",
@@ -67,9 +80,10 @@
     "fixture": "/data/arcum-lab/master-builder.snywS96C/recovery.EYP6xrsY",
     "backup_sha256": "4c6f25e7a6fbbc1c9efd1bab3bb596c4135407d7ce7586f1faf67dc99b13e1f8",
     "result": "Native backup, restore and reconnect commands passed for a fresh private application with the Ship membership schema. The restored connection descriptor differed from the original. The engine rejected a truncated archive and refused overwrites of an existing backup and restore target.",
-    "remaining": "Repeat populated Arcum recovery on the destination lab. Qualify installer integration and recovery custody with the source host unavailable."
+    "remaining": "Qualify installer integration and recovery custody with the source host unavailable."
   },
   "local_evidence": {
+    "terminal_open_diagnostics": "68 control unit tests passed with 2 ignored socket fixtures. Native Console open can classify HTTP 503 failures in operator logs without logging engine error strings or resource identifiers. Destination rerun pending.",
     "populated_ship_recovery": "The native_enrolled_ship_recovery regression passed in 11.92 s against pinned SSDB in the disposable Cloud lab. After enrollment and generation rotation, it stopped the engine, took a native backup, restored and reconnected under a new Rack identity, restarted the engine, and verified LOCKED mode, current device acceptance, retired device denial, and unknown member denial.",
     "terminal_exchange_closure": "The response now rechecks local session expiry and cancellation before releasing buffered worker output. The boundary regression and 66 other control unit tests passed, and the native HTTP Console fixture passed in 32.90 s. These are Cloud sandbox results.",
     "terminal_abandoned_open": "A focused blocking worker regression passed. Dropping the open handle kept the only slot occupied until the worker exited, after which the slot could be reserved again.",

@@ -1356,6 +1356,19 @@ mod terminal_quota_tests {
     }
 
     #[test]
+    fn terminal_diagnostics_omit_engine_error_contents() {
+        use crate::native_delivery::DeliveryError;
+
+        let error = DeliveryError::Claim(StoreError::Engine("private diagnostic".into()));
+        assert_eq!(terminal_failure_category(&error), "authority_engine");
+        assert_eq!(terminal_error(error), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            terminal_failure_category(&DeliveryError::Transport),
+            "transport"
+        );
+    }
+
+    #[test]
     fn response_requires_live_entry_after_worker_returns() {
         use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -1431,6 +1444,30 @@ fn terminal_error(e: crate::native_delivery::DeliveryError) -> StatusCode {
         _ => StatusCode::SERVICE_UNAVAILABLE,
     }
 }
+// Keep engine error contents, credentials and resource identifiers out of logs.
+fn terminal_failure_category(error: &crate::native_delivery::DeliveryError) -> &'static str {
+    use crate::native_delivery::DeliveryError;
+    match error {
+        DeliveryError::Claim(StoreError::Engine(_)) => "authority_engine",
+        DeliveryError::Claim(_) => "authority",
+        DeliveryError::Clock => "deadline",
+        DeliveryError::Signer => "signer",
+        DeliveryError::Transport => "transport",
+        DeliveryError::Receipt => "receipt",
+        DeliveryError::Unconfirmed => "unconfirmed",
+        DeliveryError::Commit(_) => "commit",
+    }
+}
+
+fn terminal_open_error(error: crate::native_delivery::DeliveryError) -> StatusCode {
+    let category = terminal_failure_category(&error);
+    let status = terminal_error(error);
+    if status == StatusCode::SERVICE_UNAVAILABLE {
+        eprintln!("native console open unavailable: {category}");
+    }
+    status
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ConsoleOpen {
@@ -1483,7 +1520,7 @@ async fn terminal_open(
                     rows: q.rows,
                 },
             )
-            .map_err(terminal_error)
+            .map_err(terminal_open_error)
         })
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
