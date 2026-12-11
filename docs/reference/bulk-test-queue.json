@@ -5,6 +5,14 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-CONSOLE-EXCHANGE-SERIAL",
+      "work": "Reject a competing same-session HTTP exchange while an admitted exchange holds the PTY, then verify normal input, output, resize, and close",
+      "environment": "unprivileged Linux native SSDB and same-host PTY fixture",
+      "status": "executed-local",
+      "scope": "Optimized pinned engine passed on tmpfs. Mounted-disk and deployed cross-host Console checks remain open.",
+      "command": ["cargo", "test", "--locked", "-p", "arcum-connector", "--features", "live", "-p", "arcum-store", "--features", "live", "--test", "native_file_fast_browser_flow", "native_terminal_http_flow", "--", "--exact", "--nocapture"]
+    },
+    {
       "id": "T4-OP-E02",
       "work": "abandoned opener cleanup, overload, 100 independent interactive sessions and authorization interruption",
       "environment": "authorized enrolled two-host lab followed by real fleet",

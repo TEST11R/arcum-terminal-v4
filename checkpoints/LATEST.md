@@ -186,3 +186,12 @@ Real native SSDB persistent-storage integration regression `native_enrollment_ob
 The 100-server operational release tracks implementation and qualification in [the operational release register](../docs/reference/operational-release-register.json). The candidate introduces configurable Console quotas and retains the existing native admission and release gates.
 
 The Console exchange now rechecks local session closure and expiry before returning worker output. Native destination evidence and outstanding checks remain in the operational release register.
+
+Console exchange admission continuation (ACT-04). Bridge reserves one exchange per
+terminal session before validating the input and queuing native work. Overlap
+returns HTTP 409 and keeps the admitted exchange and its PTY alive. The
+reservation stays with the blocking worker if the HTTP request disconnects.
+Existing credential, deadline, cancellation and native output checks still
+apply. A diagnostic names the authorization phase without printing engine
+errors or request identifiers. See the operational release register for test
+results and the isolated srv22075 job.

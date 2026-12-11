@@ -255,7 +255,8 @@ impl Session {
         input: Option<&Frame>,
     ) -> Result<Option<Frame>, DeliveryError> {
         let result = (|| {
-            self.current(registry, catalog, user, account_expires)?;
+            self.current(registry, catalog, user, account_expires)
+                .inspect_err(|_| eprintln!("native console exchange preflight refused"))?;
             let c = self.channel.as_mut().ok_or(DeliveryError::Transport)?;
             if let Some(frame) = input {
                 c.stream
@@ -282,7 +283,10 @@ impl Session {
                 .rx
                 .read(&mut c.stream)
                 .map_err(|_| DeliveryError::Transport)?;
-            self.current(registry, catalog, user, account_expires)?;
+            self.current(registry, catalog, user, account_expires)
+                .inspect_err(|_| {
+                    eprintln!("native console exchange output authorization refused")
+                })?;
             Ok(Some(frame))
         })();
         if result.is_err() || matches!(&result, Ok(Some(Frame::Closed))) {

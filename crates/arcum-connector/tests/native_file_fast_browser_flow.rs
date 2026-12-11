@@ -1889,6 +1889,67 @@ impl arcum_control::native_terminal_unix::TerminalAuthorityProvider for Terminal
     }
 }
 
+// Pause a single exchange after it is admitted and forwards its input.
+type ExchangePause = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
+
+struct PausedTerminalRuntime {
+    runtime: arcum_control::native_terminal_unix::ScopedUnixTerminalRuntime,
+    pause: std::sync::Mutex<Option<ExchangePause>>,
+}
+
+impl arcum_control::native_terminal::TerminalRuntime for PausedTerminalRuntime {
+    fn available(&self, resource: &InventoryResource) -> bool {
+        self.runtime.available(resource)
+    }
+
+    fn open(
+        &self,
+        resource: &InventoryResource,
+    ) -> Result<arcum_control::native_terminal::TerminalChannel, DeliveryError> {
+        let mut channel = self.runtime.open(resource)?;
+        channel.stream = Box::new(PausedTerminalTransport {
+            stream: channel.stream,
+            pause: self.pause.lock().unwrap().take(),
+        });
+        Ok(channel)
+    }
+}
+
+struct PausedTerminalTransport {
+    stream: Box<dyn arcum_control::native_terminal::TerminalTransport>,
+    pause: Option<ExchangePause>,
+}
+
+impl std::io::Read for PausedTerminalTransport {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.stream.read(buf)
+    }
+}
+
+impl std::io::Write for PausedTerminalTransport {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.stream.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+impl arcum_control::native_terminal::TerminalTransport for PausedTerminalTransport {
+    fn begin_frame(&mut self) -> std::io::Result<()> {
+        self.stream.begin_frame()
+    }
+
+    fn output_ready(&mut self) -> std::io::Result<bool> {
+        if let Some((entered, resume)) = self.pause.take() {
+            entered.send(()).unwrap();
+            resume.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
+        self.stream.output_ready()
+    }
+}
+
 fn exercise_terminal_http(path: &Path, fixture: HttpFixture, visibility: Uuid, grant: Uuid) {
     use arcum_control::{
         native_files::unix_runtime::RoutePin,
@@ -1929,9 +1990,13 @@ fn exercise_terminal_http(path: &Path, fixture: HttpFixture, visibility: Uuid, g
         listener: Mutex::new(Some(listener)),
         finished: Mutex::new(Some(finished)),
     });
-    let terminal = Arc::new(
-        ScopedUnixTerminalRuntime::new([TerminalRoute { pin, worker_key }], provider).unwrap(),
-    );
+    let (entered, exchange_entered) = mpsc::channel();
+    let (resume_exchange, resume) = mpsc::channel();
+    let terminal = Arc::new(PausedTerminalRuntime {
+        runtime: ScopedUnixTerminalRuntime::new([TerminalRoute { pin, worker_key }], provider)
+            .unwrap(),
+        pause: Mutex::new(Some((entered, resume))),
+    });
     let session = path.join("sessions.json");
     let config = path.join("bridge.json");
     let protected = |p: &Path, value: serde_json::Value| {
@@ -2009,7 +2074,26 @@ fn exercise_terminal_http(path: &Path, fixture: HttpFixture, visibility: Uuid, g
     let poll = serde_json::json!({"session":id,"input":null}).to_string();
     assert!(send("exchange", &other, &poll).starts_with("HTTP/1.1 403 "));
     let input=serde_json::json!({"session":id,"input":{"type":"input","bytes":b"native-http-console-fixture\n"}}).to_string();
-    let mut response = send("exchange", &headers, &input);
+    let mut response = std::thread::scope(|scope| {
+        let admitted = scope.spawn(|| send("exchange", &headers, &input));
+        if let Err(error) = exchange_entered.recv_timeout(Duration::from_secs(100)) {
+            drop(resume_exchange);
+            let response = admitted.join().unwrap();
+            panic!(
+                "admitted exchange did not reach the transport ({error}): {}",
+                response.lines().next().unwrap_or("")
+            );
+        }
+        let competing = send("exchange", &headers, &poll);
+        let invalid =
+            serde_json::json!({"session":id,"input":{"type":"resize","cols":0,"rows":30}})
+                .to_string();
+        let competing_invalid = send("exchange", &headers, &invalid);
+        resume_exchange.send(()).unwrap();
+        assert!(competing.starts_with("HTTP/1.1 409 "));
+        assert!(competing_invalid.starts_with("HTTP/1.1 409 "));
+        admitted.join().unwrap()
+    });
     let deadline = Instant::now() + Duration::from_secs(45);
     let mut output = Vec::new();
     loop {

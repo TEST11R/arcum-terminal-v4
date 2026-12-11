@@ -1356,6 +1356,30 @@ mod terminal_quota_tests {
     }
 
     #[test]
+    fn overlapping_exchange_is_refused_until_the_admitted_worker_exits() {
+        let slot = Arc::new(tokio::sync::Semaphore::new(1));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let (started, worker_started) = std::sync::mpsc::channel();
+        let (resume, worker_resume) = std::sync::mpsc::channel();
+        runtime.block_on(async {
+            let permit = reserve_terminal_exchange(&slot).unwrap();
+            let work = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                started.send(()).unwrap();
+                worker_resume.recv().unwrap();
+            });
+            worker_started.recv().unwrap();
+            let competing = reserve_terminal_exchange(&slot);
+            resume.send(()).unwrap();
+            assert!(matches!(competing, Err(StatusCode::CONFLICT)));
+            work.await.unwrap();
+            assert!(reserve_terminal_exchange(&slot).is_ok());
+        });
+    }
+
+    #[test]
     fn terminal_diagnostics_omit_engine_error_contents() {
         use crate::native_delivery::DeliveryError;
 
@@ -1418,6 +1442,7 @@ struct TerminalEntry {
     expires: u64,
     cancelled: Arc<std::sync::atomic::AtomicBool>,
     session: std::sync::Mutex<crate::native_terminal::Session>,
+    exchange_slot: Arc<tokio::sync::Semaphore>,
     _slot: TerminalSlot,
 }
 struct TerminalAccess {
@@ -1538,6 +1563,7 @@ async fn terminal_open(
         expires,
         cancelled,
         session: std::sync::Mutex::new(session),
+        exchange_slot: Arc::new(tokio::sync::Semaphore::new(1)),
         _slot: slot,
     });
     {
@@ -1609,6 +1635,14 @@ fn terminal_live(
         && !cancelled.load(std::sync::atomic::Ordering::Acquire)
 }
 
+fn reserve_terminal_exchange(
+    slot: &Arc<tokio::sync::Semaphore>,
+) -> Result<tokio::sync::OwnedSemaphorePermit, StatusCode> {
+    Arc::clone(slot)
+        .try_acquire_owned()
+        .map_err(|_| StatusCode::CONFLICT)
+}
+
 async fn terminal_exchange(
     State(s): State<Arc<NativeBridge>>,
     auth: Option<Extension<VerifiedAccount>>,
@@ -1622,6 +1656,9 @@ async fn terminal_exchange(
         return Err(StatusCode::FORBIDDEN);
     }
     let entry = terminal_entry(&t, a, q.session)?;
+    // Admit at most one exchange before queuing native work. A competing
+    // client request must not tear down the admitted exchange or its PTY.
+    let exchange_slot = reserve_terminal_exchange(&entry.exchange_slot)?;
     let input = q.input.map(|v| match v {
         ConsoleInput::Input { bytes } => Frame::Input(bytes),
         ConsoleInput::Resize { cols, rows } => Frame::Resize { cols, rows },
@@ -1635,10 +1672,11 @@ async fn terminal_exchange(
     }
     let worker_entry = Arc::clone(&entry);
     let result = tokio::task::spawn_blocking(move || {
+        let _exchange_slot = exchange_slot;
         let mut session = worker_entry
             .session
             .try_lock()
-            .map_err(|_| StatusCode::CONFLICT)?;
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         if worker_entry
             .cancelled
             .load(std::sync::atomic::Ordering::Acquire)

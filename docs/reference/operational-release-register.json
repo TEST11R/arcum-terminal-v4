@@ -121,5 +121,17 @@
     "authority": ["token replacement", "revocation", "cross-Ship rejection"],
     "installation": ["fresh", "upgrade", "rollback", "automatic enrollment"]
   },
+  "console_serial_exchange_continuation": {
+    "baseline": "0033cfb8bbe1e09c69875cd62158b213f1e8956b",
+    "implementation": "One admitted native HTTP exchange per Console session. Reject overlap with 409 before queueing work, preserve the PTY, and log whether a current authorization check failed before input or before releasing output.",
+    "cloud_control": "69 tests passed, including competing exchange admission. Both non-root socket tests passed separately. Connector library tests passed (10 regular and 3 non-root).",
+    "cloud_native_initial": "A pinned debug SSDB build with disposable tmpfs state reached Console open, then failed with 503 at exchange preflight. The worker reported rejected authority during opening. Earlier 40-second fixture waits masked the HTTP status.",
+    "cloud_native_optimized": "The exact candidate passed in 33.56 seconds with a locally built optimized SSDB at c2715349e4b3fdcfb517e6e86fd7510bdac91742 (binary SHA-256 3947876e659d8e01438106e191df7acdc584d868f61c1bf92d3355587ffa4fcc). Rust 1.89, unprivileged, tmpfs database and pacing. Both valid and invalid overlapping exchanges returned 409, and the admitted session completed PTY input, output, resize and close. Total measured user and system CPU time were 13.76 and 1.14 seconds, and the retained disposable fixture occupied 30 MiB.",
+    "lab_job": "job_9dd94e7b5686",
+    "lab_directory": "/data/arcum-lab/console-serial.on608Hy6",
+    "lab_runtime_source_manifest_sha256": "f5b8d76a1bf83c67bb5fb57a1e02b1ce63f7a5e9cf9bcd6f7ed1b2054a5b2386",
+    "lab_scope": "Same-host unprivileged fixture with the pinned engine and mounted disk. The submitted snapshot predates a test wait adjustment and extraction of the unchanged exchange reservation logic into a tested helper.",
+    "deployment": "No service activation or release acceptance change."
+  },
   "test_queue": "bulk-test-queue.json"
 }

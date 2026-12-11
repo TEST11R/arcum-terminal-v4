@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reject overlapping native Console exchanges without closing the admitted request or its PTY. Record the phase of rejected authority checks.
+
 - Discard native Console output when the session closes or expires before the Bridge returns the worker response.
 
 - Add configurable process, user and Inventory-resource limits for pending and active native Console sessions. Keep the quota reservation with the PTY open worker if an HTTP request disconnects.
