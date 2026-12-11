@@ -35,7 +35,7 @@
       "requires": "Arcum Auth b0d2fc36d74e3e149ba14f2212b0c19ca6ca5a76 or later with introspection metadata",
       "command": ["python3", "scripts/run-native-auth-smoke.py", "AUTH_BIN", "SSDB_BIN", "LIVE_TEST_BIN", "PRIVATE_LAB_PARENT"],
       "status": "executed-local",
-      "scope": "Same-host real-process bearer and browser session smoke passed. Deployed cross-host identity, production-backed Auth storage, and identity-provider redirect sign-in remain open."
+      "scope": "Same-host real-process bearer and browser session smoke passed. Deployed cross-host identity, production-backed Auth storage, identity-provider redirect sign-in, and signed launcher execution remain open."
     },
     {
       "id": "T4-CONSOLE-EXCHANGE-SERIAL",

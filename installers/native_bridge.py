@@ -145,17 +145,40 @@ def revoke(path, ship, user):
     return count
 
 
+def validate_runtime_auth(config, prefix):
+    cfg = private_read(config)
+    if not isinstance(cfg, dict) or config.is_relative_to(prefix):
+        raise ValueError("native Bridge config must remain outside the signed stage")
+    sessions = cfg.get("sessions")
+    external = cfg.get("arcum_auth")
+    if (sessions is None) == (external is None):
+        raise ValueError("configure exactly one native Bridge account authority")
+    ship = canonical_uuid(cfg["route"]["scope"]["tenant"])
+
+    def runtime_file(value):
+        if not isinstance(value, str) or not Path(value).is_absolute():
+            raise ValueError("absolute private authentication file required")
+        path = trusted_parent(value)
+        if path.is_relative_to(prefix):
+            raise ValueError("runtime authentication files must remain outside the signed stage")
+        return path
+
+    if sessions is not None:
+        session_rows(runtime_file(sessions), ship)
+        return
+    if not isinstance(external, dict) or external.get("ship") != ship:
+        raise ValueError("external account authority Ship mismatch")
+    private_read(runtime_file(external.get("credential_file")))
+    if external.get("ca_certificate_file") is not None:
+        private_read(runtime_file(external["ca_certificate_file"]))
+
+
 def launch(bundle, prefix, key, config, *, expected_version=None, expected_source_revision=None):
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise ValueError("Linux x86_64 lab required")
     prefix = trusted_parent(prefix)
     config = trusted_parent(config)
-    cfg = private_read(config)
-    if not isinstance(cfg, dict) or not isinstance(cfg.get("sessions"), str):
-        raise ValueError("native Bridge config required")
-    session_rows(Path(cfg["sessions"]), canonical_uuid(cfg["route"]["scope"]["tenant"]))
-    if config.is_relative_to(prefix) or Path(cfg["sessions"]).is_relative_to(prefix):
-        raise ValueError("runtime configuration must remain outside the signed stage")
+    validate_runtime_auth(config, prefix)
     pins = dict(expected_version=expected_version, expected_source_revision=expected_source_revision)
     if not prefix.exists() and not prefix.is_symlink():
         stage(bundle, prefix, key, **pins)

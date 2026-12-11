@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Allow signed Bridge launch with private Arcum Auth runtime configuration.
+
 - Enable browser token sign-in and sign-out for Arcum Auth-backed Bridge.
 
 - Support configurable relay chunks up to 32 KiB and verified empty-file publication.

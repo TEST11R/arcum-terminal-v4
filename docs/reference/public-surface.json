@@ -772,6 +772,7 @@
   },
   "native_bridge_arcum_auth": {
     "configuration": "arcum_auth",
+    "signed_launcher": "native_bridge.py launch accepts private external Auth configuration outside the signed stage",
     "exclusive_with": "sessions",
     "credential": "Arcum Auth access bearer or secure browser session",
     "browser_routes": ["GET /", "GET /v4/session", "POST /v4/session", "POST /v4/signout"],
