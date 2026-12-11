@@ -1,7 +1,7 @@
 //! Linux server-specific, bounded observation adapter. No arbitrary command,
 //! arguments, service mutation, process inspection or raw journal extraction.
 use crate::typed_read::ReadError;
-use arcum_domain::server::ServerMetrics;
+use arcum_domain::server::{FilesystemMetrics, IoMetrics, NetworkTotals, ServerMetrics};
 use std::{
     fs::File,
     io::Read,
@@ -92,6 +92,74 @@ pub fn metrics() -> Result<Vec<u8>, ReadError> {
     }
     serde_json::to_vec(&m).map_err(|_| io())
 }
+fn root_filesystem_metrics() -> Option<FilesystemMetrics> {
+    let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    if unsafe { libc::statvfs(c"/".as_ptr(), stats.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    let stats = unsafe { stats.assume_init() };
+    let total_bytes = (stats.f_blocks as u64).checked_mul(stats.f_frsize as u64)?;
+    let available_bytes = (stats.f_bavail as u64).checked_mul(stats.f_frsize as u64)?;
+    (total_bytes > 0 && available_bytes <= total_bytes).then_some(FilesystemMetrics {
+        total_bytes,
+        available_bytes,
+    })
+}
+
+fn network_totals(input: &str) -> Result<NetworkTotals, ReadError> {
+    let mut totals = NetworkTotals {
+        received_bytes: 0,
+        transmitted_bytes: 0,
+    };
+    let mut lines = input.lines();
+    if !lines.next().is_some_and(|line| line.contains("Receive"))
+        || !lines.next().is_some_and(|line| line.contains("bytes"))
+    {
+        return Err(io());
+    }
+    for line in lines {
+        let (name, fields) = line.rsplit_once(':').ok_or_else(io)?;
+        if name.trim() == "lo" {
+            continue;
+        }
+        let mut counters = fields.split_whitespace();
+        let rx = unsigned(counters.next())?;
+        let tx = unsigned(counters.nth(7))?;
+        totals.received_bytes = totals.received_bytes.checked_add(rx).ok_or_else(io)?;
+        totals.transmitted_bytes = totals.transmitted_bytes.checked_add(tx).ok_or_else(io)?;
+    }
+    Ok(totals)
+}
+
+/// Optional passive telemetry. A missing or unreadable sensor is omitted.
+pub fn io_metrics() -> Option<IoMetrics> {
+    let root_filesystem = root_filesystem_metrics();
+    let network = proc("/proc/net/dev")
+        .and_then(|input| network_totals(&input))
+        .ok();
+    (root_filesystem.is_some() || network.is_some()).then_some(IoMetrics {
+        root_filesystem,
+        network,
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn passive_network_totals_exclude_loopback_and_reject_bad_counters() {
+    let header = "Inter-| Receive | Transmit\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\n";
+    let sample = format!(
+        "{header}lo: 100 0 0 0 0 0 0 0 900\neth0: 24 0 0 0 0 0 0 0 60\nwlan0: 6 0 0 0 0 0 0 0 3\n"
+    );
+    assert_eq!(
+        network_totals(&sample).unwrap(),
+        NetworkTotals {
+            received_bytes: 30,
+            transmitted_bytes: 63
+        }
+    );
+    assert!(network_totals(&format!("{header}eth0: 1 2")).is_err());
+}
+
 /// systemctl show with fixed properties and a validated exact unit. No
 /// shell or service lifecycle control; never interpret service output as a
 /// command. Kill and reap on timeout. Bounded output is below pipe capacity.

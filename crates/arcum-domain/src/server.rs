@@ -108,6 +108,54 @@ impl SignedServerDetails {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FilesystemMetrics {
+    pub total_bytes: u64,
+    pub available_bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkTotals {
+    pub received_bytes: u64,
+    pub transmitted_bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IoMetrics {
+    pub root_filesystem: Option<FilesystemMetrics>,
+    pub network: Option<NetworkTotals>,
+}
+
+impl IoMetrics {
+    fn valid(&self) -> bool {
+        (self.root_filesystem.is_some() || self.network.is_some())
+            && self
+                .root_filesystem
+                .as_ref()
+                .is_none_or(|fs| fs.total_bytes != 0 && fs.available_bytes <= fs.total_bytes)
+    }
+
+    fn append_signing_bytes(&self, bytes: &mut Vec<u8>) {
+        if let Some(fs) = &self.root_filesystem {
+            bytes.push(1);
+            bytes.extend_from_slice(&fs.total_bytes.to_be_bytes());
+            bytes.extend_from_slice(&fs.available_bytes.to_be_bytes());
+        } else {
+            bytes.push(0);
+        }
+        if let Some(network) = &self.network {
+            bytes.push(1);
+            bytes.extend_from_slice(&network.received_bytes.to_be_bytes());
+            bytes.extend_from_slice(&network.transmitted_bytes.to_be_bytes());
+        } else {
+            bytes.push(0);
+        }
+    }
+}
+
 /// Device-signed passive observations. Independent from command admission.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -120,6 +168,8 @@ pub struct Observation {
     pub kernel: String,
     pub architecture: String,
     pub metrics: ServerMetrics,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub io: Option<IoMetrics>,
     pub signature: Vec<u8>,
 }
 impl Observation {
@@ -132,10 +182,15 @@ impl Observation {
             || !text(&self.kernel, 160)
             || !text(&self.architecture, 32)
             || !self.metrics.valid()
+            || self.io.as_ref().is_some_and(|io| !io.valid())
         {
             return None;
         }
-        let mut b = b"arcum-v4/server-observation/v1\0".to_vec();
+        let mut b = if self.io.is_some() {
+            b"arcum-v4/server-observation/v2\0".to_vec()
+        } else {
+            b"arcum-v4/server-observation/v1\0".to_vec()
+        };
         for id in [self.ship, self.resource, self.connector] {
             b.extend_from_slice(id.as_bytes());
         }
@@ -157,6 +212,9 @@ impl Observation {
         for s in [&self.kernel, &self.architecture] {
             b.extend_from_slice(&(s.len() as u32).to_be_bytes());
             b.extend_from_slice(s.as_bytes());
+        }
+        if let Some(io) = &self.io {
+            io.append_signing_bytes(&mut b);
         }
         Some(b)
     }

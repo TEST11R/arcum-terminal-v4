@@ -907,6 +907,7 @@ fn native_install_token_rotation_and_replay() {
             cpu_idle_ticks: 60,
             load_milli: [0, 0, 0],
         },
+        io: None,
         signature: vec![],
     };
     sample.signature =

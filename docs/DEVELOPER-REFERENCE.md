@@ -573,3 +573,5 @@ The native Auth smoke accepts `--auth-ssdb-bin PATH` to provision a dedicated pr
 POST /v4/ship/install-token returns the opaque token, its UUID and expiry. A current Master can POST the UUID as `id` to /v4/ship/install-token/revoke from the configured HTTPS Origin. The native fenced commit revokes an unused token or revokes a redeemed token and retires its exact active generation. Repeating the request for a revoked token returns HTTP 204.
 
 The Master enrollment panel includes installer-token revocation by ID. Issuing a token prefills its ID. The panel clears the matching installer command only after Bridge confirms revocation.
+
+Device observations can include signed `io.root_filesystem` capacity from statvfs on the agent-visible root and `io.network` byte counters summed across agent-visible non-loopback interfaces. Each sensor is optional. Observations with I/O fields use the v2 signature domain. Bridge applies the same generation and freshness checks to v1 and v2.

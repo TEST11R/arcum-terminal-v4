@@ -5,6 +5,12 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-SIGNED-IO-TELEMETRY",
+      "work": "Verify deployed observation on heterogeneous Linux hosts and mixed-version rollout",
+      "development": "Focused Linux collector, signed native observation and Chromium display fixtures",
+      "status": "pending"
+    },
+    {
       "id": "T4-INSTALL-TOKEN-REVOCATION",
       "work": "Verify native browser revocation, cross-Ship refusal and deployed agent disconnect after explicit revocation",
       "development": "Disposable native HTTP and SSDB fixture covers open and spent revocation, telemetry refusal and fresh generation replacement. Chromium route fixture covers refused and confirmed browser revocation.",

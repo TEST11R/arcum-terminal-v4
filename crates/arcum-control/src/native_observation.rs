@@ -48,6 +48,8 @@ pub struct Sample {
     pub architecture: String,
     pub metrics: arcum_domain::server::ServerMetrics,
     pub cpu_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub io: Option<arcum_domain::server::IoMetrics>,
 }
 pub struct Hub {
     registry: ShipRuntimeRegistry,
@@ -159,6 +161,7 @@ impl Telemetry for TelemetryView<'_> {
             architecture: observation.architecture.clone(),
             metrics: observation.metrics.clone(),
             cpu_percent: *cpu_percent,
+            io: observation.io.clone(),
         }))
     }
 }
@@ -216,6 +219,7 @@ mod tests {
                 cpu_idle_ticks: 50,
                 load_milli: [0; 3],
             },
+            io: None,
             signature: Vec::new(),
         };
         // This projection test seeds the verified cache directly. Acceptance

@@ -2523,6 +2523,7 @@ fn enrollment_observation_http_flow(recover: bool, external: Option<ExternalAuth
                 cpu_idle_ticks: idle,
                 load_milli: [0, 0, 0],
             },
+            io: None,
             signature: vec![],
         };
         o.signature = key.sign(&o.signing_bytes().unwrap()).to_bytes().to_vec();
@@ -2565,11 +2566,45 @@ fn enrollment_observation_http_flow(recover: bool, external: Option<ExternalAuth
     assert_eq!(view["file_manager"], false);
     assert_eq!(view["terminal_ready"], false);
     std::thread::sleep(Duration::from_secs(1));
-    let second_sample = observe(&first, &device, 200, 90);
+    let mut second_sample = observe(&first, &device, 200, 90);
+    use arcum_domain::server::{FilesystemMetrics, IoMetrics, NetworkTotals};
+    second_sample.io = Some(IoMetrics {
+        root_filesystem: Some(FilesystemMetrics {
+            total_bytes: 4096,
+            available_bytes: 1024,
+        }),
+        network: Some(NetworkTotals {
+            received_bytes: 1200,
+            transmitted_bytes: 200,
+        }),
+    });
+    second_sample.signature = device
+        .sign(&second_sample.signing_bytes().unwrap())
+        .to_bytes()
+        .to_vec();
     let mut tampered = second_sample.clone();
-    tampered.metrics.memory_available_bytes = 1024;
+    tampered
+        .io
+        .as_mut()
+        .unwrap()
+        .network
+        .as_mut()
+        .unwrap()
+        .received_bytes += 1;
     submit(&tampered, 403);
+    let mut stripped = second_sample.clone();
+    stripped.io = None;
+    submit(&stripped, 403);
     submit(&second_sample, 204);
+    let io_view = workspace(first.resource);
+    assert_eq!(
+        io_view["observation"]["io"]["network"]["received_bytes"],
+        1200
+    );
+    assert_eq!(
+        io_view["observation"]["io"]["root_filesystem"]["available_bytes"],
+        1024
+    );
     assert_eq!(
         workspace(first.resource)["observation"]["cpu_percent"],
         50.0

@@ -299,3 +299,5 @@ Arcum Auth `1ba68ef0ca6325aff5349c1c72f6e96f4e910823` fixes unpaced native rack 
 Native Bridge now exposes explicit installer-token revocation by UUID. The native fixture covers unused and redeemed token revocation, idempotency, wrong Origin, denied claim and telemetry, and fresh replacement on the same Server. Existing execution release gates remain closed.
 
 The Bridge enrollment panel now exposes installer-token revocation. The disposable Chromium fixture verified that a refused request preserves the token ID and installer command, and a confirmed request clears both. Native end-to-end browser revocation and deployed agent disconnect remain queued.
+
+Passive telemetry now includes signed root filesystem capacity and non-loopback received and transmitted byte counters. Native coverage verifies old observations, rejection of altered or stripped I/O counters, and verified workspace projection. Chromium covers the new display within the existing freshness window.

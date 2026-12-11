@@ -397,6 +397,7 @@ fn observe(path: &Path, k: &SigningKey) -> io::Result<()> {
         kernel: format!("{} {}", str_of(&u.sysname)?, str_of(&u.release)?),
         architecture: str_of(&u.machine)?,
         metrics,
+        io: arcum_connector::server::io_metrics(),
         signature: vec![],
     };
     o.signature = sign_connector(k, &o.signing_bytes().ok_or_else(bad)?).to_vec();

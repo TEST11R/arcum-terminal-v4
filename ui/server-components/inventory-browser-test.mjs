@@ -51,7 +51,7 @@ const server=createServer(async(req,res)=>{
    value={resource,origin:'fixture',mode:'ready',visibility_expires:expires,tools:[],file_manager:false};
    if(provideObservation&&resource.id===resources[0].id){
     value.server={enrollment:'enrolled',binding:'not_bound',generation:1,expires_at:expires,capabilities:[]};
-    value.observation={observed_at:Math.floor(Date.now()/1000),cpu_percent:12.5,kernel:'fixture',architecture:'x86_64',metrics:{logical_cpu_count:2,memory_total_bytes:2147483648,memory_available_bytes:1073741824,load_milli:[100,200,300],uptime_seconds:3600}};
+    value.observation={observed_at:Math.floor(Date.now()/1000),cpu_percent:12.5,kernel:'fixture',architecture:'x86_64',io:{root_filesystem:{total_bytes:10737418240,available_bytes:5368709120},network:{received_bytes:3221225472,transmitted_bytes:2147483648}},metrics:{logical_cpu_count:2,memory_total_bytes:2147483648,memory_available_bytes:1073741824,load_milli:[100,200,300],uptime_seconds:3600}};
    }
   }
   else if(u.pathname==='/v4/ship/jobs')value={ship,jobs:[]};
@@ -95,6 +95,9 @@ try{
  await page.click('.quick-menu [data-inventory-module="server.monitoring"]');
  await page.waitForFunction(()=>document.getElementById('workspace-state').textContent==='Signed device observation received');
  assert.match(await page.$eval('#observation',e=>e.textContent),/12.5%/);
+ assert.match(await page.$eval('#observation',e=>e.textContent),/Root storage available5.00 GiB \/ 10.00 GiB/);
+ assert.match(await page.$eval('#observation',e=>e.textContent),/Network received3.00 GiB/);
+
  const beforeExpiry=requests.length;
  await page.evaluate(()=>{
   const actualNow=Date.now.bind(Date);
