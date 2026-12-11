@@ -18,6 +18,10 @@ const root=join(lab,'files'),assets=join(lab,'assets');
 await mkdir(root);
 await mkdir(join(root,'docs'));
 await writeFile(join(root,'docs','report.txt'),'actual disposable file\n');
+const rangeFixture=Buffer.concat([Buffer.alloc(32768,17),Buffer.from('final chunk')]);
+await writeFile(join(root,'docs','range.bin'),rangeFixture);
+const identity=data=>bytes(createHash('sha256').update(data).digest());
+
 const staged=spawnSync(process.execPath,[join(here,'stage-assets.mjs'),assets],{stdio:'inherit'});
 assert.equal(staged.status,0);
 const allowed=new Set(['DirectoryList','FileStat','FileRead','FileCreate','DirectoryCreate','FileMove','FileReplace','FileRemove']);
@@ -42,7 +46,7 @@ window.startTerminal=async(mode='normal')=>{
 };
 `;
 const html='<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/bridge.css"><link rel="stylesheet" href="/xterm.css"><script src="/server-files.js" defer></script><script type="module" src="/fixture.mjs"></script></head><body><main style="width:900px"><section id="files"></section><section id="terminal"></section></main></body></html>';
-let failNextList=false,uncertainWrites=0;
+let failNextList=false,uncertainWrites=0,failRange=false,holdRange=false;
 const server=createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,'http://localhost');
@@ -51,8 +55,19 @@ const server=createServer(async(req,res)=>{
    const q=JSON.parse(Buffer.concat(chunks));assert.equal(q.resource,'test-resource');assert.equal(q.visibility,'test-visibility');assert.equal(q.grant,'test-grant');assert.ok(allowed.has(q.tool));
    const o=q.operation;let result;
    if(o.operation==='directory_list'){assert.equal(q.tool,'DirectoryList');if(failNextList){failNextList=false;res.writeHead(503).end();return;}const dir=o.path===null?root:pathFor(o.path);const entries=(await readdir(dir,{withFileTypes:true})).map(e=>({name:e.name,kind:e.isDirectory()?'directory':'file'})).sort((a,b)=>a.name.localeCompare(b.name));result=bytes({entries,truncated:false,omitted_names:false});}
-   else if(o.operation==='file_stat'){assert.equal(q.tool,'FileStat');const s=await stat(pathFor(o.path));result=bytes({size_bytes:s.size});}
-   else if(o.operation==='file_read'){assert.equal(q.tool,'FileRead');result=bytes((await readFile(pathFor(o.path))).subarray(o.offset,o.offset+o.length));}
+   else if(o.operation==='file_stat'){
+     assert.equal(q.tool,'FileStat');const data=await readFile(pathFor(o.path));
+     result=bytes({size_bytes:data.length,identity:identity(data)});
+   }
+   else if(o.operation==='file_read'){
+     assert.equal(q.tool,'FileRead');const data=await readFile(pathFor(o.path));
+     assert.ok(o.length<=32768);
+     if(o.path==='docs/range.bin'&&o.offset>0)assert.ok(Array.isArray(o.expected_identity));
+     if(o.expected_identity){assert.deepEqual(o.expected_identity,identity(data));}
+     if(failRange&&o.path==='docs/range.bin'&&o.offset>0){res.writeHead(409).end();return;}
+     if(holdRange&&o.path==='docs/range.bin'&&o.offset>0){res.setTimeout(5000,()=>res.destroy());return;}
+     result=bytes(data.subarray(o.offset,o.offset+o.length));
+   }
    else if(o.operation==='directory_create'){assert.equal(q.tool,'DirectoryCreate');await mkdir(pathFor(o.path));result=bytes({created:true});}
    else if(o.operation==='file_create'){assert.equal(q.tool,'FileCreate');const b=Buffer.from(q.payload);assert.equal(b.length,o.length);assert.deepEqual(Array.from(createHash('sha256').update('arcum-v4/operation/v1\0').update(b).digest()),o.content_digest);await writeFile(pathFor(o.path),b,{flag:'wx'});result=bytes({created:true});if(o.path.endsWith('/refresh-failed.txt'))failNextList=true;if(o.path.endsWith('/uncertain.txt')){uncertainWrites++;res.writeHead(503).end();return;}}
    else if(o.operation==='file_move'){assert.equal(q.tool,'FileMove');await rename(pathFor(o.from),pathFor(o.to));result=bytes({moved:true});}
@@ -86,6 +101,38 @@ try{
  await page.goto('http://127.0.0.1:'+server.address().port+'/',{waitUntil:'networkidle0'});
  await clickText('.fm-entry','docs');await clickText('.fm-entry','report.txt');
  await page.waitForFunction(()=>document.querySelector('.fm-preview pre')?.textContent.includes('actual disposable file'));
+ await page.evaluate(()=>{
+   window.showSaveFilePicker=async()=>({async createWritable(){
+     window.download={chunks:[],closed:false,aborted:false};
+     return {
+       async write(bytes){window.download.chunks.push(Array.from(bytes));},
+       async close(){window.download.closed=true;},
+       async abort(){window.download.aborted=true;}
+     };
+   }});
+ });
+ await clickText('.fm-entry','range.bin');
+ await page.waitForFunction(()=>document.querySelector('.fm-status')?.textContent==='File preview');
+ await clickText('.fm-toolbar button','Download');
+ await page.waitForFunction(()=>window.download?.closed);
+ let saved=await page.evaluate(()=>window.download);
+ assert.deepEqual(saved.chunks.map(chunk=>chunk.length),[32768,11]);
+ assert.deepEqual(Buffer.from(saved.chunks.flat()),rangeFixture);
+ failRange=true;
+ await clickText('.fm-toolbar button','Download');
+ await page.waitForFunction(()=>window.download?.aborted);
+ saved=await page.evaluate(()=>window.download);
+ assert.equal(saved.closed,false);
+ assert.deepEqual(saved.chunks.map(chunk=>chunk.length),[32768]);
+ failRange=false;
+ holdRange=true;
+ await clickText('.fm-toolbar button','Download');
+ await page.waitForFunction(()=>window.download?.chunks.length===1&&!window.download.aborted);
+ await clickText('.fm-toolbar button','Cancel download');
+ await page.waitForFunction(()=>window.download?.aborted&&document.querySelector('.fm-status')?.textContent==='Download canceled');
+ assert.equal(await page.evaluate(()=>window.download.closed),false);
+ holdRange=false;
+
  await clickText('.fm-toolbar button','+ Folder');await page.type('.fm-create input','nested');await clickText('.fm-create button','Create');
  await page.waitForFunction(()=>Array.from(document.querySelectorAll('.fm-entry')).some(x=>x.textContent.includes('nested')));
  assert.ok((await stat(join(root,'docs','nested'))).isDirectory());

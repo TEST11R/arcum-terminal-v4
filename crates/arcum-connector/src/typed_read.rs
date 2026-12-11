@@ -249,11 +249,22 @@ fn same_file_snapshot(a: &Metadata, b: &Metadata) -> bool {
         && a.ctime() == b.ctime()
         && a.ctime_nsec() == b.ctime_nsec()
 }
-fn bounded_file(root: &File, path: &str, offset: u64, length: u32) -> Result<Vec<u8>, ReadError> {
+fn bounded_file(
+    root: &File,
+    path: &str,
+    offset: u64,
+    length: u32,
+    expected_identity: Option<&[u8; 32]>,
+) -> Result<Vec<u8>, ReadError> {
     let pinned = pinned_file(root, path)?;
     let m = pinned.metadata().map_err(|_| ReadError::Io)?;
     if !m.is_file() || m.nlink() != 1 || offset > m.len() {
         return Err(ReadError::Denied);
+    }
+    if let Some(identity) = expected_identity {
+        if file_identity(&m) != *identity || u64::from(length) > m.len() - offset {
+            return Err(ReadError::Stale);
+        }
     }
     // Reopen only the pinned, already inspected regular inode, never the
     // caller's pathname. Refuse if the file was replaced or gained links.
@@ -816,11 +827,13 @@ pub fn execute_operation(
             path,
             offset,
             length,
+            expected_identity,
         } => bounded_file(
             root.as_ref().ok_or(ReadError::Denied)?,
             path,
             *offset,
             *length,
+            expected_identity.as_ref(),
         )?,
     };
     if unix_now()?
@@ -865,9 +878,38 @@ mod file_operation_tests {
         create_file(&dir, "docs/report.txt", data, expires).unwrap();
         assert!(create_file(&dir, "docs/report.txt", b"replace", expires).is_err());
         assert_eq!(
-            bounded_file(&dir, "docs/report.txt", 0, 1024).unwrap(),
+            bounded_file(&dir, "docs/report.txt", 0, 1024, None).unwrap(),
             data
         );
+        let range_path = "docs/range.bin";
+        let range_len = arcum_domain::typed_read::MAX_FILE_READ;
+        let mut range_data = vec![7; range_len as usize];
+        range_data.extend_from_slice(b"last bytes");
+        std::fs::write(path.join(range_path), &range_data).unwrap();
+        let stat: serde_json::Value =
+            serde_json::from_slice(&file_stat(&dir, range_path).unwrap()).unwrap();
+        let identity: [u8; 32] = serde_json::from_value(stat["identity"].clone()).unwrap();
+        let first = bounded_file(&dir, range_path, 0, range_len, Some(&identity)).unwrap();
+        assert_eq!(first, range_data[..range_len as usize]);
+        let offset = u64::from(range_len);
+        assert_eq!(
+            bounded_file(&dir, range_path, offset, 10, Some(&identity)).unwrap(),
+            b"last bytes"
+        );
+        assert!(matches!(
+            bounded_file(&dir, range_path, offset, 11, Some(&identity)),
+            Err(ReadError::Stale)
+        ));
+        let replacement_path = path.join("docs/range.replacement");
+        range_data[0] ^= 1;
+        std::fs::write(&replacement_path, &range_data).unwrap();
+        std::fs::rename(replacement_path, path.join(range_path)).unwrap();
+        assert!(matches!(
+            bounded_file(&dir, range_path, offset, 10, Some(&identity)),
+            Err(ReadError::Stale)
+        ));
+        std::fs::remove_file(path.join(range_path)).unwrap();
+
         // The root lock is shared by independently opened connector workers.
         lock_write_root(&dir).unwrap();
         let other_root = root_dir(&path, true).unwrap();
@@ -884,19 +926,19 @@ mod file_operation_tests {
         .is_err());
         assert!(publish_file(&dir, "docs/report.txt", replacement, Some(&old), 0).is_err());
         assert_eq!(
-            bounded_file(&dir, "docs/report.txt", 0, 1024).unwrap(),
+            bounded_file(&dir, "docs/report.txt", 0, 1024, None).unwrap(),
             data
         );
         publish_file(&dir, "docs/report.txt", replacement, Some(&old), expires).unwrap();
         assert_eq!(
-            bounded_file(&dir, "docs/report.txt", 0, 1024).unwrap(),
+            bounded_file(&dir, "docs/report.txt", 0, 1024, None).unwrap(),
             replacement
         );
         assert!(remove_file(&dir, "docs/report.txt", &old, None, expires).is_err());
         let changed = operation_digest(replacement);
         assert!(remove_file(&dir, "docs/report.txt", &changed, None, 0).is_err());
         remove_file(&dir, "docs/report.txt", &changed, None, expires).unwrap();
-        assert!(bounded_file(&dir, "docs/report.txt", 0, 1024).is_err());
+        assert!(bounded_file(&dir, "docs/report.txt", 0, 1024, None).is_err());
         create_file(&dir, "docs/report.txt", data, expires).unwrap();
         create_file(&dir, "docs/large", &vec![0; 2048], expires).unwrap();
         std::fs::write(path.join("docs/large"), vec![0; 2049]).unwrap();
@@ -920,18 +962,18 @@ mod file_operation_tests {
             Err(ReadError::Stale)
         ));
         assert_eq!(
-            bounded_file(&dir, "docs/report.txt", 0, 1024).unwrap(),
+            bounded_file(&dir, "docs/report.txt", 0, 1024, None).unwrap(),
             data
         );
         assert_eq!(
-            bounded_file(&dir, "docs/report.txt", data.len() as u64, 32).unwrap(),
+            bounded_file(&dir, "docs/report.txt", data.len() as u64, 32, None).unwrap(),
             b""
         );
         assert_eq!(
-            bounded_file(&dir, "docs/report.txt", 1, 2).unwrap(),
+            bounded_file(&dir, "docs/report.txt", 1, 2, None).unwrap(),
             &data[1..3]
         );
-        assert!(bounded_file(&dir, "docs/report.txt", data.len() as u64 + 1, 1).is_err());
+        assert!(bounded_file(&dir, "docs/report.txt", data.len() as u64 + 1, 1, None).is_err());
         let before = std::fs::metadata(path.join("docs/report.txt")).unwrap();
         assert!(same_file_snapshot(&before, &before));
         std::fs::write(
@@ -947,8 +989,11 @@ mod file_operation_tests {
         assert!(move_file(&dir, "docs/report.txt", "other/existing", expires).is_err());
         assert!(move_file(&dir, "docs/report.txt", "other/late", 0).is_err());
         move_file(&dir, "docs/report.txt", "other/renamed", expires).unwrap();
-        assert_eq!(bounded_file(&dir, "other/renamed", 0, 1024).unwrap(), data);
-        assert!(bounded_file(&dir, "docs/report.txt", 0, 1024).is_err());
+        assert_eq!(
+            bounded_file(&dir, "other/renamed", 0, 1024, None).unwrap(),
+            data
+        );
+        assert!(bounded_file(&dir, "docs/report.txt", 0, 1024, None).is_err());
         move_file(&dir, "other/renamed", "docs/report.txt", expires).unwrap();
         std::fs::hard_link(path.join("docs/report.txt"), path.join("other/hard")).unwrap();
         assert!(move_file(&dir, "other/hard", "other/nope", expires).is_err());
@@ -958,7 +1003,7 @@ mod file_operation_tests {
         std::fs::remove_file(path.join("other/existing")).unwrap();
         std::fs::remove_dir(path.join("other")).unwrap();
         symlink("docs/report.txt", path.join("link")).unwrap();
-        assert!(bounded_file(&dir, "link", 0, 10).is_err());
+        assert!(bounded_file(&dir, "link", 0, 10, None).is_err());
         assert!(move_file(&dir, "link", "renamed-link", expires).is_err());
         assert!(remove_file(&dir, "link", &old, None, expires).is_err());
         assert!(publish_file(&dir, "link", replacement, Some(&old), expires).is_err());
@@ -972,7 +1017,10 @@ mod file_operation_tests {
             v["entries"],
             serde_json::json!([{"name":"docs","kind":"directory"},{"name":"link","kind":"symlink"}])
         );
-        assert_eq!(bounded_file(&dir, "docs/original.txt", 0, 1024).unwrap(), data);
+        assert_eq!(
+            bounded_file(&dir, "docs/original.txt", 0, 1024, None).unwrap(),
+            data
+        );
         let v: serde_json::Value =
             serde_json::from_slice(&directory_list(&dir, Some("docs"), 32).unwrap()).unwrap();
         assert_eq!(

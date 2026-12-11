@@ -130,6 +130,7 @@ try {
   await mkdir(dirDownloads);
   const session=await page.createCDPSession();
   await session.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:dirDownloads});
+  await page.evaluate(()=>{window.showSaveFilePicker=undefined;});
   await page.$eval('#file-manager .fm-toolbar',b=>{
     const button=Array.from(b.querySelectorAll('button')).find(x=>x.textContent==='Download');
     if(!button || button.disabled) throw Error('Authorized Download was unavailable');

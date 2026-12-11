@@ -5,6 +5,12 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-PINNED-DOWNLOAD",
+      "work": "Qualify native multi-range downloads across deployed hosts, including source replacement, interruption and durable resume",
+      "development": "Focused Rust identity/range tests and disposable Chromium two-range byte reconstruction, failed range and cancellation",
+      "status": "pending"
+    },
+    {
       "id": "T4-AUTH-NATIVE-HTTP",
       "work": "Exercise configured native Bridge against the real Arcum Auth authority over TLS with an explicit Ship and principal binding",
       "environment": "disposable native SSDB, Arcum Auth file rack, and loopback TLS 1.3 proxy",

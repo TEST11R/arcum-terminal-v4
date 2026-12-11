@@ -978,6 +978,7 @@ async fn transfer_file(
                 path: request.source.path.clone(),
                 offset: 0,
                 length: MAX_FILE_CREATE + 1,
+                expected_identity: None,
             },
             Vec::new(),
         );

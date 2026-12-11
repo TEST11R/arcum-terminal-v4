@@ -222,3 +222,19 @@ The same-host smoke uses the Auth file rack and a loopback TLS 1.3 proxy.
 Run it with scripts/run-native-auth-smoke.py, the three built executables,
 and a lab parent allowed by Bridge's configuration permissions. Deployment
 and external browser sign-in remain open.
+
+Pinned File Manager download continuation. Each signed FileRead range can
+require the exact file identity returned by FileStat and rejects a changed
+file or an incomplete range. Compatible browsers write 32 KiB at a time to
+a staged destination, show progress, and allow cancellation before
+publication. The original unpinned preview encoding is preserved.
+
+Focused domain and connector tests passed. Chromium reconstructed a
+32 KiB plus 11 byte fixture over two ranges and discarded staging after
+both a rejected range and a canceled request. The same-host read-only
+native Bridge and pinned SSDB browser fixture passed signed listing,
+preview and byte-exact small download in 46.29 seconds. Its first attempt
+used a lab path too long for the worker Unix socket. A shorter isolated
+path resolved fixture startup. T4-PINNED-DOWNLOAD tracks cross-host and
+durable resume verification. Uploads and remote direct transfers still
+use their existing limits.

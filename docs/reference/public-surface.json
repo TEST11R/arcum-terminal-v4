@@ -590,8 +590,9 @@
       "runtime_mounted": false,
       "scoped_linux_unix_runtime": "opt-in trusted composition; exact resource/generation, independent signer/host pins, deferred peer exchange",
       "browser_read_only_fixture": "passed directory list, preview and byte-exact download; same-host non-root; writes disabled",
-      "preview": "single bounded read; complete download checks fresh metadata and exact length",
-      "read_consistency": "exact bounded read length with pinned inode size, modification and change metadata checked before and after read; no cross-operation snapshot",
+      "preview": "single bounded read",
+      "download": "FileStat identity pins each signed range; 32768 bytes maximum per operation. Browser file save picker provides bounded writes and progress. Cancellation or failed range aborts staging. Browsers without the picker retain the single-range limit.",
+      "read_consistency": "exact bounded read length with pinned inode size, modification and change metadata checked before and after read; identity-pinned download ranges require matching FileStat metadata",
       "peer_exchange_deadline": "single monotonic deadline for deferred Unix peer exchange; no reconnect after failure",
       "mutation_refresh": "confirmed create, upload, move, replace and remove clear stale entries and distinguish subsequent listing failure; no retry",
       "uncertain_transfer": "after submitted copy or move fails, times out or returns malformed result, close picker and clear source entries; inspect both resources and history before manual refresh; preflight failure does not submit a transfer; no automatic replay"

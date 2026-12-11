@@ -72,6 +72,8 @@ pub enum OperationRequest {
         path: String,
         offset: u64,
         length: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_identity: Option<[u8; 32]>,
     },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -274,19 +276,24 @@ impl OperationRequest {
                 path,
                 offset,
                 length,
+                expected_identity,
             } => {
                 validate_path(path)?;
                 if *length == 0
                     || *length > MAX_FILE_READ
                     || offset.checked_add(u64::from(*length)).is_none()
+                    || expected_identity == &Some([0; 32])
                 {
                     return Err(Error::Invalid);
                 }
-                b.push(2);
+                b.push(if expected_identity.is_some() { 14 } else { 2 });
                 b.extend_from_slice(&(path.len() as u32).to_be_bytes());
                 b.extend_from_slice(path.as_bytes());
                 b.extend_from_slice(&offset.to_be_bytes());
                 b.extend_from_slice(&length.to_be_bytes());
+                if let Some(identity) = expected_identity {
+                    b.extend_from_slice(identity);
+                }
             }
         }
         Ok(b)
@@ -430,6 +437,37 @@ mod move_tests {
 mod small_mutation_tests {
     use super::*;
     use crate::execution_authority::operation_digest;
+    #[test]
+    fn pinned_file_read_binds_identity_and_retains_legacy_encoding() {
+        let preview: ReadRequest = serde_json::from_value(serde_json::json!({
+            "operation": "file_read", "path": "docs/a", "offset": 5, "length": 2
+        }))
+        .unwrap();
+        let mut expected = b"arcum-v4/connector-read/v1\0".to_vec();
+        expected.push(2);
+        expected.extend_from_slice(&6u32.to_be_bytes());
+        expected.extend_from_slice(b"docs/a");
+        expected.extend_from_slice(&5u64.to_be_bytes());
+        expected.extend_from_slice(&2u32.to_be_bytes());
+        assert_eq!(preview.canonical_bytes().unwrap(), expected);
+        assert!(serde_json::to_value(preview)
+            .unwrap()
+            .get("expected_identity")
+            .is_none());
+
+        let pinned = |identity| ReadRequest::FileRead {
+            path: "docs/a".into(),
+            offset: 5,
+            length: 2,
+            expected_identity: Some(identity),
+        };
+        expected[b"arcum-v4/connector-read/v1\0".len()] = 14;
+        expected.extend_from_slice(&[7; 32]);
+        assert_eq!(pinned([7; 32]).canonical_bytes().unwrap(), expected);
+        assert_ne!(pinned([8; 32]).canonical_bytes().unwrap(), expected);
+        assert!(pinned([0; 32]).canonical_bytes().is_err());
+    }
+
     #[test]
     fn small_mutations_bind_old_and_new_content_and_path() {
         let old = operation_digest(b"old");

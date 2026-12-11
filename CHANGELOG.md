@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Stream native File Manager downloads to a browser save destination with signed, identity-matched ranges, progress and cancellation.
+
 - Add opt-in Arcum Auth bearer identity for the native Bridge using HTTPS introspection and explicit Ship/account bindings.
 
 - Reject overlapping native Console exchanges without closing the admitted request or its PTY. Record the phase of rejected authority checks.

@@ -409,7 +409,14 @@ Native Bridge sign-in reliability: invalid/inactive sessions return 401, explici
 
 Bridge request and PTY lifecycle hardening: superseding a dashboard refresh or inventory selection aborts the browser's old HTTP read, discards stale results, and does not retry mutations or imply server-side cancellation. The Linux PTY primitive releases its master descriptor on explicit closure, EOF or authority failure even if the object remains retained; repeated closure is idempotent. No remote transport, execution binding, lease extension or native audit-capacity change.
 
-Native File Manager preview requests one bounded FileRead and identifies possibly truncated output. Complete downloads still use fresh FileStat plus FileRead, and must match the expected byte count. No operation grant or transport limit changed.
+Native File Manager previews use one bounded FileRead. Downloads first obtain
+the signed FileStat size and identity, then request exact ranges of up to 32 KiB
+with that identity in the signed FileRead parameters. A changed inode or
+metadata, invalid range, failed receipt or short output stops the download.
+Browser save pickers write each range to a staged destination and publish
+when every range succeeds. Cancel aborts the current request and discards
+the staged output. Browsers without the save picker retain the 32 KiB
+download limit. The FileRead grant and per-operation limit still apply.
 
 Native File Manager integration (V4-011, MAPT-024/026/050): a scoped Linux Unix-peer channel is deferred until the native signed dispatch is claimed. The runtime accepts trusted pre-provisioned resource, connector, generation and signer pins, never a browser-selected destination. Independently supplied attestation, signed response and worker closure remain mandatory. The isolated non-root same-host Chromium fixture on 2026-12-06 passed login, real directory listing, preview and byte-exact download against the pinned SSDB engine. Writes remained disabled. The preview is one bounded read; download checks fresh metadata and exact returned length. This is a lab runtime composition API, not cross-host deployment or independent signer custody qualification. The default Bridge listener still has no mounted file runtime; terminal transport and full remote write qualification remain open. No new account, grant, authority mode or schema change.
 

@@ -13,6 +13,7 @@
   const toolFor=(v,kind)=>v.tools.find(t=>t.operation===kind&&t.availability==='candidate'&&t.grants.length>0);
   function decode(bytes){if(!Array.isArray(bytes)||bytes.some(b=>!Number.isInteger(b)||b<0||b>255))throw Error('Invalid file response');return Uint8Array.from(bytes);}
   const json=bytes=>JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+  const FILE_READ_BYTES=32768;
   const IDLE_MS=5*60*1000;
   const REQUEST_TIMEOUT_MS=90*1000;
   const activityEvents=['click','keydown','input'];
@@ -20,7 +21,7 @@
     host.replaceChildren();
     let path='',active=true,busy=false,listingReady=false,serial=0,selected=null,selectedBytes=null,selectedText=null;
     const abort=new AbortController(), buttons=[];
-    let idleTimer;
+    let idleTimer,downloadAbort=null;
     function armIdle(){
       clearTimeout(idleTimer);
       if(active&&!busy)idleTimer=setTimeout(pause,IDLE_MS);
@@ -52,12 +53,13 @@
     const pick=button('Upload',()=>upload.click());upload.addEventListener('change',()=>{const f=upload.files[0];upload.value='';if(!f||!active||busy||!listingReady)return;if(f.size>2048){message.textContent='This adapter accepts new files up to 2 KiB.';return;}try{const p=join(path,f.name);run(async seq=>{const bytes=new Uint8Array(await f.arrayBuffer());if(!active||seq!==serial)return;await submitCreate(p,bytes);await mutationDone(seq,'File uploaded.');});}catch(e){message.textContent=e.message;}});
     const move=button('Rename / move',()=>moveSelected());
     const edit=button('Edit text',()=>changeSelected(false)),remove=button('Delete file',()=>changeSelected(true));
-    const download=button('Download',()=>{if(!selected)return;readFile(selected,true);});
+    const download=button('Download',()=>{if(!selected)return;downloadFile(selected);});
+    const cancelDownload=button('Cancel download',()=>{downloadAbort?.abort();cancelDownload.disabled=true;});
     const copy=button('Copy to resource',()=>openTransfer(selected,'copy'));
     const moveResource=button('Move to resource',()=>openTransfer(selected,'move'));
     const canMove=()=>toolFor(view,'FileRead')&&toolFor(view,'FileStat')&&toolFor(view,'FileRemove');
     copy.hidden=moveResource.hidden=destinations.length===0;
-    bar.append(up,reload,newDir,newFile,pick,move,edit,remove,download,copy,moveResource,upload);
+    bar.append(up,reload,newDir,newFile,pick,move,edit,remove,download,cancelDownload,copy,moveResource,upload);
     host.append(title,bar,crumb,message,list,preview);
     function update(){
       up.disabled=busy||!path||!toolFor(view,'DirectoryList');reload.disabled=busy||!toolFor(view,'DirectoryList');
@@ -66,6 +68,8 @@
       edit.disabled=busy||!selected||selectedText===null||!toolFor(view,'FileReplace')||!toolFor(view,'DirectoryList');
       remove.disabled=busy||!selected||selectedBytes===null||!toolFor(view,'FileRemove')||!toolFor(view,'DirectoryList');
       download.disabled=busy||!selected||!toolFor(view,'FileRead')||!toolFor(view,'FileStat');
+      cancelDownload.hidden=downloadAbort===null;
+      cancelDownload.disabled=downloadAbort===null||downloadAbort.signal.aborted;
       copy.disabled=busy||!listingReady||!selected||!toolFor(view,'FileRead');
       moveResource.disabled=busy||!listingReady||!selected||!canMove();
     }
@@ -77,7 +81,9 @@
       const deadline=new AbortController();
       const timer=setTimeout(()=>deadline.abort(),REQUEST_TIMEOUT_MS);
       try{
-        const signal=AbortSignal.any([abort.signal,deadline.signal]);
+        const signals=[abort.signal,deadline.signal];
+        if(downloadAbort)signals.push(downloadAbort.signal);
+        const signal=AbortSignal.any(signals);
         const res=await fetch(url,{credentials:'same-origin',cache:'no-store',redirect:'error',signal,...options});
         if(!res.ok)throw Error(res.status===401?'Session expired':res.status===403?'Access denied':res.status===409?'Authority changed; reselect server. Check operation history before retrying a write.':res.status===413?'Transfer is limited to 2 KiB.':'Server operation unavailable or unconfirmed. No automatic retry.');
         return await res.json();
@@ -109,30 +115,79 @@
         if(e.kind==='file'&&destinations.length&&toolFor(view,'FileRead')){
           row.addEventListener('contextmenu',event=>{event.preventDefault();openTransfer(p);});
         }
-        row.disabled=!['directory','file'].includes(e.kind);row.addEventListener('click',()=>{if(busy)return;if(e.kind==='directory')load(p);else{selected=p;selectedBytes=null;selectedText=null;preview.replaceChildren();for(const r of list.children)r.removeAttribute('aria-current');row.setAttribute('aria-current','true');update();readFile(p,false);}});list.append(row);}
+        row.disabled=!['directory','file'].includes(e.kind);row.addEventListener('click',()=>{if(busy)return;if(e.kind==='directory')load(p);else{selected=p;selectedBytes=null;selectedText=null;preview.replaceChildren();for(const r of list.children)r.removeAttribute('aria-current');row.setAttribute('aria-current','true');update();readFile(p);}});list.append(row);}
       if(!data.entries.length)list.append(make('p','This directory is empty.','meta'));
       listingReady=true;
       message.textContent=data.truncated?'Directory preview limited to 32 entries.':data.omitted_names?'Some unsupported names were omitted.':data.entries.length+' entries';
     }
     async function load(p){return run(async seq=>{try{const data=json(await request('DirectoryList',{operation:'directory_list',path:p||null,max_entries:32}));if(!active||seq!==serial)return;path=p;crumb.textContent='/'+path;render(data);}catch(e){if(active&&seq===serial)invalidateListing();throw e;}});}
-    async function readFile(p,save){return run(async seq=>{
-      const read=length=>request('FileRead',{operation:'file_read',path:p,offset:0,length});
-      if(save){
-        const stat=json(await request('FileStat',{operation:'file_stat',path:p}));
-        if(!Number.isSafeInteger(stat.size_bytes)||stat.size_bytes<0)throw Error('Invalid file size');
-        if(stat.size_bytes>32768)throw Error('This adapter downloads files up to 32 KiB.');
-        const bytes=stat.size_bytes===0?new Uint8Array():await read(stat.size_bytes);
-        if(!active||seq!==serial)return;
-        if(bytes.length!==stat.size_bytes)throw Error('File changed during download');
-        const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));const a=make('a');a.href=url;a.download=p.split('/').pop();a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);message.textContent='Download prepared';return;
+    const readRange=(path,offset,length,identity)=>request('FileRead',{
+      operation:'file_read',path,offset,length,...(identity?{expected_identity:identity}:{})
+    });
+    async function downloadFile(p){return run(async seq=>{
+      const name=p.split('/').pop();
+      let destination;
+      if(typeof global.showSaveFilePicker==='function'){
+        try{destination=await global.showSaveFilePicker({suggestedName:name});}
+        catch(error){if(error.name==='AbortError'){message.textContent='Download canceled';return;}throw error;}
       }
-      // Preview needs one fresh, capability-checked read. Only a complete
-      // download needs an exact stat before reading.
-      const bytes=await read(32768);
+      if(!active||seq!==serial)return;
+      downloadAbort=new AbortController();
+      update();
+      try{
+        const stat=json(await request('FileStat',{operation:'file_stat',path:p}));
+        const size=stat.size_bytes;
+        if(!Number.isSafeInteger(size)||size<0)throw Error('Invalid file size');
+        const identity=decode(stat.identity);
+        if(identity.length!==32||identity.every(b=>b===0))throw Error('Invalid file identity');
+        const read=async(offset,length)=>{
+          const bytes=await readRange(p,offset,length,Array.from(identity));
+          if(!active||seq!==serial||downloadAbort.signal.aborted)throw Error('Download canceled');
+          if(bytes.length!==length)throw Error('File changed during download');
+          return bytes;
+        };
+        if(!destination){
+          if(size>FILE_READ_BYTES)throw Error('Large downloads require a browser with a file save picker.');
+          const bytes=size===0?new Uint8Array():await read(0,size);
+          if(!active||seq!==serial||downloadAbort.signal.aborted)return;
+          const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));
+          const a=make('a');a.href=url;a.download=name;a.click();
+          setTimeout(()=>URL.revokeObjectURL(url),1000);
+          message.textContent='Download prepared';
+          return;
+        }
+        if(!active||seq!==serial||downloadAbort.signal.aborted)return;
+        const writer=await destination.createWritable();
+        try{
+          for(let offset=0;offset<size;){
+            if(!active||seq!==serial||downloadAbort.signal.aborted)throw Error('Download canceled');
+            const bytes=await read(offset,Math.min(FILE_READ_BYTES,size-offset));
+            await writer.write(bytes);
+            offset+=bytes.length;
+            if(active)message.textContent=offset+' of '+size+' bytes downloaded';
+          }
+          if(!active||seq!==serial||downloadAbort.signal.aborted)throw Error('Download canceled');
+          cancelDownload.disabled=true;
+          await writer.close();
+          message.textContent='Download saved';
+        }catch(error){
+          await writer.abort().catch(()=>{});
+          throw error;
+        }
+      }catch(error){
+        if(!downloadAbort.signal.aborted)throw error;
+        if(active)message.textContent='Download canceled';
+      }finally{
+        downloadAbort=null;
+        update();
+      }
+    });}
+    async function readFile(p){return run(async seq=>{
+      const bytes=await readRange(p,0,FILE_READ_BYTES);
       if(!active||seq!==serial)return;
       preview.replaceChildren(make('h3',p),make('p',bytes.length===32768?'32 KiB preview · larger files are truncated':bytes.length+' preview bytes','meta'));
       selectedBytes=bytes.length<=2048?bytes:null;selectedText=null;
-      try{const s=new TextDecoder('utf-8',{fatal:true}).decode(bytes);if(s.includes('\0'))throw Error();if(selectedBytes!==null)selectedText=s;preview.append(make('pre',s));}catch{preview.append(make('p','Binary file. Use Download for supported file sizes.'));}
+      try{const s=new TextDecoder('utf-8',{fatal:true}).decode(bytes);if(s.includes('\0'))throw Error();if(selectedBytes!==null)selectedText=s;preview.append(make('pre',s));}catch{preview.append(make('p','Binary file. Use Download to save it.'));}
       message.textContent='File preview';
     });}
     // After an acknowledged mutation, discard all stale selection and entries.
@@ -254,7 +309,7 @@
       preview.replaceChildren();
       form.append(make('p',deleting?'Permanently delete '+p+'? Only this exact file will be removed.':'Edit '+p+' · 2 KiB limit. Changes to the original will cause this request to be refused.'));
       if(!deleting)form.append(input);form.append(submit,cancel);preview.append(form);
-      cancel.addEventListener('click',()=>{preview.replaceChildren();readFile(p,false);});
+      cancel.addEventListener('click',()=>{preview.replaceChildren();readFile(p);});
       form.addEventListener('submit',e=>{e.preventDefault();if(!active||!listingReady||!preview.contains(form))return;run(async seq=>{
         const expected_digest=await digest(original);
         if(deleting){await request('FileRemove',{operation:'file_remove',path:p,expected_digest});}

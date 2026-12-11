@@ -133,6 +133,13 @@ impl Receipt {
             ReadRequest::DirectoryList { .. } => MAX_FILE_READ as usize,
             ReadRequest::FileRead { length, .. } => *length as usize,
         };
+        let pinned_read = matches!(
+            d.operation,
+            ReadRequest::FileRead {
+                expected_identity: Some(_),
+                ..
+            }
+        );
         if self.ship != b.ship
             || self.job != b.job
             || self.nonce != d.lease.nonce
@@ -146,6 +153,7 @@ impl Receipt {
             || self.observed_at > now
             || self.output_len as usize != output.len()
             || self.output_digest != operation_digest(output)
+            || (pinned_read && self.state == ResultState::Succeeded && output.len() != limit)
             || output.len() > limit
             || output.len() > MAX_FILE_READ as usize
             || (self.state == ResultState::Succeeded && self.observed_at >= d.lease.expires_at)
