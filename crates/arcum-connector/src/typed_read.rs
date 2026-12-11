@@ -4,10 +4,15 @@
 //! reopened on errors. No network listener or credential-bearing service.
 use arcum_domain::{
     common_authority::{request_digest, Connection, ExecutionPolicy, Tool},
-    execution_authority::{operation_digest, verify_exact_lease, CurrentAuthority},
+    execution_authority::{
+        operation_digest, operation_hasher, verify_exact_lease, CurrentAuthority,
+    },
     inventory::InventoryResource,
-    typed_read::{DirectoryCursor, ReadDispatch, ReadRequest, ReadTool},
+    typed_read::{
+        DirectoryCursor, ReadDispatch, ReadRequest, ReadTool, MAX_FILE_CREATE, MAX_UPLOAD_BYTES,
+    },
 };
+use sha2::Digest;
 use std::{
     collections::BTreeMap,
     ffi::CString,
@@ -429,7 +434,16 @@ fn publish_file(
     }
     let (dir, name) = move_parent(root, path)?;
     let original = expected
-        .map(|digest| verified_private_file(&dir, &name, digest))
+        .map(|digest| {
+            verified_private_file(
+                &dir,
+                &name,
+                digest,
+                None,
+                u64::from(MAX_FILE_CREATE),
+                expires,
+            )
+        })
         .transpose()?;
     let temp =
         CString::new(format!(".arcum-create-{}", Uuid::new_v4())).map_err(|_| ReadError::Denied)?;
@@ -452,7 +466,14 @@ fn publish_file(
             return Err(ReadError::Stale);
         }
         if let (Some(digest), Some(old)) = (expected, original.as_ref()) {
-            let fresh = verified_private_file(&dir, &name, digest)?;
+            let fresh = verified_private_file(
+                &dir,
+                &name,
+                digest,
+                None,
+                u64::from(MAX_FILE_CREATE),
+                expires,
+            )?;
             let a = old.metadata().map_err(|_| ReadError::Io)?;
             let b = fresh.metadata().map_err(|_| ReadError::Io)?;
             if a.dev() != b.dev() || a.ino() != b.ino() {
@@ -547,10 +568,19 @@ fn move_parent(root: &File, path: &str) -> Result<(File, CString), ReadError> {
 /// Verify exact contents and reject files whose metadata would be silently
 /// discarded by replacement (including extended attributes and special modes).
 /// External same-UID writers are prohibited by the root custody contract.
-fn verified_private_file(dir: &File, name: &CString, digest: &[u8; 32]) -> Result<File, ReadError> {
+fn verified_private_file(
+    dir: &File,
+    name: &CString,
+    digest: &[u8; 32],
+    identity: Option<&[u8; 32]>,
+    limit: u64,
+    expires: u64,
+) -> Result<File, ReadError> {
     let pinned = pinned_file(dir, name.to_str().map_err(|_| ReadError::Denied)?)?;
     let initial = pinned.metadata().map_err(|_| ReadError::Io)?;
-    let limit = arcum_domain::typed_read::MAX_FILE_CREATE as u64;
+    if identity.is_some_and(|identity| file_identity(&initial) != *identity) {
+        return Err(ReadError::Stale);
+    }
     if initial.uid() != unsafe { libc::geteuid() }
         || initial.mode() & 0o7777 != 0o600
         || initial.len() > limit
@@ -580,13 +610,20 @@ fn verified_private_file(dir: &File, name: &CString, digest: &[u8; 32]) -> Resul
     {
         return Err(ReadError::Denied);
     }
-    let mut bytes = Vec::new();
-    (&mut file)
-        .take(limit + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| ReadError::Io)?;
-    if bytes.len() as u64 != initial.len()
-        || operation_digest(&bytes) != *digest
+    let mut hash = operation_hasher();
+    let mut buffer = [0u8; 32 * 1024];
+    let mut remaining = initial.len();
+    while remaining != 0 {
+        if unix_now()? >= expires {
+            return Err(ReadError::Stale);
+        }
+        let count = remaining.min(buffer.len() as u64) as usize;
+        file.read_exact(&mut buffer[..count])
+            .map_err(|_| ReadError::Io)?;
+        hash.update(&buffer[..count]);
+        remaining -= count as u64;
+    }
+    if <[u8; 32]>::from(hash.finalize()) != *digest
         || !same(&file.metadata().map_err(|_| ReadError::Io)?)
         || !same(
             &pinned_path(dir, name.to_str().map_err(|_| ReadError::Denied)?)?
@@ -598,7 +635,7 @@ fn verified_private_file(dir: &File, name: &CString, digest: &[u8; 32]) -> Resul
     }
     Ok(file)
 }
-/// Exact small-file deletion; never recursive and never follows a symlink.
+/// Exact file deletion. Larger files also require a pinned identity.
 fn remove_file(
     root: &File,
     path: &str,
@@ -606,14 +643,26 @@ fn remove_file(
     expected_identity: Option<&[u8; 32]>,
     expires: u64,
 ) -> Result<Vec<u8>, ReadError> {
+    remove_file_with_limit(
+        root,
+        path,
+        digest,
+        expected_identity,
+        u64::from(MAX_FILE_CREATE),
+        expires,
+    )
+}
+
+fn remove_file_with_limit(
+    root: &File,
+    path: &str,
+    digest: &[u8; 32],
+    expected_identity: Option<&[u8; 32]>,
+    limit: u64,
+    expires: u64,
+) -> Result<Vec<u8>, ReadError> {
     let (dir, name) = move_parent(root, path)?;
-    let original = verified_private_file(&dir, &name, digest)?;
-    if let Some(identity) = expected_identity {
-        let actual = original.metadata().map_err(|_| ReadError::Io)?;
-        if file_identity(&actual) != *identity {
-            return Err(ReadError::Stale);
-        }
-    }
+    let _original = verified_private_file(&dir, &name, digest, expected_identity, limit, expires)?;
     if unix_now()? >= expires {
         return Err(ReadError::Stale);
     }
@@ -838,7 +887,8 @@ pub fn execute_operation(
         | ReadRequest::DirectoryCreate { .. }
         | ReadRequest::FileMove { .. }
         | ReadRequest::FileReplace { .. }
-        | ReadRequest::FileRemove { .. } => {
+        | ReadRequest::FileRemove { .. }
+        | ReadRequest::FileRemovePinned { .. } => {
             let path = write_root.ok_or(ReadError::Denied)?;
             if path.starts_with(journal) || journal.starts_with(path) {
                 return Err(ReadError::Denied);
@@ -912,6 +962,22 @@ pub fn execute_operation(
             path,
             expected_digest,
             expected_identity.as_ref(),
+            dispatch
+                .lease
+                .expires_at
+                .min(pin.dispatch_key_expires)
+                .min(pin.authority.valid_until),
+        )?,
+        ReadRequest::FileRemovePinned {
+            path,
+            expected_digest,
+            expected_identity,
+        } => remove_file_with_limit(
+            root.as_ref().ok_or(ReadError::Denied)?,
+            path,
+            expected_digest,
+            Some(expected_identity),
+            MAX_UPLOAD_BYTES,
             dispatch
                 .lease
                 .expires_at
@@ -1165,7 +1231,26 @@ mod file_operation_tests {
             expires
         )
         .is_err());
-        std::fs::remove_file(path.join("docs/large")).unwrap();
+        let large_digest = operation_digest(&vec![0; 2049]);
+        let identity = file_identity(&std::fs::metadata(path.join("docs/large")).unwrap());
+        assert!(remove_file(&dir, "docs/large", &large_digest, Some(&identity), expires).is_err());
+        let remove_large = |digest: &[u8; 32], deadline| {
+            remove_file_with_limit(
+                &dir,
+                "docs/large",
+                digest,
+                Some(&identity),
+                MAX_UPLOAD_BYTES,
+                deadline,
+            )
+        };
+        assert!(remove_large(&[0xff; 32], expires).is_err());
+        assert!(matches!(
+            remove_large(&large_digest, 0),
+            Err(ReadError::Stale)
+        ));
+        remove_large(&large_digest, expires).unwrap();
+        assert!(!path.join("docs/large").exists());
         let stat: serde_json::Value =
             serde_json::from_slice(&file_stat(&dir, "docs/report.txt").unwrap()).unwrap();
         assert_eq!(stat["size_bytes"], data.len());

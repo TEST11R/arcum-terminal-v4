@@ -561,6 +561,12 @@
         "response": ["copied_bytes", "upload", "source_job", "destination_job"],
         "browser_action": true
       },
+      "stream_move_candidate": {
+        "route": "POST /v4/ship/files/move-stream",
+        "scope": "stream copy grants plus source FileRemove",
+        "source_removal": ["confirmed", "unconfirmed"],
+        "browser_action": true
+      },
       "move_candidate": {
         "route": "POST /v4/ship/files/move",
         "scope": "two distinct resources in the same Ship",
@@ -587,7 +593,8 @@
         "directory_create",
         "file_move",
         "file_replace",
-        "file_remove"
+        "file_remove",
+        "file_remove_pinned"
       ],
       "max_entries": 32,
       "max_read_bytes": 32768,

@@ -6,7 +6,7 @@
   "pending": [
     {
       "id": "T4-BOUNDED-RESOURCE-COPY",
-      "work": "Verify a native two-resource copy, conflicting destination, interrupted stage recovery, revoked grants during transfer and cross-host dispatch",
+      "work": "Verify native two-resource copy and move, conflicting destination, interrupted stage recovery, revoked grants during transfer, unconfirmed removal and cross-host dispatch",
       "development": "Bounded relay digest and short-read checks with Chromium exact-grant route selection",
       "status": "pending"
     },

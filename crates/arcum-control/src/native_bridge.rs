@@ -217,6 +217,10 @@ impl NativeBridge {
                 "/v4/ship/files/move",
                 post(move_resource_file).layer(axum::extract::DefaultBodyLimit::max(8192)),
             )
+            .route(
+                "/v4/ship/files/move-stream",
+                post(move_file_stream).layer(axum::extract::DefaultBodyLimit::max(8192)),
+            )
             .route("/v4/ship/bootstrap", get(bootstrap))
             .route("/v4/ship/grants", get(grants))
             .route(
@@ -884,6 +888,7 @@ struct StreamCopyBody {
     upload: Uuid,
     #[serde(default)]
     resume: bool,
+    remove: Option<FileGrant>,
 }
 
 #[derive(Deserialize)]
@@ -959,7 +964,30 @@ async fn copy_file_stream(
     headers: HeaderMap,
     Json(request): Json<StreamCopyBody>,
 ) -> Result<Response, StatusCode> {
-    let account = account(auth)?;
+    if request.remove.is_some() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    transfer_file_stream(bridge, account(auth)?, headers, request).await
+}
+
+async fn move_file_stream(
+    State(bridge): State<Arc<NativeBridge>>,
+    auth: Option<Extension<VerifiedAccount>>,
+    headers: HeaderMap,
+    Json(request): Json<StreamCopyBody>,
+) -> Result<Response, StatusCode> {
+    if request.remove.is_none() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    transfer_file_stream(bridge, account(auth)?, headers, request).await
+}
+
+async fn transfer_file_stream(
+    bridge: Arc<NativeBridge>,
+    account: VerifiedAccount,
+    headers: HeaderMap,
+    request: StreamCopyBody,
+) -> Result<Response, StatusCode> {
     let permit = admit_file_worker(&bridge, &headers)?;
     if request.source.resource == request.destination.resource || request.upload.is_nil() {
         return Err(StatusCode::BAD_REQUEST);
@@ -1030,6 +1058,24 @@ async fn copy_file_stream(
         if snapshot.size_bytes > MAX_UPLOAD_BYTES {
             return Err(StatusCode::PAYLOAD_TOO_LARGE);
         }
+        let removal = if let Some(grant) = request.remove {
+            let operation = ReadRequest::FileRemovePinned {
+                path: request.source.path.clone(),
+                expected_digest: operation_digest(&[]),
+                expected_identity: snapshot.identity,
+            };
+            let remove = request.source.request_with_grant(grant, operation);
+            let before = authorize_file(&bridge, account, &remove, StatusCode::FORBIDDEN)?;
+            if before.context != source_before.context
+                || before.workspace.resource != source_before.workspace.resource
+                || before.device != source_before.device
+            {
+                return Err(StatusCode::CONFLICT);
+            }
+            Some((remove, before))
+        } else {
+            None
+        };
         let stage_reply = run_current(&stage, &destination_before)?;
         let stage_progress: StageProgress = serde_json::from_slice(&stage_reply.bytes)
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
@@ -1081,12 +1127,47 @@ async fn copy_file_stream(
         if !publication.published || publication.size_bytes != snapshot.size_bytes {
             return Err(StatusCode::CONFLICT);
         }
-        Ok(serde_json::json!({
+        let mut response = serde_json::json!({
             "copied_bytes": snapshot.size_bytes,
             "upload": request.upload,
             "source_job": stat_reply.job,
             "destination_job": result.job,
-        }))
+        });
+        if let Some((mut remove, before)) = removal {
+            remove.operation = ReadRequest::FileRemovePinned {
+                path: request.source.path,
+                expected_digest: digest,
+                expected_identity: snapshot.identity,
+            };
+            let removed = (|| {
+                let current = authorize_file(&bridge, account, &remove, StatusCode::FORBIDDEN)?;
+                if !before.matches(&current) {
+                    return Err(StatusCode::CONFLICT);
+                }
+                remove_after_destination_recheck(
+                    || {
+                        let current =
+                            authorize_file(&bridge, account, &publish, StatusCode::CONFLICT)?;
+                        if !destination_before.matches(&current) {
+                            return Err(StatusCode::CONFLICT);
+                        }
+                        Ok(())
+                    },
+                    || run_file(&bridge, account, &remove, &current).ok(),
+                )
+            })()
+            .ok()
+            .flatten();
+            response["source_removal"] = serde_json::json!(if removed.is_some() {
+                "confirmed"
+            } else {
+                "unconfirmed"
+            });
+            if let Some(removed) = removed {
+                response["removal_job"] = serde_json::json!(removed.job);
+            }
+        }
+        Ok(response)
     })
     .await
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;

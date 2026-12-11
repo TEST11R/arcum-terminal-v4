@@ -74,6 +74,11 @@ pub enum OperationRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_identity: Option<[u8; 32]>,
     },
+    FileRemovePinned {
+        path: String,
+        expected_digest: [u8; 32],
+        expected_identity: [u8; 32],
+    },
     FileCreate {
         path: String,
         length: u32,
@@ -131,7 +136,7 @@ impl OperationRequest {
             Self::DirectoryCreate { .. } => OperationKind::DirectoryCreate,
             Self::FileMove { .. } => OperationKind::FileMove,
             Self::FileReplace { .. } => OperationKind::FileReplace,
-            Self::FileRemove { .. } => OperationKind::FileRemove,
+            Self::FileRemove { .. } | Self::FileRemovePinned { .. } => OperationKind::FileRemove,
             Self::DirectoryList { .. } | Self::DirectoryPage { .. } => OperationKind::DirectoryList,
             Self::FileStat { .. } => OperationKind::FileStat,
             Self::FileRead { .. } => OperationKind::FileRead,
@@ -279,6 +284,21 @@ impl OperationRequest {
                     }
                     b.extend_from_slice(identity);
                 }
+            }
+            Self::FileRemovePinned {
+                path,
+                expected_digest,
+                expected_identity,
+            } => {
+                validate_path(path)?;
+                if *expected_digest == [0; 32] || *expected_identity == [0; 32] {
+                    return Err(Error::Invalid);
+                }
+                b.push(17);
+                b.extend_from_slice(&(path.len() as u32).to_be_bytes());
+                b.extend_from_slice(path.as_bytes());
+                b.extend_from_slice(expected_digest);
+                b.extend_from_slice(expected_identity);
             }
             Self::DirectoryCreate { path } => {
                 validate_path(path)?;
@@ -648,5 +668,17 @@ mod small_mutation_tests {
         let mut expected = remove.canonical_bytes().unwrap();
         expected.extend_from_slice(&identity);
         assert_eq!(guarded.canonical_bytes().unwrap(), expected);
+        let pinned = |expected_identity| OperationRequest::FileRemovePinned {
+            path: "docs/a".into(),
+            expected_digest: old,
+            expected_identity,
+        };
+        assert_eq!(pinned(identity).kind(), guarded.kind());
+        assert_ne!(
+            pinned(identity).canonical_bytes(),
+            guarded.canonical_bytes()
+        );
+        assert!(pinned([0; 32]).canonical_bytes().is_err());
+        assert!(pinned(identity).validate_payload(b"x").is_err());
     }
 }

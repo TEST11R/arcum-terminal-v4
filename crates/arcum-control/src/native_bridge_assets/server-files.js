@@ -435,7 +435,7 @@
             if(!active||seq!==serial)return;
             const eligible=destinationView.resource?.id===resource.id&&destinationView.file_manager;
             const create=eligible&&toolFor(destinationView,'FileCreate');
-            const upload=eligible&&!moving&&stat&&toolFor(destinationView,'FileUpload');
+            const upload=eligible&&stat&&toolFor(destinationView,'FileUpload');
             const emptySelection=selected===sourcePath&&selectedBytes?.length===0;
             const stream=upload&&!(emptySelection&&create);
             const write=stream?upload:create;
@@ -450,7 +450,8 @@
             if(moving)request.remove={tool:removeTool.id,grant:removeTool.grants[0]};
             if(stream)request.upload=uploadId;
             posted=true;
-            const result=await post(moving?'/v4/ship/files/move':stream?'/v4/ship/files/copy-stream':'/v4/ship/files/copy',request);
+            const route='/v4/ship/files/'+(moving?'move':'copy')+(stream?'-stream':'');
+            const result=await post(route,request);
             if(!active||seq!==serial)return;
             if(!Number.isInteger(result?.copied_bytes)||result.copied_bytes<0||(stream?result.upload!==uploadId:result.copied_bytes>2048)||
               (moving&&!['confirmed','unconfirmed'].includes(result.source_removal)))throw Error('Transfer outcome could not be confirmed.');

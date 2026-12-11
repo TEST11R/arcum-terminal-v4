@@ -28,14 +28,16 @@ const server=createServer(async(req,res)=>{
    if(q.operation.operation==='directory_page')return json(res,{bytes:Array.from(Buffer.from(JSON.stringify({entries:entries.map(name=>({kind:'file',name}))})))});
    assert.equal(q.operation.operation,'file_read');return json(res,{bytes:[97,98,99]});
   }
-  if(u.pathname==='/v4/ship/files/copy-stream'){
-   calls.push('stream');
+  if(['/v4/ship/files/copy-stream','/v4/ship/files/move-stream'].includes(u.pathname)){
+   const moving=u.pathname.endsWith('/move-stream');
+   calls.push(moving?'move-stream':'stream');
    assert.deepEqual(q.source,{resource:'source',visibility:'visibility',tool:'s-FileRead',grant:'g-FileRead',path:'a.txt'});
    assert.deepEqual(q.destination,{resource:'dest',visibility:'visibility',tool:'d-upload',grant:'g-upload',path:'a.txt'});
    assert.deepEqual(q.stat,{tool:'s-FileStat',grant:'g-FileStat'});
    assert.match(q.upload,/^[0-9a-f-]{36}$/);
-   assert.equal(q.remove,undefined);
-   return json(res,{copied_bytes:2061,upload:q.upload});
+   if(moving)assert.deepEqual(q.remove,{tool:'s-FileRemove',grant:'g-FileRemove'});
+   else assert.equal(q.remove,undefined);
+   return json(res,{copied_bytes:2061,upload:q.upload,...(moving?{source_removal:'unconfirmed'}:{})});
   }
   assert.ok(['/v4/ship/files/copy','/v4/ship/files/move'].includes(u.pathname));
   const moving=u.pathname.endsWith('/move');calls.push(moving?'move':'copy');
@@ -70,11 +72,13 @@ try{
  assert.equal(calls.filter(x=>x==='copy').length,1);
  stream=true;await select();await open(false);await send();await closed();await status('Copied to Destination.');
  assert.equal(calls.filter(x=>x==='stream').length,1);stream=false;
+ stream=true;await select();await open(true);await send();await closed();await status('Source removal is unconfirmed');
+ assert.equal(calls.filter(x=>x==='move-stream').length,1);stream=false;
  // Context picker and cancellation issue no transfer POST.
  await page.click('.fm-entry',{button:'right'});await page.waitForSelector('dialog[open]');assert.deepEqual(await page.$$eval('dialog select:not([required]) option',els=>els.map(e=>e.value)),['copy','move']);await page.select('dialog select:not([required])','move');assert.match(await page.$eval('dialog form',e=>e.textContent),/source file will be removed/);await click('dialog button','Cancel');await closed();
  assert.equal(calls.filter(x=>x==='copy'||x==='move').length,1);
  // Denial before a POST may be corrected within the open dialog.
- deny=true;await open(true);await send();await status('no transfer submitted');assert.equal(await page.$eval('dialog[open] button[type=submit]',e=>e.disabled),false);assert.equal(calls.filter(x=>x==='move').length,0);
+ deny=true;await select();await open(true);await send();await status('no transfer submitted');assert.equal(await page.$eval('dialog[open] button[type=submit]',e=>e.disabled),false);assert.equal(calls.filter(x=>x==='move').length,0);
  deny=false;mode='partial';await send();await closed();await status('Source removal is unconfirmed');assert.equal(calls.filter(x=>x==='move').length,1);assert.equal(await page.$$eval('.fm-entry',e=>e.length),1);
  // A non-success after submitting cannot replay through the old dialog.
  await select();await open(true);mode='failed';await send();await closed();await status('refresh before a new transfer');assert.equal(await page.$$eval('.fm-entry',e=>e.length),0);assert.equal(await page.$eval('.fm-toolbar button:nth-last-of-type(1)',e=>e.disabled),true);

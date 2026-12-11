@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add streaming resource moves with verified destination publication and bounded source removal.
+
 - Add a bounded, source-pinned Bridge relay for resource-to-resource copy.
 
 - Add filename search across File Manager directory pages.
