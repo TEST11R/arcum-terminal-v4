@@ -211,3 +211,14 @@ disk fixture. Its initial run placed the protected Bridge config under
 world-writable /dev/shm and failed the startup guard. T4-AUTH-NATIVE-HTTP
 tracks a real Arcum Auth process with native Bridge and SSDB. External
 browser login and deployed qualification remain open.
+
+Arcum Auth real-process follow-up. With Arcum Auth
+b0d2fc36d74e3e149ba14f2212b0c19ca6ca5a76 and pinned SSDB
+c2715349e4b3fdcfb517e6e86fd7510bdac91742, the isolated native Bridge
+accepted an access token minted through a real OAuth code exchange for
+the configured audience and resolved the mapped Ship member through SSDB. It refused revoked and
+wrong-audience tokens and disabled local session routes in external mode.
+The same-host smoke uses the Auth file rack and a loopback TLS 1.3 proxy.
+Run it with scripts/run-native-auth-smoke.py, the three built executables,
+and a lab parent allowed by Bridge's configuration permissions. Deployment
+and external browser sign-in remain open.

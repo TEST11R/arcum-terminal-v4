@@ -2128,15 +2128,31 @@ fn exercise_terminal_http(path: &Path, fixture: HttpFixture, visibility: Uuid, g
 
 #[test]
 fn native_enrollment_observation_http_flow() {
-    enrollment_observation_http_flow(false);
+    enrollment_observation_http_flow(false, None);
 }
 
 #[test]
 fn native_enrolled_ship_recovery() {
-    enrollment_observation_http_flow(true);
+    enrollment_observation_http_flow(true, None);
 }
 
-fn enrollment_observation_http_flow(recover: bool) {
+#[test]
+#[ignore = "requires a disposable real Arcum Auth authority and fixture credentials"]
+fn native_external_auth_http_flow() {
+    let path = PathBuf::from(std::env::var_os("ARCUM_AUTH_HTTP_FIXTURE").expect("auth fixture"));
+    let fixture: ExternalAuthFixture = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    enrollment_observation_http_flow(false, Some(fixture));
+}
+
+#[derive(serde::Deserialize)]
+struct ExternalAuthFixture {
+    config: serde_json::Value,
+    access: String,
+    wrong_audience: String,
+    revoked: String,
+}
+
+fn enrollment_observation_http_flow(recover: bool, external: Option<ExternalAuthFixture>) {
     use arcum_domain::{
         enrollment::{InstallClaim, InstallReceipt},
         server::{Observation, ServerMetrics},
@@ -2230,10 +2246,19 @@ fn enrollment_observation_http_flow(recover: bool) {
     ]})).unwrap();
     let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = socket.local_addr().unwrap();
-    protected_config(&config,&serde_json::json!({"bind":addr,"https_origin":ORIGIN,
-        "route":r,"connection":connection,"sessions":sessions,"types":[{"id":"server","version":1}],
+    let mut bridge_config = serde_json::json!({"bind":addr,"https_origin":ORIGIN,
+        "route":r,"connection":connection,"types":[{"id":"server","version":1}],
         "relations":[],"tools":[],"issuers":[],"observation_master":master
-    })).unwrap();
+    });
+    if let Some(auth) = &external {
+        let mut config = auth.config.clone();
+        config["ship"] = serde_json::json!(ship);
+        config["accounts"][0]["account"] = serde_json::json!(master);
+        bridge_config["arcum_auth"] = config;
+    } else {
+        bridge_config["sessions"] = serde_json::json!(sessions);
+    }
+    protected_config(&config, &bridge_config).unwrap();
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -2246,6 +2271,39 @@ fn enrollment_observation_http_flow(recover: bool) {
     while std::net::TcpStream::connect(addr).is_err() {
         assert!(!server.is_finished() && Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(25));
+    }
+    if let Some(auth) = external {
+        let request = |route: &str, credential: &str, status: u16| {
+            let mut stream = std::net::TcpStream::connect(addr).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(20)))
+                .unwrap();
+            write!(stream, "GET {route} HTTP/1.1\r\nHost: bridge-fixture.invalid\r\nConnection: close\r\n{credential}\r\n").unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            assert!(
+                response.starts_with(&format!("HTTP/1.1 {status} ")),
+                "expected {status}, got {}",
+                response.lines().next().unwrap_or("")
+            );
+            response
+        };
+        let bearer = |token: &str| format!("Authorization: Bearer {token}\r\n");
+        let accepted = request("/v4/ship", &bearer(&auth.access), 200);
+        let body: serde_json::Value =
+            serde_json::from_str(accepted.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(body["ship"], serde_json::json!(ship));
+        request("/v4/ship", &bearer(&auth.wrong_audience), 401);
+        request("/v4/ship", &bearer(&auth.revoked), 401);
+        request(
+            "/v4/ship",
+            &format!("Cookie: __Host-arcum-v4={account_token}\r\n"),
+            401,
+        );
+        request("/v4/session", "", 404);
+        server.abort();
+        println!("PASS real Arcum Auth HTTPS bearer, native SSDB Ship authority, wrong audience and revoked token refusal");
+        return;
     }
     let issue_claim = |target: Option<Uuid>, device: &SigningKey| {
         let n = epoch();
