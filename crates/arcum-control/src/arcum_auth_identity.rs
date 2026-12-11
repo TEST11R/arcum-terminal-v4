@@ -1,11 +1,11 @@
 //! Optional native Bridge account authentication against an operator-pinned Arcum Auth origin.
 use crate::{
     native_bridge::VerifiedAccount,
-    native_runtime::{now, read_private},
+    native_runtime::{now, origin_matches, read_private},
 };
 use axum::{
     extract::{Request, State},
-    http::{header, HeaderValue, StatusCode},
+    http::{header, HeaderValue, Method, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -106,6 +106,7 @@ pub(crate) struct ArcumAuth {
     service_pin: [u8; 32],
     policy: AccountPolicy,
     slots: tokio::sync::Semaphore,
+    pub(crate) browser_origin: String,
 }
 
 fn pin(token: &str) -> [u8; 32] {
@@ -159,7 +160,11 @@ fn transport(certificate: Option<reqwest::Certificate>) -> io::Result<reqwest::C
 }
 
 impl ArcumAuth {
-    pub(crate) fn configured(config: Config, ship: Uuid) -> io::Result<Arc<Self>> {
+    pub(crate) fn configured(
+        config: Config,
+        ship: Uuid,
+        browser_origin: String,
+    ) -> io::Result<Arc<Self>> {
         let mut endpoint = https_url(&config.origin)
             .filter(|url| url.path() == "/" && url.query().is_none())
             .ok_or_else(invalid)?;
@@ -218,10 +223,14 @@ impl ArcumAuth {
                 accounts,
             },
             slots: tokio::sync::Semaphore::new(16),
+            browser_origin,
         }))
     }
 
-    async fn authenticate(&self, token: &str) -> Result<VerifiedAccount, StatusCode> {
+    pub(crate) async fn authenticate(&self, token: &str) -> Result<VerifiedAccount, StatusCode> {
+        if !access_token(token) {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
         let candidate = pin(token);
         if arcum_domain::same_hash(&self.service_pin, &candidate) {
             return Err(StatusCode::UNAUTHORIZED);
@@ -270,17 +279,43 @@ pub(crate) async fn authenticate(
     mut request: Request,
     next: Next,
 ) -> Response {
-    let mut values = request.headers().get_all(header::AUTHORIZATION).iter();
-    let Some(token) = values
+    let headers = request.headers();
+    let mut credentials = headers.get_all(header::AUTHORIZATION).iter();
+    let mut token = credentials
         .next()
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .filter(|value| access_token(value))
-    else {
+        .and_then(|value| value.strip_prefix("Bearer "));
+    if credentials.next().is_some()
+        || (headers.contains_key(header::AUTHORIZATION) && token.is_none())
+    {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let mut browser = false;
+    for raw in headers.get_all(header::COOKIE) {
+        let Ok(raw) = raw.to_str() else {
+            return StatusCode::UNAUTHORIZED.into_response();
+        };
+        for cookie in raw.split(';') {
+            if let Some(("__Host-arcum-v4", value)) = cookie.trim().split_once('=') {
+                if token.is_some() {
+                    return StatusCode::UNAUTHORIZED.into_response();
+                }
+                token = Some(value);
+                browser = true;
+            }
+        }
+    }
+    let Some(token) = token else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    if values.next().is_some() {
-        return StatusCode::UNAUTHORIZED.into_response();
+    if browser
+        && !matches!(
+            *request.method(),
+            Method::GET | Method::HEAD | Method::OPTIONS
+        )
+        && !origin_matches(headers, &auth.browser_origin)
+    {
+        return StatusCode::FORBIDDEN.into_response();
     }
     match auth.authenticate(token).await {
         Ok(account) => {
@@ -382,6 +417,7 @@ mod tests {
             service_pin: pin(&service),
             policy: policy(Uuid::new_v4()),
             slots: tokio::sync::Semaphore::new(1),
+            browser_origin: AUDIENCE.into(),
         });
         let app = Router::new()
             .route(

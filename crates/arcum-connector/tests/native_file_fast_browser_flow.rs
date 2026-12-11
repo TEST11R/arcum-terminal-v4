@@ -2405,9 +2405,62 @@ fn enrollment_observation_http_flow(recover: bool, external: Option<ExternalAuth
             &format!("Cookie: __Host-arcum-v4={account_token}\r\n"),
             401,
         );
-        request("/v4/session", "", 404);
+        let form = request("/v4/session", "", 200);
+        assert!(form.contains("maxlength=\"67\""));
+        let sign_in = |token: &str, origin: &str| {
+            post(
+                addr,
+                "/v4/session",
+                "application/x-www-form-urlencoded",
+                &format!("Origin: {origin}\r\n"),
+                &format!("token={token}"),
+            )
+        };
+        assert!(sign_in(&auth.access, "https://other.invalid").starts_with("HTTP/1.1 401 "));
+        assert!(sign_in(&auth.revoked, ORIGIN).starts_with("HTTP/1.1 401 "));
+        assert!(sign_in(&auth.wrong_audience, ORIGIN).starts_with("HTTP/1.1 401 "));
+        let accepted = sign_in(&auth.access, ORIGIN);
+        assert!(
+            accepted.starts_with("HTTP/1.1 303 "),
+            "external browser sign-in status: {}",
+            accepted.lines().next().unwrap_or("")
+        );
+        let set_cookie = accepted
+            .lines()
+            .find_map(|line| line.strip_prefix("set-cookie: "))
+            .unwrap();
+        assert!(set_cookie.contains("; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age="));
+        let cookie = format!("Cookie: {}\r\n", set_cookie.split(';').next().unwrap());
+        request("/v4/ship", &cookie, 200);
+        request(
+            "/v4/ship",
+            &format!("{cookie}{}", bearer(&auth.access)),
+            401,
+        );
+        request(
+            "/v4/ship",
+            &format!("Cookie: __Host-arcum-v4={}\r\n", auth.revoked),
+            401,
+        );
+        let blocked = post(
+            addr,
+            "/v4/ship/install-token",
+            "application/json",
+            &format!("{cookie}Origin: https://other.invalid\r\n"),
+            "{}",
+        );
+        assert!(blocked.starts_with("HTTP/1.1 403 "));
+        let signout = post(
+            addr,
+            "/v4/signout",
+            "application/x-www-form-urlencoded",
+            &format!("{cookie}Origin: {ORIGIN}\r\n"),
+            "",
+        );
+        assert!(signout.starts_with("HTTP/1.1 303 "));
+        assert!(signout.contains("Max-Age=0"));
         server.abort();
-        println!("PASS real Arcum Auth HTTPS bearer, native SSDB Ship authority, wrong audience and revoked token refusal");
+        println!("PASS real Arcum Auth HTTPS bearer and browser session, native SSDB Ship authority, cross-origin, wrong audience and revoked token refusal");
         return;
     }
     let issue_claim = |target: Option<Uuid>, device: &SigningKey| {

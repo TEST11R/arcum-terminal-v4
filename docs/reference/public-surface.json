@@ -773,7 +773,10 @@
   "native_bridge_arcum_auth": {
     "configuration": "arcum_auth",
     "exclusive_with": "sessions",
-    "credential": "Arcum Auth access bearer",
+    "credential": "Arcum Auth access bearer or secure browser session",
+    "browser_routes": ["GET /", "GET /v4/session", "POST /v4/session", "POST /v4/signout"],
+    "browser_cookie": "__Host-arcum-v4, Secure, HttpOnly, SameSite=Strict, bounded by token expiry",
+    "browser_mutations": "exact configured HTTPS Origin",
     "authority": "fixed HTTPS POST /v1/oauth/introspect",
     "grants": "native SSDB Ship authorization",
     "unavailable_http_status": 503,

@@ -87,6 +87,12 @@ enum AccountMode {
     External(Arc<crate::arcum_auth_identity::ArcumAuth>),
 }
 
+struct ExternalBrowserAuth {
+    authority: Arc<crate::arcum_auth_identity::ArcumAuth>,
+    registry: ShipRuntimeRegistry,
+    login_slots: Arc<tokio::sync::Semaphore>,
+}
+
 struct Auth {
     path: PathBuf,
     ship: Uuid,
@@ -235,10 +241,9 @@ pub(crate) fn valid_origin(origin: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'))
 }
-fn origin_matches(headers: &HeaderMap, auth: &Auth) -> bool {
+pub(crate) fn origin_matches(headers: &HeaderMap, origin: &str) -> bool {
     let mut values = headers.get_all(header::ORIGIN).iter();
-    values.next().and_then(|h| h.to_str().ok()) == Some(auth.origin.as_str())
-        && values.next().is_none()
+    values.next().and_then(|h| h.to_str().ok()) == Some(origin) && values.next().is_none()
 }
 fn public_response(body: impl IntoResponse) -> Response {
     (
@@ -266,12 +271,16 @@ async fn login_page() -> Response {
 /// Generic messages only: never display credential values, native identities
 /// or internal engine diagnostics to an unauthenticated browser.
 fn login_failure(status: StatusCode) -> Response {
+    login_failure_page(login_document(), status)
+}
+
+fn login_failure_page(document: &str, status: StatusCode) -> Response {
     let message = match status {
         StatusCode::FORBIDDEN => "This sign-in is not authorized for the current Ship.",
         StatusCode::SERVICE_UNAVAILABLE => "The native authority service is temporarily unavailable. Your access token was not reset. Try signing in again.",
         _ => "Sign-in was not accepted. Check your account access token and try again.",
     };
-    let html = login_document().replace(
+    let html = document.replace(
         "<form method=\"post\"",
         &format!("<p role=\"alert\">{message}</p><form method=\"post\""),
     );
@@ -322,7 +331,7 @@ async fn login(
     headers: HeaderMap,
     Form(login): Form<Login>,
 ) -> Response {
-    if !origin_matches(&headers, &auth) {
+    if !origin_matches(&headers, &auth.origin) {
         return login_failure(StatusCode::UNAUTHORIZED);
     }
     let Some(raw) = parse_account_token(&login.token) else {
@@ -362,20 +371,88 @@ async fn login(
         Ok(Err(status)) => return login_failure(status),
         Err(_) => return login_failure(StatusCode::SERVICE_UNAVAILABLE),
     };
-    let Some(n) = now() else {
-        return login_failure(StatusCode::SERVICE_UNAVAILABLE);
+    session_response(&login.token, a.expires(), login_failure)
+}
+
+fn external_login_document() -> String {
+    login_document()
+        .replace(
+            "minlength=\"64\" maxlength=\"64\"",
+            "minlength=\"67\" maxlength=\"67\"",
+        )
+        .replace(
+            "account using the access token issued by your operator",
+            "account using your Arcum Auth access token",
+        )
+}
+
+async fn external_login_page() -> Response {
+    public_response(external_login_document())
+}
+
+async fn external_login(
+    State(state): State<Arc<ExternalBrowserAuth>>,
+    headers: HeaderMap,
+    Form(login): Form<Login>,
+) -> Response {
+    let failure = |status| login_failure_page(&external_login_document(), status);
+    if !origin_matches(&headers, &state.authority.browser_origin) {
+        return failure(StatusCode::UNAUTHORIZED);
+    }
+    let Ok(permit) = state.login_slots.clone().try_acquire_owned() else {
+        return failure(StatusCode::SERVICE_UNAVAILABLE);
     };
-    if n >= a.expires() {
-        return login_failure(StatusCode::UNAUTHORIZED);
+    let account = match state.authority.authenticate(&login.token).await {
+        Ok(account) => account,
+        Err(status) => return failure(status),
+    };
+    let registry = state.registry.clone();
+    let member = tokio::task::spawn_blocking(move || {
+        let result = select_login_member(
+            || registry.select_member(account.user()).map(|_| ()),
+            || std::thread::sleep(Duration::from_millis(500)),
+        );
+        (result, permit)
+    })
+    .await;
+    let _permit = match member {
+        Ok((Ok(()), permit)) => permit,
+        Ok((Err(error), _)) => return failure(membership_login_status(&error)),
+        Err(_) => return failure(StatusCode::SERVICE_UNAVAILABLE),
+    };
+    let current = match state.authority.authenticate(&login.token).await {
+        Ok(current)
+            if (current.user(), current.expires()) == (account.user(), account.expires()) =>
+        {
+            current
+        }
+        Ok(_) => return failure(StatusCode::UNAUTHORIZED),
+        Err(status) => return failure(status),
+    };
+    session_response(&login.token, current.expires(), failure)
+}
+
+fn session_response(
+    token: &str,
+    expires: u64,
+    failure: impl Fn(StatusCode) -> Response,
+) -> Response {
+    let Some(n) = now() else {
+        return failure(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    if n >= expires {
+        return failure(StatusCode::UNAUTHORIZED);
     }
     let cookie = format!(
         "__Host-arcum-v4={}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age={}",
-        login.token,
-        (a.expires() - n).min(30 * 24 * 60 * 60)
+        token,
+        (expires - n).min(30 * 24 * 60 * 60)
     );
     let Ok(value) = HeaderValue::from_str(&cookie) else {
-        return login_failure(StatusCode::UNAUTHORIZED);
+        return failure(StatusCode::UNAUTHORIZED);
     };
+    let mut value = value;
+    value.set_sensitive(true);
     let mut response = (
         StatusCode::SEE_OTHER,
         [
@@ -388,9 +465,23 @@ async fn login(
     response
 }
 async fn signout(State(auth): State<Arc<Auth>>, headers: HeaderMap) -> Response {
-    if !origin_matches(&headers, &auth) {
+    if !origin_matches(&headers, &auth.origin) {
         return StatusCode::FORBIDDEN.into_response();
     }
+    clear_session()
+}
+
+async fn external_signout(
+    State(state): State<Arc<ExternalBrowserAuth>>,
+    headers: HeaderMap,
+) -> Response {
+    if !origin_matches(&headers, &state.authority.browser_origin) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    clear_session()
+}
+
+fn clear_session() -> Response {
     (
         StatusCode::SEE_OTHER,
         [
@@ -543,9 +634,13 @@ async fn serve_native_inner(
             auth.verify_identity(&[0; 32])?;
             AccountMode::Local(auth)
         }
-        (None, Some(config)) => AccountMode::External(
-            crate::arcum_auth_identity::ArcumAuth::configured(config, scope.tenant)?,
-        ),
+        (None, Some(config)) => {
+            AccountMode::External(crate::arcum_auth_identity::ArcumAuth::configured(
+                config,
+                scope.tenant,
+                cfg.https_origin,
+            )?)
+        }
         _ => return Err(bad()),
     };
     let observations = cfg
@@ -562,7 +657,7 @@ async fn serve_native_inner(
         })
         .transpose()?;
     let bridge = NativeBridge::new(
-        registry,
+        registry.clone(),
         BridgeCatalog {
             types,
             relations,
@@ -607,13 +702,31 @@ async fn serve_native_inner(
                     .with_state(auth),
             ),
         ),
-        AccountMode::External(auth) => (
-            bridge.layer(middleware::from_fn_with_state(
-                auth,
-                crate::arcum_auth_identity::authenticate,
-            )),
-            public,
-        ),
+        AccountMode::External(auth) => {
+            let browser = Arc::new(ExternalBrowserAuth {
+                authority: auth.clone(),
+                registry,
+                login_slots: Arc::new(tokio::sync::Semaphore::new(1)),
+            });
+            (
+                bridge.layer(middleware::from_fn_with_state(
+                    auth,
+                    crate::arcum_auth_identity::authenticate,
+                )),
+                public.merge(
+                    Router::new()
+                        .route("/", get(external_login_page))
+                        .route(
+                            "/v4/session",
+                            get(external_login_page)
+                                .post(external_login)
+                                .layer(DefaultBodyLimit::max(512)),
+                        )
+                        .route("/v4/signout", post(external_signout))
+                        .with_state(browser),
+                ),
+            )
+        }
     };
     let app = bridge
         .merge(public)
