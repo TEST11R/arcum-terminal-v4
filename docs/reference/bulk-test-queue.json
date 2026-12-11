@@ -5,6 +5,13 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-AUTH-NATIVE-HTTP",
+      "work": "Exercise configured native Bridge against the real Arcum Auth authority over TLS with an explicit Ship and principal binding",
+      "environment": "disposable SSDB and Arcum Auth processes",
+      "requires": "Arcum Auth b0d2fc36d74e3e149ba14f2212b0c19ca6ca5a76 or later with introspection metadata",
+      "status": "pending"
+    },
+    {
       "id": "T4-CONSOLE-EXCHANGE-SERIAL",
       "work": "Reject a competing same-session HTTP exchange while an admitted exchange holds the PTY, then verify normal input, output, resize, and close",
       "environment": "unprivileged Linux native SSDB and same-host PTY fixture",

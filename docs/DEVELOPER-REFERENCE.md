@@ -496,3 +496,26 @@ Development deployment 4.2.1 on srv22073, 2026-12-08: all 109 runtime src blobs 
 The private native Bridge configuration accepts an optional `terminal_limits` object with `total`, `per_user` and `per_resource` counts. Each defaults to 8. Set every count when lowering the total below 8. Total accepts 1–1024 and each scoped count accepts 1 through total. The process counts opening and active sessions together. Admission returns HTTP 503 when any terminal limit is reached. Set limits based on measured capacity. These limits supply process admission and preserve native authorization checks. Older binaries require removing the optional object before restarting with a previous configuration.
 
 The native Console exchange checks the same local session after the blocking worker returns. When a concurrent close or expiry wins before the reply, the Bridge discards the buffered response and returns HTTP 409. The Bridge accepts one active exchange per session. An overlapping exchange returns HTTP 409 before queuing work, and the accepted request retains the PTY. Failed authority checks log the preflight or output phase without identifiers or engine error content.
+
+### Arcum Auth identity for the native Bridge
+
+The native Bridge accepts exactly one identity configuration. Use the existing
+`sessions` path for local account sessions or set `arcum_auth` for an external
+bearer API. The external object has `origin`, `tenant`, `ship`, `audience`,
+`scope`, `credential_file`, optional `ca_certificate_file`, and `accounts`.
+Each account entry has the Arcum Auth `principal` ID and the native `account`
+UUID. Bindings are one-to-one and the configured Ship must match the native
+authority route.
+
+The protected credential file is JSON with one `access_token` for the same
+Auth tenant. The optional protected trust file contains `certificate_pem` and
+replaces the default root certificates. Bridge POSTs to the origin's fixed
+`/v1/oauth/introspect` endpoint over TLS 1.3 for each bearer request. Local
+login and signout routes are present only in local session mode.
+
+Admission requires the expected tenant, exact audience and scope, an active
+unexpired human access token, Live principal grade, and an explicit account
+binding. Sender-constrained tokens require a proof-capable integration before
+use. Native Bridge operations continue to check SSDB membership and Ship
+grants. Arcum Auth failures or malformed responses return HTTP 503, and
+failed identity checks return HTTP 401.

@@ -195,3 +195,19 @@ Existing credential, deadline, cancellation and native output checks still
 apply. A diagnostic names the authorization phase without printing engine
 errors or request identifiers. See the operational release register for test
 results and the isolated srv22075 job.
+
+Arcum Auth identity continuation. Native Bridge can run in external bearer
+mode with an explicit Auth tenant, audience, scope and one-to-one native
+account bindings. It introspects each request over TLS 1.3 against the
+configured Auth origin. Local account session mode remains available.
+SSDB continues to enforce native Ship membership and grants.
+
+Rust 1.89 locked verification passed with 71 control unit tests and two
+non-root socket checks. A local TLS endpoint fixture verified the exact
+introspection request, successful admission, inactive-token refusal and
+unavailable-authority refusal. The existing local-session enrollment and
+telemetry flow passed against pinned SSDB in 11.09 seconds on a protected
+disk fixture. Its initial run placed the protected Bridge config under
+world-writable /dev/shm and failed the startup guard. T4-AUTH-NATIVE-HTTP
+tracks a real Arcum Auth process with native Bridge and SSDB. External
+browser login and deployed qualification remain open.

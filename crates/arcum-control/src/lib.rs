@@ -336,6 +336,7 @@ pub mod native_bridge;
 
 pub mod native_delivery;
 
+mod arcum_auth_identity;
 pub mod native_runtime;
 
 pub mod native_admin;

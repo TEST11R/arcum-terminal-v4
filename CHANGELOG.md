@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add opt-in Arcum Auth bearer identity for the native Bridge using HTTPS introspection and explicit Ship/account bindings.
+
 - Reject overlapping native Console exchanges without closing the admitted request or its PTY. Record the phase of rejected authority checks.
 
 - Discard native Console output when the session closes or expires before the Bridge returns the worker response.

@@ -1,5 +1,5 @@
 //! Explicit native Bridge listener. A trusted local session issuer provisions
-//! opaque account sessions; the listener never accepts legacy tenant roles.
+//! opaque account sessions, or Arcum Auth verifies a bound account bearer.
 //! The reverse proxy must provide HTTPS. Only loopback binding is supported.
 use crate::native_bridge::{BridgeCatalog, NativeBridge, VerifiedAccount};
 use arcum_domain::{
@@ -51,7 +51,8 @@ struct Config {
     https_origin: String,
     route: RackRoute,
     connection: PathBuf,
-    sessions: PathBuf,
+    sessions: Option<PathBuf>,
+    arcum_auth: Option<crate::arcum_auth_identity::Config>,
     types: Vec<ResourceType>,
     relations: Vec<Rule>,
     tools: Vec<ReadTool>,
@@ -81,6 +82,11 @@ struct SessionRecord {
 struct SessionFile {
     sessions: Vec<SessionRecord>,
 }
+enum AccountMode {
+    Local(Arc<Auth>),
+    External(Arc<crate::arcum_auth_identity::ArcumAuth>),
+}
+
 struct Auth {
     path: PathBuf,
     ship: Uuid,
@@ -523,16 +529,25 @@ async fn serve_native_inner(
     )
     .map_err(|_| bad())?;
     let install_origin = cfg.https_origin.clone();
-    let auth = Arc::new(Auth {
-        path: cfg.sessions,
-        ship: scope.tenant,
-        origin: cfg.https_origin,
-        registry: registry.clone(),
-        slots: Arc::new(tokio::sync::Semaphore::new(16)),
-        login_slots: Arc::new(tokio::sync::Semaphore::new(1)),
-    });
-    // Validate the protected session store before opening the listener.
-    auth.verify_identity(&[0; 32])?;
+    let auth_mode = match (cfg.sessions, cfg.arcum_auth) {
+        (Some(path), None) => {
+            let auth = Arc::new(Auth {
+                path,
+                ship: scope.tenant,
+                origin: cfg.https_origin,
+                registry: registry.clone(),
+                slots: Arc::new(tokio::sync::Semaphore::new(16)),
+                login_slots: Arc::new(tokio::sync::Semaphore::new(1)),
+            });
+            // Validate the protected session store before opening the listener.
+            auth.verify_identity(&[0; 32])?;
+            AccountMode::Local(auth)
+        }
+        (None, Some(config)) => AccountMode::External(
+            crate::arcum_auth_identity::ArcumAuth::configured(config, scope.tenant)?,
+        ),
+        _ => return Err(bad()),
+    };
     let observations = cfg
         .observation_master
         .map(|master| {
@@ -574,21 +589,33 @@ async fn serve_native_inner(
     let bridge = bridge
         .with_observations(observations.clone())
         .with_install_tokens(enrollment.clone(), install_origin);
-    let app: Router = bridge
-        .router()
-        .layer(middleware::from_fn_with_state(auth.clone(), authenticate));
-    let public = Router::new()
-        .route("/", get(login_page))
-        .route("/health", get(liveness))
-        .route(
-            "/v4/session",
-            get(login_page)
-                .post(login)
-                .layer(DefaultBodyLimit::max(512)),
-        )
-        .route("/v4/signout", post(signout))
-        .with_state(auth);
-    let app = app
+    let bridge = bridge.router();
+    let public = Router::new().route("/health", get(liveness));
+    let (bridge, public) = match auth_mode {
+        AccountMode::Local(auth) => (
+            bridge.layer(middleware::from_fn_with_state(auth.clone(), authenticate)),
+            public.merge(
+                Router::new()
+                    .route("/", get(login_page))
+                    .route(
+                        "/v4/session",
+                        get(login_page)
+                            .post(login)
+                            .layer(DefaultBodyLimit::max(512)),
+                    )
+                    .route("/v4/signout", post(signout))
+                    .with_state(auth),
+            ),
+        ),
+        AccountMode::External(auth) => (
+            bridge.layer(middleware::from_fn_with_state(
+                auth,
+                crate::arcum_auth_identity::authenticate,
+            )),
+            public,
+        ),
+    };
+    let app = bridge
         .merge(public)
         .merge(crate::native_enrollment::router(enrollment));
     let app = match observations {

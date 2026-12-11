@@ -741,6 +741,15 @@
     "authority_changed": false,
     "live_deployed": false
   },
+  "native_bridge_arcum_auth": {
+    "configuration": "arcum_auth",
+    "exclusive_with": "sessions",
+    "credential": "Arcum Auth access bearer",
+    "authority": "fixed HTTPS POST /v1/oauth/introspect",
+    "grants": "native SSDB Ship authorization",
+    "unavailable_http_status": 503,
+    "refused_http_status": 401
+  },
   "native_console_http_candidate": {
     "routes": [
       "POST /v4/ship/console/open",
