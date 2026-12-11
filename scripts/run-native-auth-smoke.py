@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+from contextlib import closing, contextmanager
 import hashlib
 import http.client
 import http.server
@@ -22,6 +23,8 @@ parser.add_argument("auth_bin", type=pathlib.Path)
 parser.add_argument("ssdb_bin", type=pathlib.Path)
 parser.add_argument("test_bin", type=pathlib.Path)
 parser.add_argument("lab_parent", type=pathlib.Path)
+parser.add_argument("--auth-ssdb-bin", type=pathlib.Path,
+                    help="provision a private SSDB rack for Auth and restart Auth before the Bridge smoke")
 args = parser.parse_args()
 lab = pathlib.Path(tempfile.mkdtemp(prefix="bridge-real-auth.", dir=args.lab_parent.resolve(strict=True)))
 os.umask(0o077)
@@ -98,21 +101,61 @@ environment.update(
     ARCUM_ISSUER=origin,
     ARCUM_WORKLOAD_SOCKET=str(lab / "workload.sock"),
 )
-print(f"Fixture directory: {lab}", flush=True)
-with (lab / "authority.log").open("x") as logfile:
-    authority = subprocess.Popen([args.auth_bin.resolve(strict=True)], env=environment,
-                                 stdout=logfile, stderr=logfile)
-    try:
-        deadline = time.monotonic() + 15
-        while True:
-            if authority.poll() is not None or time.monotonic() > deadline:
-                raise RuntimeError("authority did not start")
-            try:
-                with socket.create_connection(("127.0.0.1", backend_port), timeout=0.5):
-                    break
-            except OSError:
-                time.sleep(0.05)
+def stop(process):
+    if process.poll() is None:
+        process.terminate()
+        process.wait(timeout=10)
 
+
+@contextmanager
+def auth_rack():
+    if args.auth_ssdb_bin is None:
+        yield
+        return
+    binary = args.auth_ssdb_bin.resolve(strict=True)
+    rack = lab / "auth-rack"
+    subprocess.run([binary, "init", rack], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([binary, "enroll", rack, "auth", "private", "wake_window_ms=60000",
+                    "wake_maximum=1000", "records=4096", "request_bytes=16384",
+                    "output_bytes=65536"], check=True, stdout=subprocess.DEVNULL)
+    connection = rack / "apps" / "auth" / "connection"
+    if not connection.is_file():
+        raise RuntimeError("Auth SSDB connection file missing")
+    environment["ARCUM_SSDB_CONNECTION"] = str(connection)
+    with (lab / "auth-ssdb.log").open("x") as logfile:
+        engine = subprocess.Popen([binary, "serve", rack], stdout=logfile, stderr=logfile)
+        try:
+            deadline = time.monotonic() + 10
+            while not any(path.is_socket() for path in rack.rglob("*.sock")):
+                if engine.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError("Auth SSDB engine did not start")
+                time.sleep(0.05)
+            yield
+        finally:
+            stop(engine)
+
+
+def wait_authority(authority):
+    deadline = time.monotonic() + 15
+    while True:
+        if authority.poll() is not None or time.monotonic() > deadline:
+            raise RuntimeError("authority did not start")
+        try:
+            with socket.create_connection(("127.0.0.1", backend_port), timeout=0.5):
+                return
+        except OSError:
+            time.sleep(0.05)
+
+
+print(f"Fixture directory: {lab}", flush=True)
+with auth_rack(), (lab / "authority.log").open("x") as logfile:
+    def start_authority():
+        return subprocess.Popen([args.auth_bin.resolve(strict=True)], env=environment,
+                                stdout=logfile, stderr=logfile)
+
+    authority = start_authority()
+    try:
+        wait_authority(authority)
         user = "bridge-smoke"
         password = secrets.token_urlsafe(30)
         operator = post("/v1/bootstrap", {"name": user, "password": password})
@@ -132,6 +175,15 @@ with (lab / "authority.log").open("x") as logfile:
         wrong = mint("https://another.example")
         revoked = mint(audience)
         post("/v1/oauth/revoke", {"token": revoked}, service)
+        if args.auth_ssdb_bin is not None:
+            stop(authority)
+            authority = start_authority()
+            wait_authority(authority)
+            with closing(http.client.HTTPConnection("127.0.0.1", backend_port, timeout=10)) as conn:
+                conn.request("GET", "/health")
+                health_response = conn.getresponse()
+                if health_response.status != 200 or json.loads(health_response.read()).get("storage") != "ssdb-grid":
+                    raise RuntimeError("restarted Auth did not confirm native SSDB storage")
         metadata = post("/v1/oauth/introspect", {"token": access}, service)
         secret_json(lab / "credential.json", {"access_token": service})
         secret_json(lab / "ca.json", {"certificate_pem": cert.read_text()})
@@ -148,7 +200,6 @@ with (lab / "authority.log").open("x") as logfile:
                         "--ignored", "--exact", "native_external_auth_http_flow", "--nocapture"],
                        env=test_environment, check=True)
     finally:
-        authority.terminate()
-        authority.wait(timeout=10)
+        stop(authority)
         proxy.shutdown()
         proxy.server_close()
