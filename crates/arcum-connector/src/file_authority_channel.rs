@@ -70,6 +70,7 @@ impl ProofScope {
                             | OperationKind::DirectoryCreate
                             | OperationKind::FileMove
                             | OperationKind::FileReplace
+                            | OperationKind::FileSetMode
                             | OperationKind::FileRemove
                     )
             }

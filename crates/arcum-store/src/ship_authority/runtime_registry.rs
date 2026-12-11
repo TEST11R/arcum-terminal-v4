@@ -1148,6 +1148,7 @@ impl ResolvedRead {
                     | OperationKind::DirectoryCreate
                     | OperationKind::FileMove
                     | OperationKind::FileReplace
+                    | OperationKind::FileSetMode
                     | OperationKind::FileRemove
             ),
         };

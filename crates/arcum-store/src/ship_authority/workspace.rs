@@ -57,6 +57,7 @@ fn cap(t: &ReadTool) -> Capability {
         | ReadKind::DirectoryCreate
         | ReadKind::FileMove
         | ReadKind::FileReplace
+        | ReadKind::FileSetMode
         | ReadKind::FileRemove => Capability::FilesWrite,
         ReadKind::FileRead | ReadKind::FileStat | ReadKind::DirectoryList => Capability::FilesRead,
     }

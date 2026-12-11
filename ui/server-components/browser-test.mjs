@@ -2,7 +2,7 @@
 /** Disposable headless UI test. Never run against the live Bridge. */
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
-import {mkdtemp, mkdir, readdir, stat, readFile, writeFile, rename, rm} from 'node:fs/promises';
+import {mkdtemp, mkdir, readdir, stat, chmod, readFile, writeFile, rename, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -17,14 +17,14 @@ const lab=await mkdtemp(join(tmpdir(),'arcum-browser-test-'));
 const root=join(lab,'files'),assets=join(lab,'assets');
 await mkdir(root);
 await mkdir(join(root,'docs'));
-await writeFile(join(root,'docs','report.txt'),'actual disposable file\n');
+await writeFile(join(root,'docs','report.txt'),'actual disposable file\n',{mode:0o600});
 const rangeFixture=Buffer.concat([Buffer.alloc(32768,17),Buffer.from('final chunk')]);
 await writeFile(join(root,'docs','range.bin'),rangeFixture);
 const identity=data=>bytes(createHash('sha256').update(data).digest());
 
 const staged=spawnSync(process.execPath,[join(here,'stage-assets.mjs'),assets],{stdio:'inherit'});
 assert.equal(staged.status,0);
-const allowed=new Set(['DirectoryList','FileStat','FileRead','FileUpload','FileCreate','DirectoryCreate','FileMove','FileReplace','FileRemove']);
+const allowed=new Set(['DirectoryList','FileStat','FileRead','FileUpload','FileCreate','DirectoryCreate','FileMove','FileReplace','FileRemove','FileSetMode']);
 const view={resource:{id:'test-resource'},tools:Array.from(allowed,operation=>({id:operation,operation,availability:'candidate',grants:['test-grant']}))};
 const bytes=value=>Array.from(Buffer.isBuffer(value)?value:Buffer.from(JSON.stringify(value)));
 const mime={'mjs':'text/javascript','js':'text/javascript','css':'text/css','html':'text/html'};
@@ -64,7 +64,14 @@ const server=createServer(async(req,res)=>{
      result=bytes({entries:page,next,omitted_names:false});}
    else if(o.operation==='file_stat'){
      assert.equal(q.tool,'FileStat');const data=await readFile(pathFor(o.path));
-     result=bytes({size_bytes:data.length,identity:identity(data)});
+     result=bytes({size_bytes:data.length,identity:identity(data),mode:(await stat(pathFor(o.path))).mode&0o7777});
+   }
+   else if(o.operation==='file_set_mode'){
+     assert.equal(q.tool,'FileSetMode');assert.equal(o.path,'docs/report.txt');
+     assert.deepEqual(o.expected_identity,identity(await readFile(pathFor(o.path))));
+     assert.equal(o.mode,0o700);
+     await chmod(pathFor(o.path),o.mode);
+     result=bytes({mode:o.mode});
    }
    else if(o.operation==='file_read'){
      assert.equal(q.tool,'FileRead');const data=await readFile(pathFor(o.path));
@@ -146,6 +153,12 @@ try{
  await clickText('.fm-toolbar button','↑ Parent');
  await clickText('.fm-entry','docs');await clickText('.fm-entry','report.txt');
  await page.waitForFunction(()=>document.querySelector('.fm-preview pre')?.textContent.includes('actual disposable file'));
+ await clickText('.fm-toolbar button','Permissions');
+ await page.waitForFunction(()=>document.querySelector('.fm-preview')?.textContent.includes('Permissions 0600'));
+ await page.click('.fm-preview input[type=checkbox]');
+ await clickText('.fm-preview button','Save permissions');
+ await page.waitForFunction(()=>document.querySelector('.fm-status')?.textContent==='File permissions saved.');
+ assert.equal((await stat(join(root,'docs','report.txt'))).mode&0o7777,0o700);
  await page.evaluate(()=>{
    window.showSaveFilePicker=async()=>({async createWritable(){
      window.download={chunks:[],closed:false,aborted:false};

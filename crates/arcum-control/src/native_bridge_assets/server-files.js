@@ -124,6 +124,7 @@
     });
     const previous=button('Previous page',()=>load(path,pageIndex-1));
     const next=button('Next page',()=>load(path,pageIndex+1));
+    const permissions=button('Permissions',()=>showPermissions(selected));
     const edit=button('Edit text',()=>changeSelected(false)),remove=button('Delete file',()=>changeSelected(true));
     const download=button('Download',()=>{if(!selected)return;downloadFile(selected);});
     const cancelDownload=button('Cancel download',()=>{downloadAbort?.abort();cancelDownload.disabled=true;});
@@ -131,7 +132,7 @@
     const moveResource=button('Move to resource',()=>openTransfer(selected,'move'));
     const canMove=()=>toolFor(view,'FileRead')&&toolFor(view,'FileStat')&&toolFor(view,'FileRemove');
     copy.hidden=moveResource.hidden=destinations.length===0;
-    bar.append(up,reload,previous,next,newDir,newFile,pick,move,edit,remove,download,cancelDownload,pauseUpload,resumeUpload,cancelUpload,copy,moveResource,upload);
+    bar.append(up,reload,previous,next,newDir,newFile,pick,move,permissions,edit,remove,download,cancelDownload,pauseUpload,resumeUpload,cancelUpload,copy,moveResource,upload);
     host.append(title,bar,crumb,search,message,list,preview);
     function update(){
       up.disabled=busy||!path||!toolFor(view,'DirectoryList');reload.disabled=busy||!toolFor(view,'DirectoryList');
@@ -147,6 +148,7 @@
       resumeUpload.disabled=!listingReady;
       resumeUpload.textContent=stagedUpload?.file?'Resume upload':'Reselect file to resume';
       move.disabled=busy||!selected||!toolFor(view,'FileMove')||!toolFor(view,'DirectoryList');
+      permissions.disabled=busy||!listingReady||!selected||!toolFor(view,'FileStat');
       edit.disabled=busy||!selected||selectedText===null||!toolFor(view,'FileReplace')||!toolFor(view,'DirectoryList');
       remove.disabled=busy||!selected||selectedBytes===null||!toolFor(view,'FileRemove')||!toolFor(view,'DirectoryList');
       download.disabled=busy||!selected||!toolFor(view,'FileRead')||!toolFor(view,'FileStat');
@@ -178,7 +180,7 @@
     async function request(kind,operation,payload=[]){
       if(!active)throw Error('File workspace closed.');
       const t=toolFor(view,kind);if(!t)throw Error('Operation is not currently authorized.');
-      const mutating=['DirectoryCreate','FileCreate','FileMove','FileReplace','FileRemove'].includes(kind);
+      const mutating=['DirectoryCreate','FileCreate','FileMove','FileReplace','FileRemove','FileSetMode'].includes(kind);
       if(mutating&&!listingReady)throw Error('Refresh directory before modifying files.');
       try{
         const result=await post('/v4/ship/files',{resource:view.resource.id,visibility,tool:t.id,grant:t.grants[0],operation,payload:Array.from(payload)});
@@ -482,6 +484,41 @@
       const prefix=new TextEncoder().encode('arcum-v4/operation/v1\0');
       const canonical=new Uint8Array(prefix.length+bytes.length);canonical.set(prefix);canonical.set(bytes,prefix.length);
       return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',canonical)));
+    }
+    function showPermissions(p){
+      if(!p||busy||!listingReady)return;
+      return run(async seq=>{
+        const stat=json(await request('FileStat',{operation:'file_stat',path:p}));
+        if(!active||seq!==serial||selected!==p)return;
+        if(!Number.isInteger(stat.mode)||stat.mode<0||stat.mode>0o7777)throw Error('File permissions are unavailable.');
+        preview.replaceChildren(make('h3',p),make('p','Permissions '+stat.mode.toString(8).padStart(4,'0'),'meta'));
+        message.textContent='File permissions';
+        if(!toolFor(view,'FileSetMode')||![0o600,0o700].includes(stat.mode)||
+          !Array.isArray(stat.identity)||stat.identity.length!==32||
+          stat.identity.some(n=>!Number.isInteger(n)||n<0||n>255))return;
+        const form=make('form',undefined,'fm-create'),label=make('label','Owner can execute'),execute=make('input');
+        execute.type='checkbox';execute.checked=stat.mode===0o700;label.prepend(execute);
+        const submit=make('button','Save permissions');submit.type='submit';
+        form.append(label,submit);preview.append(form);
+        form.addEventListener('submit',event=>{
+          event.preventDefault();
+          if(!active||!listingReady||!preview.contains(form)||selected!==p)return;
+          const mode=execute.checked?0o700:0o600;
+          if(mode===stat.mode)return;
+          run(async seq=>{
+            try{
+              const result=json(await request('FileSetMode',{
+                operation:'file_set_mode',path:p,expected_identity:stat.identity,mode
+              }));
+              if(result.mode!==mode)throw Error('Permission change could not be confirmed.');
+            }catch(error){
+              if(active&&seq===serial)invalidateListing();
+              throw error;
+            }
+            await mutationDone(seq,'File permissions saved.');
+          });
+        });
+      });
     }
     function changeSelected(deleting){
       if(busy||!selected||selectedBytes===null||(!deleting&&selectedText===null))return;

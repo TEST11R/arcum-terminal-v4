@@ -137,6 +137,7 @@ impl Receipt {
             | ReadRequest::DirectoryCreate { .. }
             | ReadRequest::FileMove { .. }
             | ReadRequest::FileReplace { .. }
+            | ReadRequest::FileSetMode { .. }
             | ReadRequest::FileRemove { .. }
             | ReadRequest::FileRemovePinned { .. } => 1024,
             ReadRequest::DirectoryList { .. } | ReadRequest::DirectoryPage { .. } => {

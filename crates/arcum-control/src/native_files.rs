@@ -95,6 +95,7 @@ pub fn is_file_operation(k: OperationKind) -> bool {
             | OperationKind::DirectoryCreate
             | OperationKind::FileMove
             | OperationKind::FileReplace
+            | OperationKind::FileSetMode
             | OperationKind::FileRemove
     )
 }

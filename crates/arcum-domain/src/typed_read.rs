@@ -36,6 +36,7 @@ pub enum OperationKind {
     DirectoryCreate,
     FileMove,
     FileReplace,
+    FileSetMode,
     FileRemove,
     FileCreate,
     TerminalOpen,
@@ -74,6 +75,11 @@ pub enum OperationRequest {
         expected_digest: [u8; 32],
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_identity: Option<[u8; 32]>,
+    },
+    FileSetMode {
+        path: String,
+        expected_identity: [u8; 32],
+        mode: u32,
     },
     FileRemovePinned {
         path: String,
@@ -137,6 +143,7 @@ impl OperationRequest {
             Self::DirectoryCreate { .. } => OperationKind::DirectoryCreate,
             Self::FileMove { .. } => OperationKind::FileMove,
             Self::FileReplace { .. } => OperationKind::FileReplace,
+            Self::FileSetMode { .. } => OperationKind::FileSetMode,
             Self::FileRemove { .. } | Self::FileRemovePinned { .. } => OperationKind::FileRemove,
             Self::DirectoryList { .. } | Self::DirectoryPage { .. } => OperationKind::DirectoryList,
             Self::FileStat { .. } => OperationKind::FileStat,
@@ -155,6 +162,7 @@ impl OperationRequest {
             | OperationKind::DirectoryCreate
             | OperationKind::FileMove
             | OperationKind::FileReplace
+            | OperationKind::FileSetMode
             | OperationKind::FileRemove => Capability::FilesWrite,
             OperationKind::FileRead | OperationKind::FileStat | OperationKind::DirectoryList => {
                 Capability::FilesRead
@@ -285,6 +293,21 @@ impl OperationRequest {
                     }
                     b.extend_from_slice(identity);
                 }
+            }
+            Self::FileSetMode {
+                path,
+                expected_identity,
+                mode,
+            } => {
+                validate_path(path)?;
+                if *expected_identity == [0; 32] || !matches!(*mode, 0o600 | 0o700) {
+                    return Err(Error::Invalid);
+                }
+                b.push(18);
+                b.extend_from_slice(&(path.len() as u32).to_be_bytes());
+                b.extend_from_slice(path.as_bytes());
+                b.extend_from_slice(expected_identity);
+                b.extend_from_slice(&mode.to_be_bytes());
             }
             Self::FileRemovePinned {
                 path,
@@ -506,6 +529,7 @@ impl OperationTool {
                 | OperationKind::DirectoryCreate
                 | OperationKind::FileMove
                 | OperationKind::FileReplace
+                | OperationKind::FileSetMode
                 | OperationKind::FileRemove => {
                     matches!(resource_type.id.as_str(), "server" | "storage")
                         && capability == Capability::FilesWrite

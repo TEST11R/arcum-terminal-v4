@@ -579,6 +579,7 @@
         "browser_action": true
       },
       "asset": "GET /v4/server-files.js",
+      "file_permissions": "FileStat exposes octal mode; FileSetMode requires a separately qualified tool, exact identity, and owner-only mode 0600 or 0700",
       "file_identity": {
         "stat_response": "identity",
         "remove_request": "optional signed expected_identity"
@@ -594,6 +595,7 @@
         "directory_create",
         "file_move",
         "file_replace",
+        "file_set_mode",
         "file_remove",
         "file_remove_pinned"
       ],

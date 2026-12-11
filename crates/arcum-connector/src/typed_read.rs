@@ -352,6 +352,7 @@ fn file_stat(root: &File, path: &str) -> Result<Vec<u8>, ReadError> {
     }
     serde_json::to_vec(&serde_json::json!({
         "size_bytes": m.len(),
+        "mode": m.mode() & 0o7777,
         "modified_unix_seconds": m.mtime(),
         "identity": file_identity(&m),
     }))
@@ -461,6 +462,12 @@ fn publish_file(
     let mut file = unsafe { File::from_raw_fd(fd) };
     let result = (|| {
         file.write_all(payload).map_err(|_| ReadError::Io)?;
+        if let Some(original) = &original {
+            let mode = original.metadata().map_err(|_| ReadError::Io)?.mode() & 0o7777;
+            if unsafe { libc::fchmod(file.as_raw_fd(), mode) } != 0 {
+                return Err(ReadError::Io);
+            }
+        }
         file.sync_all().map_err(|_| ReadError::Io)?;
         if unix_now()? >= expires {
             return Err(ReadError::Stale);
@@ -582,7 +589,7 @@ fn verified_private_file(
         return Err(ReadError::Stale);
     }
     if initial.uid() != unsafe { libc::geteuid() }
-        || initial.mode() & 0o7777 != 0o600
+        || !matches!(initial.mode() & 0o7777, 0o600 | 0o700)
         || initial.len() > limit
     {
         return Err(ReadError::Denied);
@@ -651,6 +658,43 @@ fn remove_file(
         u64::from(MAX_FILE_CREATE),
         expires,
     )
+}
+
+fn set_file_mode(
+    root: &File,
+    path: &str,
+    identity: &[u8; 32],
+    mode: u32,
+    expires: u64,
+) -> Result<Vec<u8>, ReadError> {
+    let pinned = pinned_file(root, path)?;
+    let original = pinned.metadata().map_err(|_| ReadError::Io)?;
+    if original.uid() != unsafe { libc::geteuid() }
+        || original.nlink() != 1
+        || !matches!(original.mode() & 0o7777, 0o600 | 0o700)
+        || !matches!(mode, 0o600 | 0o700)
+    {
+        return Err(ReadError::Denied);
+    }
+    if file_identity(&original) != *identity || unix_now()? >= expires {
+        return Err(ReadError::Stale);
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
+        .map_err(|_| ReadError::Io)?;
+    if !same_file_snapshot(&original, &file.metadata().map_err(|_| ReadError::Io)?)
+        || unsafe { libc::flistxattr(file.as_raw_fd(), std::ptr::null_mut(), 0) } != 0
+        || unix_now()? >= expires
+    {
+        return Err(ReadError::Denied);
+    }
+    if unsafe { libc::fchmod(file.as_raw_fd(), mode) } != 0 {
+        return Err(ReadError::Io);
+    }
+    file.sync_all().map_err(|_| ReadError::Io)?;
+    serde_json::to_vec(&serde_json::json!({"mode":mode})).map_err(|_| ReadError::Io)
 }
 
 fn remove_file_with_limit(
@@ -887,6 +931,7 @@ pub fn execute_operation(
         | ReadRequest::DirectoryCreate { .. }
         | ReadRequest::FileMove { .. }
         | ReadRequest::FileReplace { .. }
+        | ReadRequest::FileSetMode { .. }
         | ReadRequest::FileRemove { .. }
         | ReadRequest::FileRemovePinned { .. } => {
             let path = write_root.ok_or(ReadError::Denied)?;
@@ -947,6 +992,21 @@ pub fn execute_operation(
             path,
             payload,
             Some(expected_digest),
+            dispatch
+                .lease
+                .expires_at
+                .min(pin.dispatch_key_expires)
+                .min(pin.authority.valid_until),
+        )?,
+        ReadRequest::FileSetMode {
+            path,
+            expected_identity,
+            mode,
+        } => set_file_mode(
+            root.as_ref().ok_or(ReadError::Denied)?,
+            path,
+            expected_identity,
+            *mode,
             dispatch
                 .lease
                 .expires_at
@@ -1216,6 +1276,29 @@ mod file_operation_tests {
             replacement
         );
         assert!(remove_file(&dir, "docs/report.txt", &old, None, expires).is_err());
+        let meta = std::fs::metadata(path.join("docs/report.txt")).unwrap();
+        let before_mode = file_identity(&meta);
+        assert!(set_file_mode(&dir, "docs/report.txt", &before_mode, 0o777, expires).is_err());
+        set_file_mode(&dir, "docs/report.txt", &before_mode, 0o700, expires).unwrap();
+        assert!(matches!(
+            set_file_mode(&dir, "docs/report.txt", &before_mode, 0o600, expires),
+            Err(ReadError::Stale)
+        ));
+        publish_file(
+            &dir,
+            "docs/report.txt",
+            replacement,
+            Some(&operation_digest(replacement)),
+            expires,
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::metadata(path.join("docs/report.txt"))
+                .unwrap()
+                .mode()
+                & 0o7777,
+            0o700
+        );
         let changed = operation_digest(replacement);
         assert!(remove_file(&dir, "docs/report.txt", &changed, None, 0).is_err());
         remove_file(&dir, "docs/report.txt", &changed, None, expires).unwrap();

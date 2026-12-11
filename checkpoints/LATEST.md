@@ -301,3 +301,5 @@ Native Bridge now exposes explicit installer-token revocation by UUID. The nativ
 The Bridge enrollment panel now exposes installer-token revocation. The disposable Chromium fixture verified that a refused request preserves the token ID and installer command, and a confirmed request clears both. Native end-to-end browser revocation and deployed agent disconnect remain queued.
 
 Passive telemetry now includes signed root filesystem capacity and non-loopback received and transmitted byte counters. Native coverage verifies old observations, rejection of altered or stripped I/O counters, and verified workspace projection. Chromium covers the new display within the existing freshness window.
+
+File Manager now exposes Unix mode and an owner-execute toggle for owner-only files. The connector filesystem test passed for authorized mode changes, denied broader mode, stale identity and mode preservation on replacement. The disposable Chromium fixture verified the stat and signed-request shape and display refresh. Native dispatch and deployed qualification remain queued.

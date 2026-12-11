@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add File Manager mode inspection and a separately qualified owner-execute toggle.
+
 - Show signed filesystem capacity and network byte totals in Server monitoring.
 
 - Add installer-token revocation to the Bridge enrollment panel.

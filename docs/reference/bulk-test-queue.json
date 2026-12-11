@@ -5,6 +5,12 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-FILE-PERMISSIONS",
+      "work": "Verify native permission dispatch, mixed-version readers and revocation during mode change",
+      "development": "Focused Linux mode and identity check with disposable Chromium request and refresh",
+      "status": "pending"
+    },
+    {
       "id": "T4-SIGNED-IO-TELEMETRY",
       "work": "Verify deployed observation on heterogeneous Linux hosts and mixed-version rollout",
       "development": "Focused Linux collector, signed native observation and Chromium display fixtures",
