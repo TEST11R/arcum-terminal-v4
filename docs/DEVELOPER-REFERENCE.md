@@ -436,7 +436,13 @@ worker syncs the destination and staging directories. The stage can survive
 worker restart. Reuse the same path, upload ID and current authorization
 binding to resume. Stage count is bounded at 32 per journal and the file
 ceiling is 128 GiB. Explicit abort and operator-managed cleanup reclaim
-unpublished stages. Browser upload still uses the existing small-file tool.
+unpublished stages. When FileUpload is available, the browser reads 2 KiB slices, computes the
+complete digest incrementally, and publishes only after the final offset
+is acknowledged. Pause stops before the next chunk. Resume queries the
+connector offset and rehashes the original file before completing. The
+browser retains the selected File while the workspace stays open. Discard
+removes the staged upload. FileCreate remains available for empty files and
+the original small-file workflow.
 
 Native File Manager integration (V4-011, MAPT-024/026/050): a scoped Linux Unix-peer channel is deferred until the native signed dispatch is claimed. The runtime accepts trusted pre-provisioned resource, connector, generation and signer pins, never a browser-selected destination. Independently supplied attestation, signed response and worker closure remain mandatory. The isolated non-root same-host Chromium fixture on 2026-12-06 passed login, real directory listing, preview and byte-exact download against the pinned SSDB engine. Writes remained disabled. The preview is one bounded read; download checks fresh metadata and exact returned length. This is a lab runtime composition API, not cross-host deployment or independent signer custody qualification. The default Bridge listener still has no mounted file runtime; terminal transport and full remote write qualification remain open. No new account, grant, authority mode or schema change.
 

@@ -21,7 +21,7 @@
     host.replaceChildren();
     let path='',active=true,busy=false,listingReady=false,serial=0,selected=null,selectedBytes=null,selectedText=null;
     const abort=new AbortController(), buttons=[];
-    let idleTimer,downloadAbort=null;
+    let idleTimer,downloadAbort=null,stagedUpload=null;
     function armIdle(){
       clearTimeout(idleTimer);
       if(active&&!busy)idleTimer=setTimeout(pause,IDLE_MS);
@@ -50,7 +50,25 @@
     const up=button('↑ Parent',()=>load(parent(path))),reload=button('Refresh',()=>load(path));
     const newDir=button('+ Folder',()=>create('directory')),newFile=button('+ File',()=>create('file'));
     const upload=make('input');upload.type='file';upload.hidden=true;
-    const pick=button('Upload',()=>upload.click());upload.addEventListener('change',()=>{const f=upload.files[0];upload.value='';if(!f||!active||busy||!listingReady)return;if(f.size>2048){message.textContent='This adapter accepts new files up to 2 KiB.';return;}try{const p=join(path,f.name);run(async seq=>{const bytes=new Uint8Array(await f.arrayBuffer());if(!active||seq!==serial)return;await submitCreate(p,bytes);await mutationDone(seq,'File uploaded.');});}catch(e){message.textContent=e.message;}});
+    const pick=button('Upload',()=>upload.click());
+    const pauseUpload=button('Pause upload',()=>{if(stagedUpload){stagedUpload.paused=true;update();}});
+    const resumeUpload=button('Resume upload',()=>sendUpload());
+    const cancelUpload=button('Discard upload',()=>discardUpload());
+    upload.addEventListener('change',()=>{
+      const f=upload.files[0];upload.value='';
+      if(!f||!active||busy||!listingReady||stagedUpload)return;
+      try{
+        const p=join(path,f.name);
+        if(f.size>0&&toolFor(view,'FileUpload')){
+          if(f.size>128*1024**3)throw Error('Uploads are limited to 128 GiB.');
+          stagedUpload={file:f,path:p,id:crypto.randomUUID(),paused:false,publishing:false};
+          sendUpload();
+        }else{
+          if(f.size>2048)throw Error('This adapter accepts new files up to 2 KiB.');
+          run(async seq=>{const bytes=new Uint8Array(await f.arrayBuffer());if(!active||seq!==serial)return;await submitCreate(p,bytes);await mutationDone(seq,'File uploaded.');});
+        }
+      }catch(e){message.textContent=e.message;}
+    });
     const move=button('Rename / move',()=>moveSelected());
     const edit=button('Edit text',()=>changeSelected(false)),remove=button('Delete file',()=>changeSelected(true));
     const download=button('Download',()=>{if(!selected)return;downloadFile(selected);});
@@ -59,11 +77,15 @@
     const moveResource=button('Move to resource',()=>openTransfer(selected,'move'));
     const canMove=()=>toolFor(view,'FileRead')&&toolFor(view,'FileStat')&&toolFor(view,'FileRemove');
     copy.hidden=moveResource.hidden=destinations.length===0;
-    bar.append(up,reload,newDir,newFile,pick,move,edit,remove,download,cancelDownload,copy,moveResource,upload);
+    bar.append(up,reload,newDir,newFile,pick,move,edit,remove,download,cancelDownload,pauseUpload,resumeUpload,cancelUpload,copy,moveResource,upload);
     host.append(title,bar,crumb,message,list,preview);
     function update(){
       up.disabled=busy||!path||!toolFor(view,'DirectoryList');reload.disabled=busy||!toolFor(view,'DirectoryList');
-      newDir.disabled=busy||!listingReady||!toolFor(view,'DirectoryCreate')||!toolFor(view,'DirectoryList');newFile.disabled=pick.disabled=busy||!listingReady||!toolFor(view,'FileCreate')||!toolFor(view,'DirectoryList');
+      newDir.disabled=busy||!listingReady||!toolFor(view,'DirectoryCreate')||!toolFor(view,'DirectoryList');newFile.disabled=busy||!listingReady||!toolFor(view,'FileCreate')||!toolFor(view,'DirectoryList');
+      pick.disabled=busy||!listingReady||stagedUpload!==null||!(toolFor(view,'FileCreate')||toolFor(view,'FileUpload'));
+      pauseUpload.hidden=!stagedUpload?.sending||stagedUpload.publishing;
+      pauseUpload.disabled=!stagedUpload||stagedUpload.paused;
+      resumeUpload.hidden=cancelUpload.hidden=!stagedUpload||busy;
       move.disabled=busy||!selected||!toolFor(view,'FileMove')||!toolFor(view,'DirectoryList');
       edit.disabled=busy||!selected||selectedText===null||!toolFor(view,'FileReplace')||!toolFor(view,'DirectoryList');
       remove.disabled=busy||!selected||selectedBytes===null||!toolFor(view,'FileRemove')||!toolFor(view,'DirectoryList');
@@ -198,6 +220,61 @@
       try{const data=json(await request('DirectoryList',{operation:'directory_list',path:path||null,max_entries:32}));if(active&&seq===serial){render(data);message.textContent=notice;}}
       catch{if(active&&seq===serial){invalidateListing();message.textContent=notice+' Directory refresh failed; refresh manually.';}}
     }
+    const uploadStep=async(state,action,payload)=>json(await request('FileUpload',{
+      operation:'file_upload',path:state.path,upload:state.id,action
+    },payload));
+    async function sendUpload(){return run(async seq=>{
+      const state=stagedUpload;
+      if(!state)return;
+      state.paused=false;state.sending=true;update();
+      try{
+        const {sha256}=await import('/v4/file-sha256.mjs');
+        const hash=sha256.create().update(new TextEncoder().encode('arcum-v4/operation/v1\0'));
+        const status=await uploadStep(state,{step:'status'});
+        const received=status.received,size=state.file.size;
+        if(!Number.isSafeInteger(received)||received<0||received>size)throw Error('Invalid upload offset');
+        for(let offset=0;offset<size;){
+          if(!active||seq!==serial)return;
+          if(state.paused){message.textContent='Upload paused';return;}
+          const end=Math.min(offset+2048,size);
+          const bytes=new Uint8Array(await state.file.slice(offset,end).arrayBuffer());
+          if(!active||seq!==serial)return;
+          if(state.paused){message.textContent='Upload paused';return;}
+          hash.update(bytes);
+          if(end>received){
+            const start=Math.max(offset,received), chunk=bytes.subarray(start-offset);
+            const content_digest=await digest(chunk);
+            if(!active||seq!==serial)return;
+            const ack=await uploadStep(state,{step:'append',offset:start,length:chunk.length,content_digest},chunk);
+            if(ack.received!==end)throw Error('Upload offset changed. Resume to check staging.');
+            if(active)message.textContent=end+' of '+size+' bytes uploaded';
+          }
+          offset=end;
+        }
+        if(!active||seq!==serial)return;
+        if(state.paused){message.textContent='Upload paused';return;}
+        state.publishing=true;update();
+        try{
+          const reply=await uploadStep(state,{step:'publish',size,content_digest:Array.from(hash.digest())});
+          if(reply.published!==true||reply.size_bytes!==size)throw Error('Upload publication unconfirmed');
+        }catch(error){
+          stagedUpload=null;
+          if(active)invalidateListing();
+          throw Error(error.message+' Check destination and operation history before restarting.');
+        }
+        stagedUpload=null;
+        await mutationDone(seq,'File uploaded.');
+      }finally{
+        state.sending=false;
+      }
+    });}
+    async function discardUpload(){return run(async()=>{
+      if(!stagedUpload)return;
+      const reply=await uploadStep(stagedUpload,{step:'abort'});
+      if(typeof reply.discarded!=='boolean')throw Error('Discard unconfirmed');
+      stagedUpload=null;
+      message.textContent='Upload discarded';
+    });}
     async function submitCreate(p,bytes){if(bytes.length>2048)throw Error('New files are limited to 2 KiB.');const hash=await digest(bytes);if(!active)return;await request('FileCreate',{operation:'file_create',path:p,length:bytes.length,content_digest:hash},bytes);}
     async function createBytes(p,bytes){return run(async seq=>{await submitCreate(p,bytes);await mutationDone(seq,'File created.');});}
     function openTransfer(sourcePath,initialMode){

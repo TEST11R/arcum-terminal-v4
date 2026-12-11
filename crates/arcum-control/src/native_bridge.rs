@@ -199,6 +199,7 @@ impl NativeBridge {
             .route("/v4/bridge.js", get(bridge_script))
             .route("/v4/bridge.css", get(bridge_style))
             .route("/v4/server-files.js", get(file_script))
+            .route("/v4/file-sha256.mjs", get(file_hash_script))
             .route(
                 "/v4/ship/files",
                 post(files).layer(axum::extract::DefaultBodyLimit::max(16384)),
@@ -656,6 +657,14 @@ async fn file_script(auth: Option<Extension<VerifiedAccount>>) -> Result<Respons
         include_str!("native_bridge_assets/server-files.js"),
     ))
 }
+async fn file_hash_script(auth: Option<Extension<VerifiedAccount>>) -> Result<Response, StatusCode> {
+    account(auth)?;
+    Ok(asset(
+        "text/javascript; charset=utf-8",
+        include_str!("native_bridge_assets/sha256.mjs"),
+    ))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileBody {

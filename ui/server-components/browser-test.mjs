@@ -24,7 +24,7 @@ const identity=data=>bytes(createHash('sha256').update(data).digest());
 
 const staged=spawnSync(process.execPath,[join(here,'stage-assets.mjs'),assets],{stdio:'inherit'});
 assert.equal(staged.status,0);
-const allowed=new Set(['DirectoryList','FileStat','FileRead','FileCreate','DirectoryCreate','FileMove','FileReplace','FileRemove']);
+const allowed=new Set(['DirectoryList','FileStat','FileRead','FileUpload','FileCreate','DirectoryCreate','FileMove','FileReplace','FileRemove']);
 const view={resource:{id:'test-resource'},tools:Array.from(allowed,operation=>({id:operation,operation,availability:'candidate',grants:['test-grant']}))};
 const bytes=value=>Array.from(Buffer.isBuffer(value)?value:Buffer.from(JSON.stringify(value)));
 const mime={'mjs':'text/javascript','js':'text/javascript','css':'text/css','html':'text/html'};
@@ -47,6 +47,9 @@ window.startTerminal=async(mode='normal')=>{
 `;
 const html='<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/bridge.css"><link rel="stylesheet" href="/xterm.css"><script src="/server-files.js" defer></script><script type="module" src="/fixture.mjs"></script></head><body><main style="width:900px"><section id="files"></section><section id="terminal"></section></main></body></html>';
 let failNextList=false,uncertainWrites=0,failRange=false,holdRange=false;
+let loseUploadReply=true,uploadStatusCalls=0;
+const uploadStages=new Map();
+const uploadDigest=b=>bytes(createHash('sha256').update('arcum-v4/operation/v1\0').update(b).digest());
 const server=createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,'http://localhost');
@@ -68,6 +71,26 @@ const server=createServer(async(req,res)=>{
      if(holdRange&&o.path==='docs/range.bin'&&o.offset>0){res.setTimeout(5000,()=>res.destroy());return;}
      result=bytes(data.subarray(o.offset,o.offset+o.length));
    }
+   else if(o.operation==='file_upload'){
+     assert.equal(q.tool,'FileUpload');
+     const stage=uploadStages.get(o.upload)||Buffer.alloc(0), action=o.action;
+     if(action.step==='status'){
+       uploadStatusCalls++;result=bytes({staged:uploadStages.has(o.upload),received:stage.length});
+     }else if(action.step==='append'){
+       const payload=Buffer.from(q.payload);
+       assert.equal(action.offset,stage.length);assert.equal(action.length,payload.length);
+       assert.ok(payload.length<=2048);assert.deepEqual(action.content_digest,uploadDigest(payload));
+       const next=Buffer.concat([stage,payload]);uploadStages.set(o.upload,next);
+       if(loseUploadReply){loseUploadReply=false;res.writeHead(503).end();return;}
+       result=bytes({staged:true,received:next.length});
+     }else if(action.step==='publish'){
+       assert.equal(action.size,stage.length);assert.deepEqual(action.content_digest,uploadDigest(stage));
+       await writeFile(pathFor(o.path),stage,{flag:'wx'});uploadStages.delete(o.upload);
+       result=bytes({published:true,size_bytes:stage.length});
+     }else if(action.step==='abort'){
+       result=bytes({discarded:uploadStages.delete(o.upload)});
+     }else throw Error('Unexpected upload action');
+   }
    else if(o.operation==='directory_create'){assert.equal(q.tool,'DirectoryCreate');await mkdir(pathFor(o.path));result=bytes({created:true});}
    else if(o.operation==='file_create'){assert.equal(q.tool,'FileCreate');const b=Buffer.from(q.payload);assert.equal(b.length,o.length);assert.deepEqual(Array.from(createHash('sha256').update('arcum-v4/operation/v1\0').update(b).digest()),o.content_digest);await writeFile(pathFor(o.path),b,{flag:'wx'});result=bytes({created:true});if(o.path.endsWith('/refresh-failed.txt'))failNextList=true;if(o.path.endsWith('/uncertain.txt')){uncertainWrites++;res.writeHead(503).end();return;}}
    else if(o.operation==='file_move'){assert.equal(q.tool,'FileMove');await rename(pathFor(o.from),pathFor(o.to));result=bytes({moved:true});}
@@ -86,6 +109,7 @@ const server=createServer(async(req,res)=>{
   if(url.pathname==='/'){res.writeHead(200,{'Content-Type':'text/html','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; font-src 'self'; img-src 'self' data:;"}).end(html);return;}
   if(url.pathname==='/fixture.mjs'){res.writeHead(200,{'Content-Type':'text/javascript'}).end(fixtureJs);return;}
   let file;
+  if(url.pathname==='/v4/file-sha256.mjs'){res.writeHead(200,{'Content-Type':'text/javascript'}).end(await readFile(join(assets,'sha256.mjs')));return;}
   if(['xterm.mjs','addon-fit.mjs','terminal.mjs','xterm.css'].includes(url.pathname.slice(1)))file=join(assets,url.pathname.slice(1));
   else if(['bridge.css','server-files.js'].includes(url.pathname.slice(1)))file=join(repo,'crates/arcum-control/src/native_bridge_assets',url.pathname.slice(1));
   else{res.writeHead(404).end();return;}
@@ -132,6 +156,19 @@ try{
  await page.waitForFunction(()=>window.download?.aborted&&document.querySelector('.fm-status')?.textContent==='Download canceled');
  assert.equal(await page.evaluate(()=>window.download.closed),false);
  holdRange=false;
+
+ const uploadSource=join(lab,'browser-upload.bin');
+ const uploadBytes=Buffer.alloc(2059,51);
+ await writeFile(uploadSource,uploadBytes);
+ await (await page.$('.fm-toolbar input[type=file]')).uploadFile(uploadSource);
+ await page.waitForFunction(()=>document.querySelector('.fm-status')?.textContent.includes('unconfirmed'));
+ assert.equal(uploadStages.size,1);
+ assert.equal(Array.from(uploadStages.values())[0].length,2048);
+ await clickText('.fm-toolbar button','Resume upload');
+ await page.waitForFunction(()=>document.querySelector('.fm-status')?.textContent==='File uploaded.');
+ assert.equal(uploadStatusCalls,2);
+ assert.equal(uploadStages.size,0);
+ assert.deepEqual(await readFile(join(root,'docs','browser-upload.bin')),uploadBytes);
 
  await clickText('.fm-toolbar button','+ Folder');await page.type('.fm-create input','nested');await clickText('.fm-create button','Create');
  await page.waitForFunction(()=>Array.from(document.querySelectorAll('.fm-entry')).some(x=>x.textContent.includes('nested')));

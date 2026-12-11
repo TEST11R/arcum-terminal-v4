@@ -253,3 +253,18 @@ conflict and cancellation. The unprivileged native HTTP fixture used
 separate worker and attestor processes, pinned SSDB and a 2059-byte
 two-chunk file. It passed in 41.27 seconds, including status and confirmed
 byte-exact publication. No deployment was changed.
+
+Browser chunked upload continuation. The existing picker selects the
+qualified FileUpload tool when available. The browser reads 2 KiB slices,
+hashes incrementally with the pinned embedded SHA-256 asset, shows confirmed
+progress, and supports pause, explicit resume and discard while the File
+remains selected in the workspace. Resume uses the connector's signed
+staged offset. An uncertain publish invalidates the listing for manual
+reconciliation.
+
+Locked control checking and the documentation guard passed. The Chromium
+fixture deliberately lost the first append response after storing its 2048
+bytes. Explicit resume queried status, sent the remaining 11 bytes, and
+published exact bytes with a verified whole-file digest. Rebuilding the
+browser digest asset matched the embedded bytes. Browser reload recovery
+and cross-host upload remain in T4-CHUNKED-UPLOAD.

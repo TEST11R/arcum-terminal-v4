@@ -2,6 +2,7 @@
 // No CDN, runtime dependency installation, or executable asset fetched by a browser.
 import {mkdir, readFile, writeFile, copyFile, readdir} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
+import {build} from 'esbuild';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 const base=dirname(fileURLToPath(import.meta.url));
@@ -11,7 +12,7 @@ const out=resolve(target);
 await mkdir(out,{recursive:false,mode:0o755});
 const packages=JSON.parse(await readFile(join(base,'package.json'),'utf8')).dependencies;
 const lock=JSON.parse(await readFile(join(base,'package-lock.json'),'utf8')).packages;
-const expected={'@xterm/xterm':'6.0.0','@xterm/addon-fit':'0.11.0'};
+const expected={'@xterm/xterm':'6.0.0','@xterm/addon-fit':'0.11.0','@noble/hashes':'2.0.1'};
 for(const [name,version] of Object.entries(expected)){
  const installed=JSON.parse(await readFile(join(base,'node_modules',name,'package.json'),'utf8'));
  if(installed.version!==version||packages[name]!==version||lock['node_modules/'+name].version!==version||!lock['node_modules/'+name].integrity.startsWith('sha512-'))throw Error('Dependency mismatch: '+name);
@@ -28,6 +29,9 @@ const browser=source.replace("from '@xterm/xterm'","from './xterm.mjs'").replace
 if(browser===source||browser.includes("from '@xterm/")||browser.includes("import '@xterm/"))throw Error('Unexpected terminal import');
 await writeFile(join(out,'terminal.mjs'),browser);
 await copyFile(join(base,'terminal-wire.mjs'),join(out,'terminal-wire.mjs'));
+await build({entryPoints:[join(base,'sha256-entry.mjs')],bundle:true,minify:true,
+ platform:'browser',format:'esm',outfile:join(out,'sha256.mjs')});
+await copyFile(join(base,'node_modules/@noble/hashes/LICENSE'),join(out,'sha256.LICENSE'));
 const assets={};
 for(const name of (await readdir(out)).sort()){
  const bytes=await readFile(join(out,name));assets[name]={bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Connect the browser picker to FileUpload with bounded reads, incremental integrity verification and explicit resume.
+
 - Add a separately authorized FileUpload tool for journal-backed chunk staging, resume, cancellation and verified create-only publication.
 
 - Stream native File Manager downloads to a browser save destination with signed, identity-matched ranges, progress and cancellation.
