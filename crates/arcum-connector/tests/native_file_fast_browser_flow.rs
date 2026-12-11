@@ -484,6 +484,11 @@ fn disposable_file_flow_with_tool(
             b"private native HTTP fixture",
         )
         .unwrap();
+        if !write && std::env::var_os("ARCUM_FILE_BROWSER_RUNNER").is_some() {
+            for index in 0..35 {
+                fs::write(file_root.join(format!("z-page-{index:02}")), []).unwrap();
+            }
+        }
         let fixture = HttpFixture {
             resource,
             route: r,

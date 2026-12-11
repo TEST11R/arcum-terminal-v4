@@ -108,19 +108,44 @@ try {
   await page.waitForSelector('#resources .resource',{timeout:30000});
   await page.click('#resources .resource');
   await page.waitForSelector('#server-tabs:not([hidden]) button[data-tab="files"]',{visible:true,timeout:30000});
-  await page.click('#server-tabs button[data-tab="files"]');
+  const fileRequest=async(action)=>{
+    const [response]=await Promise.all([
+      page.waitForResponse(r=>new URL(r.url()).origin===origin.origin&&
+        new URL(r.url()).pathname==='/v4/ship/files',{timeout:60000}),
+      action()
+    ]);
+    assert.equal(response.status(),200,'Native file operation failed');
+  };
+  await fileRequest(()=>page.click('#server-tabs button[data-tab="files"]'));
   await page.waitForFunction(
     ()=>Array.from(document.querySelectorAll('#file-manager .fm-entry')).some(row=>row.textContent.includes('owner-fixture.txt')),
     {timeout:45000}
   );
   const fileOps=()=>replies.filter(([path,status])=>path==='/v4/ship/files'&&status===200).length;
   assert.equal(fileOps(),1,'directory listing did not execute exactly once');
+  const fileRows='#file-manager .fm-entry';
+  assert.equal(await page.$$eval(fileRows, rows=>rows.length),32);
+  await fileRequest(()=>page.$eval('#file-manager .fm-toolbar', toolbar=>{
+    const next=Array.from(toolbar.querySelectorAll('button')).find(button=>button.textContent==='Next page');
+    if(!next||next.disabled)throw Error('Next page is unavailable');
+    next.click();
+  }));
+  await page.waitForFunction(selector=>document.querySelectorAll(selector).length===4,{timeout:60000},fileRows);
+  await fileRequest(()=>page.$eval('#file-manager input[type=search]', input=>{
+    input.value='owner-fixture';
+    input.form.requestSubmit();
+  }));
+  await page.waitForFunction(selector=>{
+    const rows=document.querySelectorAll(selector);
+    return rows.length===1&&rows[0].textContent.includes('owner-fixture.txt');
+  },{timeout:60000},fileRows);
+  assert.equal(fileOps(),3,'listing, pagination and search should each dispatch once');
   const name='owner-fixture.txt';
   const contents='private native HTTP fixture';
   await page.click('#file-manager .fm-entry');
   await page.waitForFunction(expected=>document.querySelector('#file-manager .fm-preview pre')?.textContent===expected,
     {timeout:55000},contents);
-  assert.equal(fileOps(),2,'preview did not complete in one native read');
+  assert.equal(fileOps(),4,'preview did not complete in one native read');
   const denyMutations=await page.$eval('#file-manager .fm-toolbar', b =>{
     const writes=Array.from(b.querySelectorAll('button')).filter(x=>['+ Folder','+ File','Upload','Rename / move'].includes(x.textContent));
     return writes.length===4 && writes.every(x=>x.disabled);
@@ -144,8 +169,8 @@ try {
     await new Promise(resolve=>setTimeout(resolve,100));
   }
   assert.deepEqual(downloaded,Buffer.from(contents),'download bytes did not match original fixture');
-  assert.equal(fileOps(),4,'download did not complete native stat and read');
-  console.log('PASS Chromium signed in via exact lab TLS pin, listed, previewed and downloaded exact bytes, with writes disabled.');
+  assert.equal(fileOps(),6,'download did not complete native stat and read');
+  console.log('PASS Chromium signed in via exact lab TLS pin, paginated, searched, previewed and downloaded exact bytes, with writes disabled.');
 } catch (e) {
   failure = e;
   if(page) {
