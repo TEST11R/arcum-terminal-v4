@@ -75,6 +75,12 @@
     "job": "job_d204db0d8da3",
     "status": "Console fixture failed with exit 101 in 102.13 s. Build passed in 5m 23s. HTTP Open succeeded, exchange returned 503, and the worker refused the stream during initialization. The failure stage inside worker verification remained ambiguous."
   },
+  "lab_console_worker_diagnostic_rerun": {
+    "host": "srv22075",
+    "source_revision": "ed5313d",
+    "job": "job_3dca275b3bc7",
+    "result": "Locked offline build passed in 2m 54s. Non-root disk-backed Console fixture exited 101 in 195.84 s. Open succeeded and exchange returned HTTP 403. No worker proof or dispatch-binding rejection was emitted. The result establishes a fail-closed exchange, and the precise denying check remains unconfirmed."
+  },
   "lab_populated_recovery": {
     "host": "srv22075",
     "source_revision": "b2455b3870394dc65eb915d63c14330e3fccbeca",
