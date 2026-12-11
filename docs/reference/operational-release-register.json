@@ -67,6 +67,14 @@
     "file_read": "Exit 101 in 86.94 s. Native File Read admission returned Denied in the fixture's two-step lease preparation path.",
     "follow_up": "The File Read fixture now uses the same fenced admission and fresh signing clock as production. It passed locally in 17.26 s. Additional Console fixture diagnostics preserve worker open and exchange errors. Console passed locally in 34.03 s. The b2455b3 disk-backed File Read rerun passed in 173.30 s, including the signed non-root listing and cancellation denial. The b2455b3 disk-backed Console rerun exited 101 in 100.77 s with HTTP 503 at open, before any worker diagnostic was emitted. Console disk-backed availability remains open."
   },
+  "lab_console_diagnostic_rerun": {
+    "host": "srv22075",
+    "source_revision": "66b5a3ca81f430d8b78b1dd2f374015b45a3f1ce",
+    "workspace": "/data/arcum-lab/master-builder.snywS96C/stage.T65PInIn/candidate-66b5a3c",
+    "patch_sha256": "5202943f04bdb6515b1f2ef62398065140f16b062b43bc2be53a0fd579f45dd4",
+    "job": "job_d204db0d8da3",
+    "status": "staged and launched; result pending"
+  },
   "lab_populated_recovery": {
     "host": "srv22075",
     "source_revision": "b2455b3870394dc65eb915d63c14330e3fccbeca",
