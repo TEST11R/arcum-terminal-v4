@@ -761,6 +761,84 @@ impl ShipEnrollmentStore {
         )?;
         Ok(arcum_domain::format_token(id, &secret))
     }
+    /// Revoke an installer token and retire its exact active generation, if redeemed.
+    pub fn revoke_install(&self, ctx: &ShipContext, id: Uuid) -> Result<(), StoreError> {
+        use super::access::{typed_row, NativeRows};
+        let scope = self.0.scope;
+        let snap = self.0.snapshot(scope)?;
+        snap.domain
+            .require_master(ctx)
+            .map_err(|_| StoreError::Denied)?;
+        if id.is_nil() {
+            return Err(StoreError::Denied);
+        }
+        let rows = NativeRows(self.0.clone());
+        let key = format!("@install-token/{id}");
+        let owner = format!("@install-token/{}", scope.tenant);
+        let (stored, revision, state) = rows
+            .read::<InstallToken>(&snap, &key, &owner, "INSTALL_TOKEN_V1")?
+            .ok_or(StoreError::Denied)?;
+        let token = stored.value;
+        if token.id != id || token.ship != scope.tenant || token.resource.is_nil() {
+            return Err(StoreError::Denied);
+        }
+        let mut updates = Vec::new();
+        match (state.as_str(), revision, &token.spent, token.claim_digest) {
+            ("REVOKED", 2, None, None) | ("REVOKED", 3, Some(_), Some(_)) => {
+                return rows.recheck(&snap);
+            }
+            ("OPEN", 1, None, None) => {}
+            ("SPENT", 2, Some(receipt), Some(_)) => {
+                let current = self
+                    .latest(&snap, token.resource)?
+                    .ok_or(StoreError::Conflict)?;
+                let mut generation = current.value;
+                if receipt.ship != scope.tenant
+                    || receipt.resource != token.resource
+                    || generation.install_token != Some(id)
+                    || generation.id != receipt.receipt.generation_id
+                    || generation.generation != receipt.receipt.generation
+                {
+                    return Err(StoreError::Conflict);
+                }
+                if generation.active {
+                    generation.active = false;
+                    generation.revision = generation
+                        .revision
+                        .checked_add(1)
+                        .ok_or(StoreError::Limit)?;
+                    updates.push((
+                        current.row,
+                        current.version,
+                        typed_row(
+                            format!("@generation/{}", generation.id),
+                            generation_owner(scope.tenant, token.resource),
+                            "GENERATION_V1",
+                            "RETIRED",
+                            generation.revision,
+                            &generation,
+                        )?,
+                    ));
+                }
+            }
+            _ => return Err(StoreError::Conflict),
+        }
+        updates.push((
+            stored.row,
+            stored.version,
+            typed_row(
+                key,
+                owner,
+                "INSTALL_TOKEN_V1",
+                "REVOKED",
+                revision + 1,
+                &token,
+            )?,
+        ));
+        rows.commit(&snap, updates, vec![])?;
+        Ok(())
+    }
+
     pub fn redeem_install(
         &self,
         q: arcum_domain::enrollment::InstallClaim,

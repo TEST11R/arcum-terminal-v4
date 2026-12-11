@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Allow a Ship Master to revoke an installer token and retire its linked generation.
+
 - Allow signed Bridge launch with private Arcum Auth runtime configuration.
 
 - Enable browser token sign-in and sign-out for Arcum Auth-backed Bridge.

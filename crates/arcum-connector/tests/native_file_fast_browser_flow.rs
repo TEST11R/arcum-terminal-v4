@@ -2598,6 +2598,45 @@ fn enrollment_observation_http_flow(recover: bool, external: Option<ExternalAuth
     assert_eq!(view["mode"], "locked");
     assert_eq!(view["file_manager"], false);
     assert_eq!(view["terminal_ready"], false);
+    if !recover {
+        let revoke = |claim: &InstallClaim, origin: &str, expected: u16| {
+            let (id, _) = arcum_domain::parse_token(&claim.token).unwrap();
+            let response = post(
+                addr,
+                "/v4/ship/install-token/revoke",
+                "application/json",
+                &format!("Authorization: Bearer {account_token}\r\nOrigin: {origin}\r\n"),
+                &serde_json::json!({"id":id}).to_string(),
+            );
+            assert!(
+                response.starts_with(&format!("HTTP/1.1 {expected} ")),
+                "revoke: {}",
+                response.lines().next().unwrap_or("")
+            );
+        };
+        let denied_claim = |claim: &InstallClaim| {
+            assert!(post(
+                addr,
+                "/v4/enrollment/claim",
+                "application/json",
+                "",
+                &serde_json::to_string(claim).unwrap()
+            )
+            .starts_with("HTTP/1.1 403 "));
+        };
+        let unused = issue_claim(None, &device);
+        revoke(&unused, "https://other.invalid", 403);
+        revoke(&unused, ORIGIN, 204);
+        revoke(&unused, ORIGIN, 204);
+        denied_claim(&unused);
+        revoke(&replacement, ORIGIN, 204);
+        denied_claim(&replacement);
+        submit(&observe(&second, &successor, 301, 90), 403);
+        assert!(workspace(second.resource)["observation"].is_null());
+        let reissued = issue_claim(Some(second.resource), &successor);
+        assert_eq!(claim_http(&reissued).receipt.generation, 3);
+        println!("PASS pending and redeemed install-token revocation, retired telemetry refusal, and fresh replacement");
+    }
     server.abort();
     println!("PASS fresh LOCKED Ship: HTTP token claim, idempotent reconciliation, signed telemetry and CPU delta, tamper/replay denial, generation rotation, retired token/device denial, no execution authority");
 

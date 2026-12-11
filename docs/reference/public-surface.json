@@ -722,6 +722,7 @@
     ],
     "routes": [
       "POST /v4/ship/install-token",
+      "POST /v4/ship/install-token/revoke",
       "POST /v4/enrollment/claim",
       "POST /v4/observe"
     ],
@@ -735,6 +736,7 @@
     "execution_daemon": false,
     "v3_end_to_end_confirmed": false,
     "legacy_generation_retained": true,
+    "explicit_revocation": "Master only, exact HTTPS Origin, token ID from issuance, idempotent HTTP 204; retires the exact linked active generation",
     "linked_predecessor_revocation": "new linked tokens transition to REVOKED atomically with generation replacement; legacy replay rejected by generation fence",
     "disposable_native_rotation_test_passed": true
   },

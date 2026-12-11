@@ -569,3 +569,5 @@ Bridge in Arcum Auth mode serves the token sign-in form at GET /v4/session. POST
 The signed `native_bridge.py launch` path accepts native Bridge external Auth configuration for the exact configured Ship. The launcher checks credential and optional trust-anchor files as private runtime inputs outside the signed stage. The signed binary validates the account mapping and introspection settings.
 
 The native Auth smoke accepts `--auth-ssdb-bin PATH` to provision a dedicated private Auth rack in the disposable laboratory. This mode restarts Auth after issuing tokens and a revocation, confirms SSDB storage, and exercises Bridge with the persisted credentials. Running the fixture without the option exercises the sealed file rack.
+
+POST /v4/ship/install-token returns the opaque token, its UUID and expiry. A current Master can POST the UUID as `id` to /v4/ship/install-token/revoke from the configured HTTPS Origin. The native fenced commit revokes an unused token or revokes a redeemed token and retires its exact active generation. Repeating the request for a revoked token returns HTTP 204.

@@ -5,6 +5,12 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-INSTALL-TOKEN-REVOCATION",
+      "work": "Verify cross-Ship refusal and deployed agent disconnect after explicit revocation",
+      "development": "Disposable native HTTP and SSDB fixture covers open and spent revocation, telemetry refusal and fresh generation replacement",
+      "status": "pending"
+    },
+    {
       "id": "T4-BOUNDED-RESOURCE-COPY",
       "work": "Verify native two-resource copy and move, conflicting destination, interrupted stage recovery, revoked grants during transfer, unconfirmed removal, mixed-version chunk fallback and cross-host dispatch",
       "development": "Bounded relay digest and short-read checks, 32 KiB upload wire and stage checks, and Chromium exact-grant route selection",

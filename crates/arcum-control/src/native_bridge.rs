@@ -229,6 +229,10 @@ impl NativeBridge {
                 "/v4/ship/install-token",
                 post(install_token).layer(axum::extract::DefaultBodyLimit::max(1024)),
             )
+            .route(
+                "/v4/ship/install-token/revoke",
+                post(revoke_install_token).layer(axum::extract::DefaultBodyLimit::max(256)),
+            )
             .route("/v4/ship/jobs", get(jobs))
             .route("/v4/ship", get(ship))
             .route("/v4/ship/inventory", get(inventory))
@@ -654,11 +658,45 @@ async fn install_token(
         let token = store
             .issue_install(&ctx, q.resource, q.read, q.write, q.expires_at, n)
             .map_err(status)?;
-        Ok::<_, StatusCode>(serde_json::json!({"token":token,"expires_at":q.expires_at}))
+        let (id, _) = arcum_domain::parse_token(&token).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        Ok::<_, StatusCode>(serde_json::json!({"token":token,"id":id,"expires_at":q.expires_at}))
     })
     .await
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
     Ok(private(result))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RevokeInstallTokenRequest {
+    id: Uuid,
+}
+
+async fn revoke_install_token(
+    State(s): State<Arc<NativeBridge>>,
+    auth: Option<Extension<VerifiedAccount>>,
+    headers: HeaderMap,
+    Json(q): Json<RevokeInstallTokenRequest>,
+) -> Result<StatusCode, StatusCode> {
+    let a = account(auth)?;
+    let (store, origin) = s
+        .install_tokens
+        .as_ref()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    if !crate::native_runtime::origin_matches(&headers, origin) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let store = store.clone();
+    tokio::task::spawn_blocking(move || {
+        let ctx = s.registry.select_member(a.user).map_err(status)?;
+        if now().is_none_or(|n| n >= a.expires) {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        store.revoke_install(&ctx, q.id).map_err(status)?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
 }
 
 async fn file_script(auth: Option<Extension<VerifiedAccount>>) -> Result<Response, StatusCode> {
