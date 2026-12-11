@@ -568,6 +568,7 @@
         "remove_request": "optional signed expected_identity"
       },
       "workspace_field": "file_manager: bool; true only with qualified runtime and candidate tools",
+      "directory_page_filter": "optional signed contains string, case-sensitive filename substring, up to 255 UTF-8 bytes",
       "operations": [
         "directory_list",
         "directory_page",

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add filename search across File Manager directory pages.
+
 - Add File Manager directory pagination with signed continuations and stale-cursor detection.
 
 - Connect the browser picker to FileUpload with bounded reads, incremental integrity verification and explicit resume.

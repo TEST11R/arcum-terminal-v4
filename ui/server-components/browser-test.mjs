@@ -58,7 +58,7 @@ const server=createServer(async(req,res)=>{
    const q=JSON.parse(Buffer.concat(chunks));assert.equal(q.resource,'test-resource');assert.equal(q.visibility,'test-visibility');assert.equal(q.grant,'test-grant');assert.ok(allowed.has(q.tool));
    const o=q.operation;let result;
    if(o.operation==='directory_page'){assert.equal(q.tool,'DirectoryList');if(failNextList){failNextList=false;res.writeHead(503).end();return;}const dir=o.path===null?root:pathFor(o.path);const entries=(await readdir(dir,{withFileTypes:true})).map(e=>({name:e.name,kind:e.isDirectory()?'directory':'file'})).sort((a,b)=>Buffer.compare(Buffer.from(a.name),Buffer.from(b.name)));
-     const remaining=entries.filter(e=>!o.cursor||Buffer.compare(Buffer.from(e.name),Buffer.from(o.cursor.after))>0);
+     const remaining=entries.filter(e=>(!o.contains||e.name.includes(o.contains))&&(!o.cursor||Buffer.compare(Buffer.from(e.name),Buffer.from(o.cursor.after))>0));
      const page=remaining.slice(0,o.max_entries);
      const next=remaining.length>page.length?{after:page.at(-1).name,identity:Array(32).fill(1)}:null;
      result=bytes({entries:page,next,omitted_names:false});}
@@ -139,6 +139,10 @@ try{
  await clickText('.fm-toolbar button','Previous page');
  await page.waitForFunction(()=>document.querySelectorAll('.fm-entry').length===32);
  assert.match(await page.$eval('.fm-entry',e=>e.textContent),/item-00/);
+ await page.type('input[aria-label="Filename search"]','item-34');
+ await page.$eval('input[aria-label="Filename search"]',e=>e.form.requestSubmit());
+ await page.waitForFunction(()=>document.querySelectorAll('.fm-entry').length===1);
+ assert.match(await page.$eval('.fm-entry',e=>e.textContent),/item-34/);
  await clickText('.fm-toolbar button','↑ Parent');
  await clickText('.fm-entry','docs');await clickText('.fm-entry','report.txt');
  await page.waitForFunction(()=>document.querySelector('.fm-preview pre')?.textContent.includes('actual disposable file'));

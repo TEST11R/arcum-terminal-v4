@@ -107,7 +107,21 @@
       }catch(e){message.textContent=e.message;}
     });
     const move=button('Rename / move',()=>moveSelected());
-    let pageCursors=[null],pageIndex=0,nextCursor=null;
+    let pageCursors=[null],pageIndex=0,nextCursor=null,query='';
+    const search=make('form'),searchInput=make('input'),searchButton=make('button','Search');
+    searchInput.type='search';searchInput.placeholder='Find a name in this folder';
+    searchInput.setAttribute('aria-label','Filename search');
+    searchInput.maxLength=255;
+    search.append(searchInput,searchButton);
+    search.addEventListener('submit',event=>{
+      event.preventDefault();
+      const filter=searchInput.value;
+      if(new TextEncoder().encode(filter).length>255||/\p{Cc}/u.test(filter)){
+        message.textContent='Enter a search of up to 255 UTF-8 bytes without control characters.';
+        return;
+      }
+      load(path,0,filter);
+    });
     const previous=button('Previous page',()=>load(path,pageIndex-1));
     const next=button('Next page',()=>load(path,pageIndex+1));
     const edit=button('Edit text',()=>changeSelected(false)),remove=button('Delete file',()=>changeSelected(true));
@@ -118,9 +132,10 @@
     const canMove=()=>toolFor(view,'FileRead')&&toolFor(view,'FileStat')&&toolFor(view,'FileRemove');
     copy.hidden=moveResource.hidden=destinations.length===0;
     bar.append(up,reload,previous,next,newDir,newFile,pick,move,edit,remove,download,cancelDownload,pauseUpload,resumeUpload,cancelUpload,copy,moveResource,upload);
-    host.append(title,bar,crumb,message,list,preview);
+    host.append(title,bar,crumb,search,message,list,preview);
     function update(){
       up.disabled=busy||!path||!toolFor(view,'DirectoryList');reload.disabled=busy||!toolFor(view,'DirectoryList');
+      searchInput.disabled=searchButton.disabled=busy||!toolFor(view,'DirectoryList');
       previous.disabled=busy||!listingReady||pageIndex===0;
       next.disabled=busy||!listingReady||nextCursor===null;
       newDir.disabled=busy||!listingReady||!toolFor(view,'DirectoryCreate')||!toolFor(view,'DirectoryList');newFile.disabled=busy||!listingReady||!toolFor(view,'FileCreate')||!toolFor(view,'DirectoryList');
@@ -183,21 +198,21 @@
           row.addEventListener('contextmenu',event=>{event.preventDefault();openTransfer(p);});
         }
         row.disabled=!['directory','file'].includes(e.kind);row.addEventListener('click',()=>{if(busy)return;if(e.kind==='directory')load(p);else{selected=p;selectedBytes=null;selectedText=null;preview.replaceChildren();for(const r of list.children)r.removeAttribute('aria-current');row.setAttribute('aria-current','true');update();readFile(p);}});list.append(row);}
-      if(!data.entries.length)list.append(make('p','This directory is empty.','meta'));
+      if(!data.entries.length)list.append(make('p',query?'No matching names.':'This directory is empty.','meta'));
       listingReady=true;nextCursor=data.next??null;
       if(stagedUpload?.publishing){message.textContent='Upload publication may have occurred. Check the destination and operation history.';return;}
       message.textContent=data.truncated?'Directory preview limited to 32 entries.':data.omitted_names?'Some unsupported names were omitted.':data.entries.length+' entries';
     }
-    const listPage=async(p,cursor)=>json(await request('DirectoryList',{
-      operation:'directory_page',path:p||null,max_entries:32,cursor
+    const listPage=async(p,cursor,filter=query)=>json(await request('DirectoryList',{
+      operation:'directory_page',path:p||null,max_entries:32,cursor,...(filter?{contains:filter}:{})
     }));
-    async function load(p,target=0){
+    async function load(p,target=0,filter=p===path?query:''){
       return run(async seq=>{
         const cursor=target===0?null:target>pageIndex?nextCursor:pageCursors[target];
         try{
-          const data=await listPage(p,cursor);
+          const data=await listPage(p,cursor,filter);
           if(!active||seq!==serial)return;
-          path=p;crumb.textContent='/'+path;
+          path=p;query=filter;searchInput.value=query;crumb.textContent='/'+path;
           pageCursors=pageCursors.slice(0,target);pageCursors.push(cursor);pageIndex=target;
           render(data);
         }catch(e){

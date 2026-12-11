@@ -6,7 +6,7 @@
   "pending": [
     {
       "id": "T4-DIRECTORY-PAGE",
-      "work": "Qualify pagination through native dispatch and mixed-version Bridge and connector combinations",
+      "work": "Qualify pagination and filtered filename search through native dispatch and mixed-version Bridge and connector combinations",
       "development": "Focused filesystem page ordering and stale cursor test, plus disposable Chromium navigation",
       "status": "pending"
     },

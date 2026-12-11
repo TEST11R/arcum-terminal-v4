@@ -88,6 +88,8 @@ pub enum OperationRequest {
         path: Option<String>,
         max_entries: u32,
         cursor: Option<DirectoryCursor>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        contains: Option<String>,
     },
     DirectoryList {
         path: Option<String>,
@@ -304,6 +306,7 @@ impl OperationRequest {
                 path,
                 max_entries,
                 cursor,
+                contains,
             } => {
                 b.push(16);
                 b.extend_from_slice(
@@ -324,6 +327,16 @@ impl OperationRequest {
                     b.extend_from_slice(&cursor.identity);
                 } else {
                     b.push(0);
+                }
+                if let Some(contains) = contains {
+                    if contains.is_empty()
+                        || contains.len() > 255
+                        || contains.chars().any(char::is_control)
+                    {
+                        return Err(Error::Invalid);
+                    }
+                    b.extend_from_slice(&(contains.len() as u32).to_be_bytes());
+                    b.extend_from_slice(contains.as_bytes());
                 }
             }
             Self::DirectoryList { path, max_entries } => {

@@ -212,6 +212,7 @@ fn directory_page(
     path: Option<&str>,
     max_entries: u32,
     cursor: Option<&DirectoryCursor>,
+    contains: Option<&str>,
     deadline: u64,
 ) -> Result<Vec<u8>, ReadError> {
     const SCAN_LIMIT: usize = 131_072;
@@ -223,7 +224,21 @@ fn directory_page(
     if !metadata.is_dir() || !(1..=32).contains(&max_entries) {
         return Err(ReadError::Denied);
     }
-    let identity = file_identity(&metadata);
+    let identity_for = |metadata: &Metadata| {
+        let directory = file_identity(metadata);
+        match contains {
+            Some(contains) => operation_digest(
+                &[
+                    b"arcum/directory-search/v1\0".as_slice(),
+                    &directory,
+                    contains.as_bytes(),
+                ]
+                .concat(),
+            ),
+            None => directory,
+        }
+    };
+    let identity = identity_for(&metadata);
     if cursor.is_some_and(|cursor| cursor.identity != identity) {
         return Err(ReadError::Stale);
     }
@@ -250,7 +265,8 @@ fn directory_page(
             omitted_names = true;
             continue;
         };
-        if cursor.is_some_and(|cursor| name <= cursor.after.as_str())
+        if contains.is_some_and(|query| !name.contains(query))
+            || cursor.is_some_and(|cursor| name <= cursor.after.as_str())
             || (page.len() > limit
                 && page
                     .last_key_value()
@@ -291,7 +307,7 @@ fn directory_page(
         })
         .collect::<Result<Vec<_>, ReadError>>()?;
     if unix_now()? >= deadline
-        || file_identity(&pinned.metadata().map_err(|_| ReadError::Io)?) != identity
+        || identity_for(&pinned.metadata().map_err(|_| ReadError::Io)?) != identity
     {
         return Err(ReadError::Stale);
     }
@@ -937,11 +953,13 @@ pub fn execute_operation(
             path,
             max_entries,
             cursor,
+            contains,
         } => directory_page(
             root.as_ref().ok_or(ReadError::Denied)?,
             path.as_deref(),
             *max_entries,
             cursor.as_ref(),
+            contains.as_deref(),
             dispatch
                 .lease
                 .expires_at
@@ -1002,7 +1020,7 @@ mod file_operation_tests {
         let mut cursor = None;
         let mut names = Vec::new();
         for expected_len in [32, 32, 7] {
-            let bytes = directory_page(&dir, None, 32, cursor.as_ref(), deadline).unwrap();
+            let bytes = directory_page(&dir, None, 32, cursor.as_ref(), None, deadline).unwrap();
             let page: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
             let entries = page["entries"].as_array().unwrap();
             assert_eq!(entries.len(), expected_len);
@@ -1023,8 +1041,34 @@ mod file_operation_tests {
             .chain(std::iter::once("z-link".to_owned()))
             .collect();
         assert_eq!(names, expected);
+        let filtered = directory_page(&dir, None, 2, None, Some("entry-6"), deadline).unwrap();
+        let page: serde_json::Value = serde_json::from_slice(&filtered).unwrap();
+        assert_eq!(page["entries"][0]["name"], "entry-60");
+        let search_cursor = serde_json::from_value(page["next"].clone()).unwrap();
+        assert!(matches!(
+            directory_page(
+                &dir,
+                None,
+                2,
+                Some(&search_cursor),
+                Some("entry-0"),
+                deadline
+            ),
+            Err(ReadError::Stale)
+        ));
+        let filtered = directory_page(
+            &dir,
+            None,
+            2,
+            Some(&search_cursor),
+            Some("entry-6"),
+            deadline,
+        )
+        .unwrap();
+        let page: serde_json::Value = serde_json::from_slice(&filtered).unwrap();
+        assert_eq!(page["entries"][0]["name"], "entry-62");
         std::fs::write(temp.join("changed"), []).unwrap();
-        let stale = directory_page(&dir, None, 32, cursor.as_ref(), deadline);
+        let stale = directory_page(&dir, None, 32, cursor.as_ref(), None, deadline);
         std::fs::remove_dir_all(temp).unwrap();
         assert!(matches!(stale, Err(ReadError::Stale)));
     }
