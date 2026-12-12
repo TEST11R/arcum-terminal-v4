@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Native Bridge reads the operating-policy row by its unique key and loads organization data when a selected grant targets a group. Group operations keep assignment and revision validation, and native reads still check the final authority fence.
+
 - Add recursive File Manager folder copy over the bounded Bridge relay.
 
 - Add identity-checked empty-folder deletion in File Manager.

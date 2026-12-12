@@ -1052,6 +1052,179 @@ fn native_install_token_rotation_and_replay() {
             Err(StoreError::Denied)
         ));
     }
+    // Group-scoped projection must still read the exact organization and
+    // verify its revision/assignments. Only unrelated organization reads
+    // are elided for an exact Ship or resource grant.
+    use arcum_domain::organization::{
+        Action as OrgAction, Change as OrgChange, CollectionKind, OrganizationGrant,
+        Target as OrgTarget,
+    };
+    use arcum_store::ship_authority::organization::ShipOrganizationStore;
+    let group = Uuid::new_v4();
+    let assignment = Uuid::new_v4();
+    let org = ShipOrganizationStore::open(&routes, r.scope, &connection).unwrap();
+    let org_grant = |action, target| OrganizationGrant {
+        id: Uuid::new_v4(),
+        ship_id: ship,
+        user_id: user,
+        membership_id: mid,
+        membership_revision: ctx.membership_revision(),
+        policy_revision: ctx.policy_revision(),
+        revision: 1,
+        expires_at: now + 900,
+        revoked: false,
+        action,
+        target,
+    };
+    let created = org
+        .mutate(
+            &ctx,
+            access.authority_fence(&ctx).unwrap(),
+            Uuid::new_v4(),
+            &records,
+            &[org_grant(
+                OrgAction::CreateCollection(CollectionKind::Group),
+                OrgTarget::Ship,
+            )],
+            OrgChange::Create {
+                id: group,
+                kind: CollectionKind::Group,
+                name: "Native group".into(),
+            },
+            now,
+        )
+        .unwrap();
+    assert_eq!(created.scope, r.scope);
+    let assigned = org
+        .mutate(
+            &ctx,
+            access.authority_fence(&ctx).unwrap(),
+            Uuid::new_v4(),
+            &records,
+            &[
+                org_grant(
+                    OrgAction::AddResource(CollectionKind::Group),
+                    OrgTarget::Resource(a.resource),
+                ),
+                org_grant(
+                    OrgAction::AddToCollection,
+                    OrgTarget::Collection(CollectionKind::Group, group),
+                ),
+            ],
+            OrgChange::Assign {
+                id: assignment,
+                kind: CollectionKind::Group,
+                resource: a.resource,
+                resource_revision: records[0].revision,
+                collection: group,
+                collection_revision: 1,
+            },
+            now,
+        )
+        .unwrap();
+    let mut r = r;
+    r.scope = assigned.scope;
+    let routes = RouteRegistry::validate(vec![r]).unwrap();
+    let runtime = ShipRuntimeRegistry::open(&routes, r.scope, &connection).unwrap();
+    let ctx = runtime.select_member(user).unwrap();
+    let access = ShipAccessStore::open(&routes, r.scope, &connection).unwrap();
+    let manager = GrantManager {
+        policy_revision: ctx.policy_revision(),
+        membership_revision: ctx.membership_revision(),
+        ..manager
+    };
+    let group_target = Target::Group {
+        id: group,
+        revision: 2,
+    };
+    let group_grant = access
+        .issue_member_grant(
+            &ctx,
+            access.authority_fence(&ctx).unwrap(),
+            &manager,
+            &records,
+            Uuid::new_v4(),
+            GrantRequest {
+                id: Uuid::new_v4(),
+                user,
+                target: group_target,
+                capability: Capability::InventoryRead,
+                expires: now + 600,
+            },
+            now,
+        )
+        .unwrap()
+        .id;
+    let (visible, _, _, _) = runtime
+        .visible_inventory_for_member(user, &cat, group_grant, now)
+        .unwrap();
+    assert_eq!(visible, records);
+    assert_eq!(
+        runtime
+            .workspace_for_member(user, &cat, group_grant, a.resource, now)
+            .unwrap()
+            .resource
+            .id,
+        a.resource
+    );
+    assert!(matches!(
+        runtime.workspace_for_member(user, &cat, visibility, a.resource, now),
+        Err(StoreError::Denied)
+    ));
+    let org = ShipOrganizationStore::open(&routes, r.scope, &connection).unwrap();
+    let org_grant = |action, target| OrganizationGrant {
+        id: Uuid::new_v4(),
+        ship_id: ship,
+        user_id: user,
+        membership_id: mid,
+        membership_revision: ctx.membership_revision(),
+        policy_revision: ctx.policy_revision(),
+        revision: 1,
+        expires_at: now + 900,
+        revoked: false,
+        action,
+        target,
+    };
+    let removed = org
+        .mutate(
+            &ctx,
+            access.authority_fence(&ctx).unwrap(),
+            Uuid::new_v4(),
+            &records,
+            &[
+                org_grant(
+                    OrgAction::RemoveResource(CollectionKind::Group),
+                    OrgTarget::Resource(a.resource),
+                ),
+                org_grant(
+                    OrgAction::RemoveFromCollection,
+                    OrgTarget::Collection(CollectionKind::Group, group),
+                ),
+            ],
+            OrgChange::Unassign {
+                id: assignment,
+                revision: 1,
+                kind: CollectionKind::Group,
+                resource: a.resource,
+                resource_revision: records[0].revision,
+                collection: group,
+                collection_revision: 2,
+            },
+            now,
+        )
+        .unwrap();
+    r.scope = removed.scope;
+    let routes = RouteRegistry::validate(vec![r]).unwrap();
+    let runtime = ShipRuntimeRegistry::open(&routes, r.scope, &connection).unwrap();
+    assert!(matches!(
+        runtime.visible_inventory_for_member(user, &cat, group_grant, now),
+        Err(StoreError::Denied)
+    ));
+    assert!(matches!(
+        runtime.workspace_for_member(user, &cat, group_grant, a.resource, now),
+        Err(StoreError::Denied)
+    ));
+    println!("PASS exact group-scoped Inventory and workspace; stale policy after unassign denied");
     drop(engine);
 }
 

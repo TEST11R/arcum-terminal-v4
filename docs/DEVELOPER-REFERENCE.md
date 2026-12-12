@@ -581,3 +581,5 @@ File Manager can inspect a regular file’s Unix mode through FileStat. FileSetM
 File Manager can delete the current empty folder when it has a qualified DirectoryRemove tool and an unfiltered directory-page identity. The request targets a non-root path and binds the identity. The connector checks owner-only directory custody and uses nonrecursive removal. Success returns the browser to the parent listing.
 
 File Manager can copy a non-root folder to a different authorized Server resource. It walks signed source directory pages with DirectoryList and uses source FileRead and FileStat. The destination requires DirectoryCreate and FileUpload. Copies use the existing bounded Bridge relay and create-only publication. The browser shows completed folder and file counts and can stop after the current operation. Earlier successes remain at the destination on stop, conflict, or an unconfirmed response.
+
+Native Bridge reads the operating-policy row by its unique key and loads organization data when a selected grant targets a group. Group operations keep assignment and revision validation, and native reads still check the final authority fence.

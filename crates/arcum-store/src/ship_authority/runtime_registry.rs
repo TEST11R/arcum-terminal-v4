@@ -556,16 +556,16 @@ impl ShipRuntimeRegistry {
         }
         let resources = self.resources(snap, catalog)?;
         let relations = self.relations(snap, catalog, &resources)?;
-        let all: Vec<_> = resources.iter().map(|r| r.value.record.clone()).collect();
-        let org = self.0.organization(snap, ctx, &all)?;
         let group = match grant.target {
             Target::Group { id, revision } => {
+                let all: Vec<_> = resources.iter().map(|r| r.value.record.clone()).collect();
+                let org = self.0.organization(snap, ctx, &all)?;
                 if !org.collections().iter().any(|g| {
                     g.id == id && g.kind == CollectionKind::Group && g.revision == revision
                 }) {
                     return Err(StoreError::Denied);
                 }
-                Some(id)
+                Some((id, org))
             }
             _ => None,
         };
@@ -576,10 +576,12 @@ impl ShipRuntimeRegistry {
             .filter(|r| match grant.target {
                 Target::Ship => true,
                 Target::Resource(id) => r.id == id,
-                Target::Group { .. } => org.assignments().iter().any(|a| {
-                    a.kind == CollectionKind::Group
-                        && Some(a.collection_id) == group
-                        && a.resource_id == r.id
+                Target::Group { .. } => group.as_ref().is_some_and(|(id, org)| {
+                    org.assignments().iter().any(|a| {
+                        a.kind == CollectionKind::Group
+                            && a.collection_id == *id
+                            && a.resource_id == r.id
+                    })
                 }),
             })
             .collect();

@@ -104,31 +104,46 @@ impl ShipPolicyStore {
             .session
             .bind(MEMBERSHIP_TABLE)
             .map_err(|_| StoreError::Contract)?;
+        // A unique-key Match returns the native address, version and complete
+        // policy in one proof, eliminating the Locate/Read gap. The caller
+        // still performs the shared fence recheck.
         self.0.admit()?;
-        let row = table
-            .locate(*Uuid::new_v4().as_bytes(), 0, ScalarRef::Text(POLICY_ID))
-            .map_err(engine)?;
-        let policy = if let Some(row) = row {
-            validate_intent_row(row, snap.next_row)?;
-            self.0.admit()?;
-            match table
-                .read(*Uuid::new_v4().as_bytes(), row, &[0, 1, 2, 3, 4, 5])
-                .map_err(engine)?
-            {
-                Outcome::Data { version, bytes } if version != 0 => Some(PolicyRow {
-                    row,
-                    version,
-                    policy: decode_policy(
-                        &decode_scalars(&bytes).map_err(|_| StoreError::Decode)?,
-                        scope,
-                    )?,
-                }),
-                _ => return Err(StoreError::Decode),
+        let mut matches = match table
+            .submit(
+                *Uuid::new_v4().as_bytes(),
+                &Operation::Match {
+                    columns: &[0, 1, 2, 3, 4, 5],
+                    filter: Filter {
+                        column: 0,
+                        compare: Compare::Equal,
+                        value: ScalarRef::Text(POLICY_ID),
+                    },
+                    limit: 2,
+                },
+            )
+            .map_err(engine)?
+        {
+            Outcome::Missing => Vec::new(),
+            Outcome::Data { bytes, .. } => {
+                decode_matches(&bytes).map_err(|_| StoreError::Decode)?
             }
-        } else {
-            None
+            _ => return Err(StoreError::Decode),
         };
-        Ok(policy)
+        if matches.len() > 1 {
+            return Err(StoreError::Decode);
+        }
+        let Some(row) = matches.pop() else {
+            return Ok(None);
+        };
+        validate_intent_row(row.row, snap.next_row)?;
+        if row.version == 0 {
+            return Err(StoreError::Decode);
+        }
+        Ok(Some(PolicyRow {
+            row: row.row,
+            version: row.version,
+            policy: decode_policy(&row.values, scope)?,
+        }))
     }
 
     fn recheck_policy_snapshot(&self, snap: &Snapshot) -> Result<(), StoreError> {

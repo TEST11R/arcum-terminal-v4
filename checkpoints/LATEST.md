@@ -307,3 +307,5 @@ File Manager now exposes Unix mode and an owner-execute toggle for owner-only fi
 Empty-folder removal passed focused Linux and Chromium checks. The filesystem retained a populated folder with a hidden file, rejected a stale identity, and removed an empty folder with a current identity. Chromium returned to the parent after a confirmed removal. Native remote dispatch remains queued.
 
 File Manager now coordinates recursive folder copy through unfiltered signed listing pages and the bounded Bridge relay. The disposable Chromium fixture verified nested copies across two pages, exact source and destination grants, progress completion and cancellation before the next operation. Deployed two-resource transfer, whole-folder restart recovery and cross-host verification remain queued.
+
+Native Bridge reads the operating-policy row by its unique key and loads organization data when a selected grant targets a group. Group operations keep assignment and revision validation, and native reads still check the final authority fence.
