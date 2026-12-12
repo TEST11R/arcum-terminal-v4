@@ -218,6 +218,7 @@
       "server_is_resource_type": true,
       "extensible_adapters": true,
       "typed_relations": true,
+      "visible_collections": "group and label metadata projected through the existing Inventory grant",
       "draggable_layout": true
     },
     "marketplace": {

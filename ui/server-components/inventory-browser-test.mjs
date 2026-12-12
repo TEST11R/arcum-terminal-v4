@@ -13,6 +13,7 @@ const makeResource=(id,name,type,version)=>({id,name,ship_id:ship,revision:1,res
 const resources=[makeResource('33333333-3333-4333-8333-333333333333','Lab Server','server',1),makeResource('44444444-4444-4444-8444-444444444444','Future Server','server',2),makeResource('55555555-5555-4555-8555-555555555555','Lab Storage','storage',1)];
 const expires=Math.floor(Date.now()/1000)+300;
 const requests=[];
+const group='77777777-7777-4777-8777-777777777777',label='88888888-8888-4888-8888-888888888888';
 const tokenId='66666666-6666-4666-8666-666666666666';
 let provideObservation=false,role='Pilot',revokeStatus=503;
 const tokenRevocations=[];
@@ -43,7 +44,7 @@ const server=createServer(async(req,res)=>{
   }
   let value;
   if(u.pathname==='/v4/ship/bootstrap')value={ship,role,mode:'ready',membership_revision:1,policy_revision:1,fence:1,grants:[{id:grant,capability:'InventoryRead',target:'Ship',expires}]};
-  else if(u.pathname==='/v4/ship/inventory'){assert.equal(u.searchParams.get('grant'),grant);value={ship,fence:1,resources,relations:[]};}
+  else if(u.pathname==='/v4/ship/inventory'){assert.equal(u.searchParams.get('grant'),grant);value={ship,fence:1,resources,relations:[],collections:[{id:group,kind:"Group",name:"Compute",resources:[resources[0].id]},{id:label,kind:"Label",name:"Data",resources:[resources[2].id]}]};}
   else if(u.pathname==='/v4/ship/workspace'){
    assert.equal(u.searchParams.get('grant'),grant);
    const resource=resources.find(r=>r.id===u.searchParams.get('resource'));
@@ -68,6 +69,13 @@ try{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('http://127.0.0.1:'+server.address().port+'/',{waitUntil:'networkidle0'});
  await page.waitForFunction(()=>document.querySelectorAll('#resources .resource').length===3);
+ const initialRequests=requests.length;
+ await page.select('#collection-filter',group);
+ assert.deepEqual(await page.$$eval('#resources .resource strong',nodes=>nodes.map(n=>n.textContent)),['Lab Server']);
+ await page.select('#collection-filter',label);
+ assert.deepEqual(await page.$$eval('#resources .resource strong',nodes=>nodes.map(n=>n.textContent)),['Lab Storage']);
+ await page.select('#collection-filter','');
+ assert.equal(requests.length,initialRequests);
  const quick=name=>page.click('[aria-label="Quick options for '+name+'"]');
  const moduleIds=()=>page.$$eval('.quick-menu [data-inventory-module]',els=>els.map(el=>el.dataset.inventoryModule));
  const tabsHidden=()=>page.$eval('#server-tabs',e=>e.hidden);

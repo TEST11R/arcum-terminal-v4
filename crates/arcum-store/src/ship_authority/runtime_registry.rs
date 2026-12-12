@@ -13,7 +13,7 @@ use arcum_domain::{
     inventory::{
         validate_inventory, InventoryResource, RelationRule, ResourceRelation, ResourceType,
     },
-    organization::CollectionKind,
+    organization::{CollectionKind, Organization},
     typed_read::{ReadDispatch, ReadRequest, ReadTool},
 };
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,60 @@ impl Resource {
         )
     }
 }
+#[derive(Serialize)]
+pub struct InventoryProjection {
+    pub ship: Uuid,
+    pub fence: u64,
+    pub resources: Vec<InventoryResource>,
+    pub relations: Vec<ResourceRelation>,
+    pub collections: Vec<InventoryCollection>,
+}
+
+#[derive(Serialize)]
+pub struct InventoryCollection {
+    id: Uuid,
+    name: String,
+    kind: CollectionKind,
+    resources: Vec<Uuid>,
+}
+
+fn visible_collections(
+    org: &Organization,
+    visible: &HashSet<Uuid>,
+    target: Target,
+) -> Vec<InventoryCollection> {
+    org.collections()
+        .iter()
+        .filter_map(|collection| {
+            if collection.kind == CollectionKind::Group
+                && !matches!(target, Target::Ship)
+                && !matches!(target, Target::Group { id, .. } if id == collection.id)
+            {
+                return None;
+            }
+            let resources: Vec<_> = org
+                .assignments()
+                .iter()
+                .filter(|a| {
+                    a.collection_id == collection.id
+                        && a.kind == collection.kind
+                        && visible.contains(&a.resource_id)
+                })
+                .map(|a| a.resource_id)
+                .collect();
+            if resources.is_empty() {
+                return None;
+            }
+            Some(InventoryCollection {
+                id: collection.id,
+                name: collection.name.clone(),
+                kind: collection.kind,
+                resources,
+            })
+        })
+        .collect()
+}
+
 /// Host evidence is a short-lived signed statement from the enrolled device.
 /// An independent trusted observer must additionally match the pinned host.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -513,7 +567,8 @@ impl ShipRuntimeRegistry {
         now: u64,
     ) -> Result<(Vec<InventoryResource>, Vec<ResourceRelation>, u64), StoreError> {
         let snap = self.reader().snapshot(self.reader().scope)?;
-        self.visible_inventory_at(&snap, ctx, catalog, grant_id, now)
+        let view = self.visible_inventory_at(&snap, ctx, catalog, grant_id, now)?;
+        Ok((view.resources, view.relations, view.fence))
     }
 
     pub fn visible_inventory_for_member(
@@ -523,11 +578,20 @@ impl ShipRuntimeRegistry {
         grant_id: Uuid,
         now: u64,
     ) -> Result<(Vec<InventoryResource>, Vec<ResourceRelation>, u64, Uuid), StoreError> {
+        let view = self.inventory_projection_for_member(user, catalog, grant_id, now)?;
+        Ok((view.resources, view.relations, view.fence, view.ship))
+    }
+
+    pub fn inventory_projection_for_member(
+        &self,
+        user: Uuid,
+        catalog: &Catalog<'_>,
+        grant_id: Uuid,
+        now: u64,
+    ) -> Result<InventoryProjection, StoreError> {
         let snap = self.reader().snapshot(self.reader().scope)?;
         let ctx = snap.domain.select(user).map_err(|_| StoreError::Denied)?;
-        let (resources, relations, fence) =
-            self.visible_inventory_at(&snap, &ctx, catalog, grant_id, now)?;
-        Ok((resources, relations, fence, ctx.ship_id()))
+        self.visible_inventory_at(&snap, &ctx, catalog, grant_id, now)
     }
 
     fn visible_inventory_at(
@@ -537,7 +601,7 @@ impl ShipRuntimeRegistry {
         catalog: &Catalog<'_>,
         grant_id: Uuid,
         now: u64,
-    ) -> Result<(Vec<InventoryResource>, Vec<ResourceRelation>, u64), StoreError> {
+    ) -> Result<InventoryProjection, StoreError> {
         snap.domain
             .revalidate(ctx)
             .map_err(|_| StoreError::Denied)?;
@@ -596,7 +660,14 @@ impl ShipRuntimeRegistry {
             .map(|r| r.value.record)
             .collect();
         edges.sort_by_key(|e| e.id);
-        Ok((visible, edges, snap.fence_version))
+        let collections = visible_collections(&org, &ids, grant.target);
+        Ok(InventoryProjection {
+            ship: ctx.ship_id(),
+            fence: snap.fence_version,
+            resources: visible,
+            relations: edges,
+            collections,
+        })
     }
     /// Verify a passive sample on one native snapshot. This never grants
     /// execution, even to an enrolled device in a READY Ship.
@@ -1252,3 +1323,83 @@ impl ResolvedRead {
 
 pub type OperationQuery<'a> = ReadQuery<'a>;
 pub type ResolvedOperation = ResolvedRead;
+
+#[cfg(test)]
+#[test]
+fn inventory_collections_project_only_authorized_membership_edges() {
+    use arcum_domain::organization::{Assignment, Collection};
+
+    let ship = Uuid::new_v4();
+    let resource = |name: &str| InventoryResource {
+        id: Uuid::new_v4(),
+        ship_id: ship,
+        name: name.into(),
+        resource_type: ResourceType {
+            id: "server".into(),
+            version: 1,
+        },
+        revision: 1,
+    };
+    let visible = resource("visible");
+    let hidden = resource("hidden");
+    let collection = |name: &str, kind| Collection {
+        id: Uuid::new_v4(),
+        ship_id: ship,
+        kind,
+        name: name.into(),
+        revision: 1,
+    };
+    let group = collection("visible-group", CollectionKind::Group);
+    let other = collection("other-group", CollectionKind::Group);
+    let label = collection("visible-label", CollectionKind::Label);
+    let hidden_label = collection("hidden-label", CollectionKind::Label);
+    let assignment = |resource: &InventoryResource, collection: &Collection| Assignment {
+        id: Uuid::new_v4(),
+        ship_id: ship,
+        resource_id: resource.id,
+        collection_id: collection.id,
+        kind: collection.kind,
+        revision: 1,
+    };
+    let org = Organization::from_snapshot(
+        ship,
+        1,
+        1,
+        &[visible.clone(), hidden.clone()],
+        vec![
+            group.clone(),
+            other.clone(),
+            label.clone(),
+            hidden_label.clone(),
+        ],
+        vec![
+            assignment(&visible, &group),
+            assignment(&visible, &other),
+            assignment(&hidden, &group),
+            assignment(&visible, &label),
+            assignment(&hidden, &hidden_label),
+        ],
+        vec![],
+    )
+    .unwrap();
+    let view = visible_collections(
+        &org,
+        &HashSet::from([visible.id]),
+        Target::Group {
+            id: group.id,
+            revision: 1,
+        },
+    );
+    assert_eq!(
+        view.iter().map(|c| c.id).collect::<HashSet<_>>(),
+        HashSet::from([group.id, label.id])
+    );
+    assert!(view.iter().all(|c| c.resources == [visible.id]));
+    let view = visible_collections(
+        &org,
+        &HashSet::from([visible.id]),
+        Target::Resource(visible.id),
+    );
+    assert_eq!(view.len(), 1);
+    assert_eq!(view[0].id, label.id);
+}
