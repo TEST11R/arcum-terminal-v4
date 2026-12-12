@@ -311,3 +311,5 @@ File Manager now coordinates recursive folder copy through unfiltered signed lis
 Inventory projects group and label memberships through the existing native visibility fence. Focused tests cover scoped exclusion of unrelated groups and hidden resource memberships, plus local browser filters.
 
 The signed development lab bundle can include the current enrollment executable with exact binary allowlisting and legacy format support. The focused bundle suite covers missing and tampered enrollment binaries.
+
+The signed enrollment launcher passed argument and state-boundary tests. A verified format-3 stage ran arcum-enroll as the local unprivileged account and refused status without an enrollment receipt. Live signed launcher enrollment and service startup remain queued.

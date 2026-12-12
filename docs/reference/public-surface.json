@@ -374,6 +374,7 @@
       "release_ready": false,
       "signed_lab_bundle": {
         "enrollment_format": "format 3 with --include-enrollment",
+        "enrollment_launcher": "native_enroll.py BUNDLE PREFIX KEY STATE enroll|observe|status",
         "pack": "python3 installers/bundle.py pack BINARY_DIR DESTINATION SIGNING_KEY",
         "stage": "python3 installers/bundle.py stage BUNDLE PREFIX TRUSTED_PUBLIC_KEY",
         "signature": "Ed25519",

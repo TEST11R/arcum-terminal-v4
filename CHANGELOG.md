@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Launch the development enrollment client from a verified signed stage.
+
 - Include the enrollment executable in opt-in signed development bundles.
 
 - Filter visible Inventory by Ship groups and labels.

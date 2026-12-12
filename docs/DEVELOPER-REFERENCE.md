@@ -585,3 +585,5 @@ File Manager can copy a non-root folder to a different authorized Server resourc
 The Inventory response includes visible collection memberships as collection IDs, kinds, names, and visible resource IDs. Ship grants can show groups assigned to visible resources. Group grants show only their exact granted group, and resource grants omit group metadata. Labels are limited to visible resources. Bridge filters this existing view locally.
 
 The signed laboratory packer supports optional format 3 with the exact prior binary set plus `arcum-enroll`. It requires version and source pins and verifies every staged binary. Staging remains inactive.
+
+The signed native enrollment launcher verifies the development prefix before starting arcum-enroll with a clean environment. Agent state must be separate from both the bundle and stage.
