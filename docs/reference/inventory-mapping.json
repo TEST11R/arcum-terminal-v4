@@ -1337,17 +1337,20 @@
           "FileRead",
           "FileStat",
           "DirectoryList",
+          "FileUpload",
           "FileCreate",
           "DirectoryCreate",
+          "DirectoryRemove",
           "FileMove",
           "FileReplace",
-          "FileRemove"
+          "FileRemove",
+          "FileSetMode"
         ]
       },
       {
         "id": "server.xterm",
         "tab": "terminal",
-        "operations": []
+        "operations": ["TerminalOpen"]
       },
       {
         "id": "server.services",

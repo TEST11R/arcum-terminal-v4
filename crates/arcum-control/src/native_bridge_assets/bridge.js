@@ -44,7 +44,7 @@ const key=r=>r.resource_type.id+' / v'+r.resource_type.version;
 const inventoryModules=new Map([
  ['server / v1',[
   {tab:'monitoring',id:'server.monitoring',label:'Monitoring',operations:['HostFacts','ServerMetrics','ServerDescribe']},
-  {tab:'files',id:'server.file-manager',label:'File Manager',operations:['FileRead','FileStat','DirectoryList','FileUpload','FileCreate','DirectoryCreate','FileMove','FileReplace','FileRemove']},
+  {tab:'files',id:'server.file-manager',label:'File Manager',operations:['FileRead','FileStat','DirectoryList','FileUpload','FileCreate','DirectoryCreate','DirectoryRemove','FileMove','FileReplace','FileRemove','FileSetMode']},
   {tab:'terminal',id:'server.xterm',label:'Console / xterm',operations:['TerminalOpen']},
   {tab:'services',id:'server.services',label:'Services',operations:['ServiceStatus']},
   {tab:'connection',id:'server.connection',label:'Connection & access',operations:[]},

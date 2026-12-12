@@ -14,7 +14,7 @@ let fetcher;
 const ctx=vm.createContext({document,fetch:(...args)=>fetcher(...args),AbortController,DOMException,setTimeout,clearTimeout});
 const setup=code.slice(0,code.indexOf("document.querySelectorAll('[data-page]')"));
 vm.runInContext(setup,ctx);
-const enrollmentStart=code.indexOf('function clearEnrollment()');
+const enrollmentStart=code.indexOf('function clearEnrollmentCommand()');
 const enrollmentEnd=code.indexOf("el('enroll-open').addEventListener",enrollmentStart);
 assert.ok(enrollmentStart>=0 && enrollmentEnd>enrollmentStart);
 vm.runInContext(code.slice(enrollmentStart,enrollmentEnd),ctx);

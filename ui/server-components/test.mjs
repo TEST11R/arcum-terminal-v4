@@ -69,7 +69,7 @@ const [{fn:timeout,delay}]=timers.values();
 assert.equal(delay,90000);
 timeout();
 await new Promise(resolve=>setImmediate(resolve));
-assert.match(host.children[3].textContent,/Check operation history/);
+assert.match(host.children.find(child=>child.className==='fm-status').textContent,/Check operation history/);
 assert.equal(fetchCalls,2,'A timed-out request must never be retried automatically');
 assert.deepEqual([...timers.values()].map(t=>t.delay),[300000]);
 cleanup();
