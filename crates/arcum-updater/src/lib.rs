@@ -6,7 +6,7 @@ use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -23,6 +23,8 @@ pub enum UpgradeError {
     Version,
     #[error("backup or staging I/O rejected")]
     Backup,
+    #[error("retained rollback does not match the pinned signed release")]
+    RollbackMismatch,
     #[error("rollback already retained; resolve it explicitly before a new stage")]
     PendingRollback,
     #[error("the replacement may be visible but directory synchronization failed")]
@@ -44,6 +46,15 @@ pub fn accept_release(
     public: &[u8; 32],
     release: &SignedRelease,
 ) -> Result<ReleaseId, UpgradeError> {
+    let next = verify_release(public, release)?;
+    let current = ReleaseId::parse(installed).ok_or(UpgradeError::Version)?;
+    if !next.newer_than(current) {
+        return Err(UpgradeError::NotNewer);
+    }
+    Ok(next)
+}
+
+fn verify_release(public: &[u8; 32], release: &SignedRelease) -> Result<ReleaseId, UpgradeError> {
     let key = VerifyingKey::from_bytes(public).map_err(|_| UpgradeError::Signature)?;
     let signature = Signature::from_bytes(&release.signature);
     key.verify(
@@ -51,12 +62,7 @@ pub fn accept_release(
         &signature,
     )
     .map_err(|_| UpgradeError::Signature)?;
-    let next = ReleaseId::parse(&release.version).ok_or(UpgradeError::Version)?;
-    let current = ReleaseId::parse(installed).ok_or(UpgradeError::Version)?;
-    if !next.newer_than(current) {
-        return Err(UpgradeError::NotNewer);
-    }
-    Ok(next)
+    ReleaseId::parse(&release.version).ok_or(UpgradeError::Version)
 }
 
 pub fn manifest_bytes(version: &str, payload: &[u8]) -> Vec<u8> {
@@ -153,6 +159,26 @@ pub fn stage_file(root: &Path, relative: &str, payload: &[u8]) -> Result<u64, Up
 /// interrupted restore can be retried. The caller owns rollback retirement and
 /// must not clear it before independent confirmation, including after uncertainty.
 pub fn restore_file(root: &Path, relative: &str) -> Result<(), UpgradeError> {
+    restore(root, relative, None)
+}
+
+/// Restore the retained backup only when it matches the independently pinned
+/// previous release and signing key. The caller still controls activation.
+pub fn restore_signed_release(
+    root: &Path,
+    relative: &str,
+    expected_previous: &str,
+    public: &[u8; 32],
+    release: &SignedRelease,
+) -> Result<(), UpgradeError> {
+    verify_release(public, release)?;
+    if release.version != expected_previous {
+        return Err(UpgradeError::RollbackMismatch);
+    }
+    restore(root, relative, Some(&release.payload))
+}
+
+fn restore(root: &Path, relative: &str, expected: Option<&[u8]>) -> Result<(), UpgradeError> {
     let _lock = UPGRADE_FILES.lock().map_err(|_| UpgradeError::Backup)?;
     let target = rooted(root, relative)?;
     let parent = target.parent().ok_or(UpgradeError::Backup)?;
@@ -167,7 +193,21 @@ pub fn restore_file(root: &Path, relative: &str) -> Result<(), UpgradeError> {
     let (mut backup, mode) = open_regular(&previous_path(&target)?)?;
     let mut restored = Temporary::create(parent, mode)?;
     restored.require_same_owner(&backup)?;
-    io::copy(&mut backup, &mut restored.file).map_err(|_| UpgradeError::Backup)?;
+    if let Some(payload) = expected {
+        let mut hash = Sha256::new();
+        let limit = (payload.len() as u64).saturating_add(1);
+        let bytes = io::copy(&mut (&mut backup).take(limit), &mut hash)
+            .map_err(|_| UpgradeError::Backup)?;
+        if bytes != payload.len() as u64 || hash.finalize() != Sha256::digest(payload) {
+            return Err(UpgradeError::RollbackMismatch);
+        }
+        restored
+            .file
+            .write_all(payload)
+            .map_err(|_| UpgradeError::Backup)?;
+    } else {
+        io::copy(&mut backup, &mut restored.file).map_err(|_| UpgradeError::Backup)?;
+    }
     restored.seal()?;
     restored.publish(&target, &directory)
 }
@@ -367,6 +407,34 @@ mod tests {
             ReleaseId::parse("0.2.0").unwrap()
         );
         assert_eq!(fs::read(f.file()).unwrap(), r.payload);
+        assert_eq!(fs::read(f.rollback()).unwrap(), b"original");
+    }
+
+    #[test]
+    fn signed_rollback_refuses_altered_backup_and_wrong_revision() {
+        let f = Fixture::new();
+        fs::write(f.file(), b"original").unwrap();
+        let key = SigningKey::generate(&mut OsRng);
+        let public = key.verifying_key().to_bytes();
+        let original = SignedRelease {
+            version: "0.1.0".into(),
+            payload: b"original".to_vec(),
+            signature: sign_release(&key, "0.1.0", b"original"),
+        };
+        stage_file(&f.0, "agent.bin", b"candidate").unwrap();
+        assert_eq!(
+            restore_signed_release(&f.0, "agent.bin", "0.0.9", &public, &original),
+            Err(UpgradeError::RollbackMismatch)
+        );
+        fs::write(f.rollback(), b"modified").unwrap();
+        assert_eq!(
+            restore_signed_release(&f.0, "agent.bin", "0.1.0", &public, &original),
+            Err(UpgradeError::RollbackMismatch)
+        );
+        assert_eq!(fs::read(f.file()).unwrap(), b"candidate");
+        fs::write(f.rollback(), b"original").unwrap();
+        restore_signed_release(&f.0, "agent.bin", "0.1.0", &public, &original).unwrap();
+        assert_eq!(fs::read(f.file()).unwrap(), b"original");
         assert_eq!(fs::read(f.rollback()).unwrap(), b"original");
     }
 

@@ -1,6 +1,6 @@
 //! Disposable least-privilege signed Operations process handover rehearsal.
 use arcum_updater::{
-    restore_file, sign_release, stage_signed_release, SignedRelease, UpgradeError,
+    restore_signed_release, sign_release, stage_signed_release, SignedRelease, UpgradeError,
 };
 use ed25519_dalek::SigningKey;
 use sha2::{Digest, Sha256};
@@ -156,7 +156,12 @@ fn main() {
     assert_eq!(probe(selected), Some(()));
     println!("SIGNED_CANDIDATE_PROCESS_HEALTHY_NO_DATABASE_CLAIM");
 
-    restore_file(root, "operations").unwrap();
+    let rollback = SignedRelease {
+        version: "0.1.0".into(),
+        signature: sign_release(&key, "0.1.0", &previous),
+        payload: previous,
+    };
+    restore_signed_release(root, "operations", "0.1.0", &public, &rollback).unwrap();
     assert_eq!(digest(&fs::read(&target).unwrap()), args[2]);
     let rollback_id = inode(&target);
     assert_ne!(rollback_id, new_id);
