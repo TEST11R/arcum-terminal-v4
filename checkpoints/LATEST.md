@@ -308,4 +308,12 @@ Empty-folder removal passed focused Linux and Chromium checks. The filesystem re
 
 File Manager now coordinates recursive folder copy through unfiltered signed listing pages and the bounded Bridge relay. The disposable Chromium fixture verified nested copies across two pages, exact source and destination grants, progress completion and cancellation before the next operation. Deployed two-resource transfer, whole-folder restart recovery and cross-host verification remain queued.
 
-Native Bridge reads the operating-policy row by its unique key and loads organization data when a selected grant targets a group. Group operations keep assignment and revision validation, and native reads still check the final authority fence.
+Native Bridge reads the operating-policy row by its unique key. Inventory loads organization data to project scoped groups and labels. Group operations keep assignment and revision validation, and native reads still check the final authority fence.
+
+Inventory projects group and label memberships through the existing native visibility fence. Focused tests cover scoped exclusion of unrelated groups and hidden resource memberships, plus local browser filters.
+
+The signed development lab bundle can include the current enrollment executable with exact binary allowlisting and legacy format support. The focused bundle suite covers missing and tampered enrollment binaries.
+
+The signed enrollment launcher passed argument and state-boundary tests. A verified format-3 stage ran arcum-enroll as the local unprivileged account and refused status without an enrollment receipt. Live signed launcher enrollment and service startup remain queued.
+
+The local build runner now supports a focused build-only mode and checks arcum-enroll alongside the six original executables. Shell syntax and a disposable runner fixture passed. A full fresh build through the revised runner remains pending.

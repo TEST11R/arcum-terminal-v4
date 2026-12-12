@@ -582,4 +582,12 @@ File Manager can delete the current empty folder when it has a qualified Directo
 
 File Manager can copy a non-root folder to a different authorized Server resource. It walks signed source directory pages with DirectoryList and uses source FileRead and FileStat. The destination requires DirectoryCreate and FileUpload. Copies use the existing bounded Bridge relay and create-only publication. The browser shows completed folder and file counts and can stop after the current operation. Earlier successes remain at the destination on stop, conflict, or an unconfirmed response.
 
-Native Bridge reads the operating-policy row by its unique key and loads organization data when a selected grant targets a group. Group operations keep assignment and revision validation, and native reads still check the final authority fence.
+Native Bridge reads the operating-policy row by its unique key. Inventory loads organization data to project scoped groups and labels. Group operations keep assignment and revision validation, and native reads still check the final authority fence.
+
+The Inventory response includes visible collection memberships as collection IDs, kinds, names, and visible resource IDs. Ship grants can show groups assigned to visible resources. Group grants show only their exact granted group, and resource grants omit group metadata. Labels are limited to visible resources. Bridge filters this existing view locally.
+
+The signed laboratory packer supports optional format 3 with the exact prior binary set plus `arcum-enroll`. It requires version and source pins and verifies every staged binary. Staging remains inactive.
+
+The signed native enrollment launcher verifies the development prefix before starting arcum-enroll with a clean environment. Agent state must be separate from both the bundle and stage.
+
+The local build runner accepts `--build-only` for locked engine and Terminal builds with the documentation guard. It verifies all seven development executable paths.

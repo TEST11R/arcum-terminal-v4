@@ -2,7 +2,15 @@
 
 ## Unreleased
 
-- Native Bridge reads the operating-policy row by its unique key and loads organization data when a selected grant targets a group. Group operations keep assignment and revision validation, and native reads still check the final authority fence.
+- Native Bridge reads the operating-policy row by its unique key. Inventory loads organization data to project scoped groups and labels. Group operations keep assignment and revision validation, and native reads still check the final authority fence.
+
+- Add focused local builds with all seven development executables.
+
+- Launch the development enrollment client from a verified signed stage.
+
+- Include the enrollment executable in opt-in signed development bundles.
+
+- Filter visible Inventory by Ship groups and labels.
 
 - Add recursive File Manager folder copy over the bounded Bridge relay.
 

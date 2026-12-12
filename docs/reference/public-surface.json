@@ -218,6 +218,7 @@
       "server_is_resource_type": true,
       "extensible_adapters": true,
       "typed_relations": true,
+      "visible_collections": "group and label metadata projected through the existing Inventory grant",
       "draggable_layout": true
     },
     "marketplace": {
@@ -372,6 +373,9 @@
       "fixture_tests_passed": 53,
       "release_ready": false,
       "signed_lab_bundle": {
+        "local_build_only": "scripts/build-local.sh V4 ENGINE LAB --build-only",
+        "enrollment_format": "format 3 with --include-enrollment",
+        "enrollment_launcher": "native_enroll.py BUNDLE PREFIX KEY STATE enroll|observe|status",
         "pack": "python3 installers/bundle.py pack BINARY_DIR DESTINATION SIGNING_KEY",
         "stage": "python3 installers/bundle.py stage BUNDLE PREFIX TRUSTED_PUBLIC_KEY",
         "signature": "Ed25519",

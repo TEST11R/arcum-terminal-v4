@@ -162,3 +162,9 @@ The installer prints the authenticated product version and source revision, also
 Versioned release restart binding: signed bundle verification, staging and native lab/Bridge launch accept `--expect-source-revision SOURCE_SHA` alongside `--expect-version`. Fresh native laboratory state records the SHA-256 of the authenticated manifest in a private `release.json`; restart checks that exact binding before starting the engine. Existing unversioned laboratory state without a binding retains legacy behavior; versioned bundles cannot implicitly adopt it. No migration or production activation is implied.
 
 The signed Bridge launcher accepts either a private local session file or an `arcum_auth` configuration for the route’s Ship. Keep the runtime config, Auth credential JSON and any Auth CA JSON outside the signed stage in protected directories.
+
+Use `bundle.py pack --include-enrollment --version VERSION --source-revision REV` with the existing positional arguments to produce a format-3 lab bundle with `arcum-enroll`. Use the format-3-aware stager and independent Ed25519 public key. Older bundles remain supported.
+
+Run a verified format-3 client under its unprivileged agent account with `python3 installers/native_enroll.py BUNDLE PREFIX TRUSTED_PUBLIC_KEY STATE enroll --origin HTTPS_ORIGIN`. Supply the token through standard input. The same launcher supports `status` and `observe` with the existing state directory.
+
+For a focused development build, pass `--build-only` after the laboratory directory and before any fetch or vendor option. This checks the pinned source and builds the engine and workspace executables, including arcum-enroll.

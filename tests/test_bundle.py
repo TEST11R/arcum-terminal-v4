@@ -91,6 +91,31 @@ class SignedBundleTests(unittest.TestCase):
                     bundle.pack(self.build, target, self.key, version=version, source_revision=revision)
                 self.assertFalse(target.exists())
 
+    def test_versioned_enrollment_bundle_stages_and_verifies_exact_binary(self):
+        enrolled = self.root / 'enrolled'
+        agent = self.build / 'arcum-enroll'
+        agent.write_bytes(b'#!/bin/sh\nexit 0\n')
+        agent.chmod(0o700)
+        pins = dict(expected_version='0.1.0', expected_source_revision='a' * 40)
+        bundle.pack(self.build, enrolled, self.key, version='0.1.0',
+                    source_revision='a' * 40, include_enrollment=True)
+        self.assertEqual(bundle.verify_bundle(enrolled, self.pub, **pins), enrolled)
+        bundle.stage(enrolled, self.prefix, self.pub, **pins)
+        self.assertEqual(bundle.verify_stage(enrolled, self.prefix, self.pub, **pins), self.prefix)
+        self.assertEqual((self.prefix / 'bin/arcum-enroll').read_bytes(), agent.read_bytes())
+        (self.prefix / 'bin/arcum-enroll').write_bytes(b'tampered')
+        with self.assertRaisesRegex(ValueError, 'binary differs'):
+            bundle.verify_stage(enrolled, self.prefix, self.pub, **pins)
+
+    def test_enrollment_bundle_requires_version_and_enrollment_input(self):
+        enrolled = self.root / 'enrolled'
+        with self.assertRaises(ValueError):
+            bundle.pack(self.build, enrolled, self.key, include_enrollment=True)
+        with self.assertRaises(FileNotFoundError):
+            bundle.pack(self.build, enrolled, self.key, version='0.1.0',
+                        source_revision='a' * 40, include_enrollment=True)
+        self.assertFalse(enrolled.exists())
+
     def test_signed_round_trip(self):
         self.assertEqual(bundle.stage(self.target, self.prefix, self.pub), self.prefix)
         self.assertFalse(json.loads((self.prefix / 'config/status.json').read_text())['services_started'])

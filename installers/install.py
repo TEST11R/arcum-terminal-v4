@@ -13,6 +13,7 @@ import stat
 import tempfile
 
 BINARIES = ("ssdb", "arcum-operations", "arcum-admin", "arcum-connector", "arcum-mcp", "arcum-schema")
+ENROLLMENT_BINARIES = (*BINARIES, "arcum-enroll")
 PIN = "c2715349e4b3fdcfb517e6e86fd7510bdac91742"
 
 
@@ -71,15 +72,16 @@ def lab_manifest(raw):
         raise ValueError("invalid bundle manifest")
     format_number = manifest.get("format")
     if (
-        type(format_number) is not int or format_number not in (1, 2)
+        type(format_number) is not int or format_number not in (1, 2, 3)
         or manifest.get("engine_revision") != PIN
         or manifest.get("qualification") != "lab-only"
     ):
         raise ValueError("unsupported or unqualified bundle")
     files = manifest.get("files")
-    if not isinstance(files, dict) or set(files) != set(BINARIES):
+    expected = ENROLLMENT_BINARIES if format_number == 3 else BINARIES
+    if not isinstance(files, dict) or set(files) != set(expected):
         raise ValueError("incomplete or unexpected binary set")
-    if format_number == 2:
+    if format_number >= 2:
         if set(manifest) != {"format", "engine_revision", "qualification", "files", "version", "source_revision"}:
             raise ValueError("unexpected versioned manifest fields")
         validate_release(manifest["version"], manifest["source_revision"])
@@ -122,7 +124,7 @@ def install(bundle, prefix, manifest_sha256):
             (staging / "bin").mkdir(mode=0o700)
             (staging / "data").mkdir(mode=0o700)
             (staging / "config").mkdir(mode=0o700)
-            for name in BINARIES:
+            for name in manifest["files"]:
                 source = bundle / name
                 # Fixed allowlist, no archive extraction, no symlink following.
                 fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)

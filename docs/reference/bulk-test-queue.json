@@ -4,6 +4,8 @@
   "batch": "T4-BULK-ADMISSION",
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
+    {"id":"T4-INVENTORY-COLLECTION-FILTERS","work":"Verify populated native Inventory projections across Ship and Pilot scopes","status":"pending"},
+
     {
       "id": "T4-RECURSIVE-FOLDER-COPY",
       "work": "Verify native two-resource folder copy, interruption and conflict reconciliation, and cross-host dispatch",

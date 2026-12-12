@@ -4,7 +4,7 @@
 use arcum_domain::{
     common_authority::{Issuer, Target},
     execution_authority::{operation_digest, operation_hasher, Capability},
-    inventory::{InventoryResource, RelationRule, ResourceRelation, ResourceType},
+    inventory::{RelationRule, ResourceType},
     ship::{ShipContext, ShipRole},
     typed_read::{
         ReadRequest, ReadTool, UploadStep, MAX_FILE_CREATE, MAX_UPLOAD_BYTES, MAX_UPLOAD_CHUNK,
@@ -249,13 +249,6 @@ struct ShipView {
     membership_revision: u64,
     policy_revision: u64,
 }
-#[derive(Serialize)]
-struct InventoryView {
-    ship: Uuid,
-    fence: u64,
-    resources: Vec<InventoryResource>,
-    relations: Vec<ResourceRelation>,
-}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct InventoryQuery {
@@ -323,19 +316,14 @@ async fn inventory(
         if n >= a.expires {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        let (resources, relations, fence, ship) = state
+        let view = state
             .registry
-            .visible_inventory_for_member(a.user, &state.catalog(), q.grant, n)
+            .inventory_projection_for_member(a.user, &state.catalog(), q.grant, n)
             .map_err(status)?;
         if now().is_none_or(|n| n >= a.expires) {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        Ok::<_, StatusCode>(InventoryView {
-            ship,
-            fence,
-            resources,
-            relations,
-        })
+        Ok::<_, StatusCode>(view)
     })
     .await
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;

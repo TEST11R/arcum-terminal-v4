@@ -1,17 +1,31 @@
 #!/bin/sh
 # Build and qualify from explicit local checkouts, never on GitHub Actions.
-# Usage: sh scripts/build-local.sh V4_CHECKOUT ENGINE_CHECKOUT LAB_DIR [--fetch | --vendor VENDOR_DIR]
+# Usage: sh scripts/build-local.sh V4_CHECKOUT ENGINE_CHECKOUT LAB_DIR [--build-only] [--fetch | --vendor VENDOR_DIR]
 set -eu
-case "$#:${4:-}" in
-    3:|4:--fetch|5:--vendor) : ;;
-    *) echo 'usage: V4_CHECKOUT ENGINE_CHECKOUT LAB_DIR [--fetch | --vendor VENDOR_DIR]' >&2; exit 2 ;;
+usage() {
+    echo 'usage: V4_CHECKOUT ENGINE_CHECKOUT LAB_DIR [--build-only] [--fetch | --vendor VENDOR_DIR]' >&2
+    exit 2
+}
+[ "$#" -ge 3 ] || usage
+v4_input=$1
+engine_input=$2
+lab_input=$3
+shift 3
+build_only=false
+if [ "${1:-}" = '--build-only' ]; then
+    build_only=true
+    shift
+fi
+case "$#:${1:-}" in
+    0:|1:--fetch|2:--vendor) : ;;
+    *) usage ;;
 esac
 for cmd in cargo rustc git python3; do
     command -v "$cmd" >/dev/null 2>&1 || { echo "missing required local tool: $cmd" >&2; exit 2; }
 done
-v4=$(cd "$1" && pwd -P)
-engine=$(cd "$2" && pwd -P)
-lab=$(cd "$3" && pwd -P)
+v4=$(cd "$v4_input" && pwd -P)
+engine=$(cd "$engine_input" && pwd -P)
+lab=$(cd "$lab_input" && pwd -P)
 [ "$v4" != "$engine" ] && [ "$lab" != "$v4" ] && [ "$lab" != "$engine" ] || exit 2
 pin=$(cat "$v4/SSDB-GRID-REV")
 [ "${#pin}" -eq 40 ] || exit 2
@@ -37,8 +51,8 @@ printf '%s\n' "$TMPDIR" > "$run/native-fixture-dir.txt"
 export CARGO_HOME="$lab/cargo-home"
 mkdir -p "$CARGO_HOME"
 vendor_config=''
-if [ "${4:-}" = '--vendor' ]; then
-    vendor=$(cd "$5" && pwd -P)
+if [ "${1:-}" = '--vendor' ]; then
+    vendor=$(cd "$2" && pwd -P)
     # Validate the generated configuration and locked checkout identity.
     python3 -B - "$v4" "$engine" "$vendor" "$pin" <<'CHECK_VENDOR'
 import sys, pathlib, json, subprocess
@@ -64,7 +78,7 @@ run_cargo() {
     fi
 }
 # Fetch only on explicit request, using the locked manifests; no lock regeneration.
-if [ "${4:-}" = '--fetch' ]; then
+if [ "${1:-}" = '--fetch' ]; then
     cargo fetch --locked --manifest-path "$engine/Cargo.toml" > "$run/fetch-engine.log" 2>&1
     cargo fetch --locked --manifest-path "$v4/Cargo.toml" > "$run/fetch-terminal.log" 2>&1
 fi
@@ -79,19 +93,23 @@ step() {
 }
 printf 'v4=%s\nengine=%s\n' "$(git -C "$v4" rev-parse HEAD)" "$pin" > "$run/revisions.txt"
 step docs sh "$v4/scripts/verify-docs.sh"
-step installer python3 -B -m unittest discover -s "$v4/tests" -v
+if [ "$build_only" = false ]; then
+    step installer python3 -B -m unittest discover -s "$v4/tests" -v
+fi
 step build-engine run_cargo build --locked --offline --release --manifest-path "$engine/Cargo.toml" -p ssdb-reception --bin ssdb
 export ARCUM_SSDB_BIN="$CARGO_TARGET_DIR/release/ssdb"
 [ -x "$ARCUM_SSDB_BIN" ] || exit 2
-step unit run_cargo test --locked --offline --manifest-path "$v4/Cargo.toml" --workspace
-step mapper run_cargo test --locked --offline --manifest-path "$v4/Cargo.toml" -p arcum-store --features live --test mapper_live -- --test-threads=1
-step store run_cargo test --locked --offline --manifest-path "$v4/Cargo.toml" -p arcum-store --features live --test live -- --test-threads=1
-step control run_cargo test --locked --offline --manifest-path "$v4/Cargo.toml" -p arcum-control --features live --test live -- --test-threads=1
-step mcp run_cargo test --locked --offline --manifest-path "$v4/Cargo.toml" -p arcum-control --features live --test mcp_stdio_live -- --test-threads=1
-step connector run_cargo test --locked --offline --manifest-path "$v4/Cargo.toml" -p arcum-connector --features live --test live -- --test-threads=1
+if [ "$build_only" = false ]; then
+    step unit run_cargo test --locked --offline --manifest-path "$v4/Cargo.toml" --workspace
+    step mapper run_cargo test --locked --offline --manifest-path "$v4/Cargo.toml" -p arcum-store --features live --test mapper_live -- --test-threads=1
+    step store run_cargo test --locked --offline --manifest-path "$v4/Cargo.toml" -p arcum-store --features live --test live -- --test-threads=1
+    step control run_cargo test --locked --offline --manifest-path "$v4/Cargo.toml" -p arcum-control --features live --test live -- --test-threads=1
+    step mcp run_cargo test --locked --offline --manifest-path "$v4/Cargo.toml" -p arcum-control --features live --test mcp_stdio_live -- --test-threads=1
+    step connector run_cargo test --locked --offline --manifest-path "$v4/Cargo.toml" -p arcum-connector --features live --test live -- --test-threads=1
+fi
 step build-terminal run_cargo build --locked --offline --release --manifest-path "$v4/Cargo.toml" --workspace --bins
-for name in ssdb arcum-operations arcum-admin arcum-connector arcum-mcp arcum-schema; do
+for name in ssdb arcum-operations arcum-admin arcum-connector arcum-mcp arcum-schema arcum-enroll; do
     [ -x "$CARGO_TARGET_DIR/release/$name" ] || { echo "missing binary: $name" >&2; exit 2; }
 done
-printf 'Existing build/test steps passed. Lab-only binaries: %s\n' "$CARGO_TARGET_DIR/release"
+printf 'Requested build steps passed. Lab-only binaries: %s\n' "$CARGO_TARGET_DIR/release"
 printf 'Not production qualification; no service start or live payment.\n'
