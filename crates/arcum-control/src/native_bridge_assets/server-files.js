@@ -32,7 +32,7 @@
       try{
         const record=JSON.parse(sessionStorage.getItem(recoveryKey));
         if(!record||!(/^[a-f0-9-]{36}$/.test(record.id))||typeof record.path!=='string'
-          ||!Number.isSafeInteger(record.size)||record.size<1||record.size>128*1024**3
+          ||!Number.isSafeInteger(record.size)||record.size<0||record.size>128*1024**3
           ||typeof record.publishing!=='boolean'||decode(record.digest).length!==32)return null;
         return {...record,file:null,persistent:true};
       }catch{return null;}
@@ -98,7 +98,7 @@
       }
       try{
         const p=join(path,f.name);
-        if(f.size>0&&toolFor(view,'FileUpload')){
+        if(toolFor(view,'FileUpload')){
           if(f.size>128*1024**3)throw Error('Uploads are limited to 128 GiB.');
           stagedUpload={file:f,path:p,id:crypto.randomUUID(),size:f.size,paused:false,publishing:false};
           sendUpload();
@@ -390,57 +390,75 @@
     });}
     async function submitCreate(p,bytes){if(bytes.length>2048)throw Error('New files are limited to 2 KiB.');const hash=await digest(bytes);if(!active)return;await request('FileCreate',{operation:'file_create',path:p,length:bytes.length,content_digest:hash},bytes);}
     async function createBytes(p,bytes){return run(async seq=>{await submitCreate(p,bytes);await mutationDone(seq,'File created.');});}
-    async function copyFolderTree(source,destination,onProgress,stopped){
+    async function copyFolderTree(source,destination,onProgress,stopped,onMutation){
       const {endpoint,create,upload,sourceRead,sourceStat}=destination;
       let files=0,folders=0;
       const check=()=>{if(stopped()||!active)throw Error('Folder copy stopped.');};
-      async function copyDirectory(from,to){
+      // Resolve bounded directory metadata before the first write. A malformed,
+      // cyclic or unsupported listing must not leave a partially created tree.
+      const plan=[];
+      const append=entry=>{
+        if(plan.length>=4096)throw Error('Folder copy exceeds the 4096-entry plan limit.');
+        plan.push(entry);
+      };
+      async function scan(from,to,depth){
         check();
-        let cursor=null,created=false;
+        if(depth>64)throw Error('Folder copy exceeds the nesting limit.');
+        append({kind:'directory',from,to});
+        let cursor=null;
+        const names=new Set(), continuations=new Set();
         do{
           const page=await listPage(from,cursor,'');
           check();
-          if(!Array.isArray(page.entries)||page.omitted_names!==false||
+          if(!Array.isArray(page.entries)||page.entries.length>32||page.omitted_names!==false||
             page.entries.some(entry=>!entry||!['file','directory'].includes(entry.kind))){
             throw Error('Folder contains entries that cannot be copied.');
           }
-          const entries=page.entries.map(entry=>({kind:entry.kind,from:join(from,entry.name),to:join(to,entry.name)}));
           const next=page.next??null;
-          if(next&&(!entries.length||typeof next.after!=='string'||next.after===cursor?.after)){
+          if(next&&(!page.entries.length||typeof next.after!=='string'||
+            next.after!==page.entries.at(-1).name||continuations.has(next.after))){
             throw Error('Directory continuation could not be confirmed.');
           }
-          if(!created){
-            const result=json(decode((await post('/v4/ship/files',{
-              ...endpoint,tool:create.id,grant:create.grants[0],
-              operation:{operation:'directory_create',path:to},payload:[]
-            })).bytes));
-            if(result.created!==true)throw Error('Destination folder creation could not be confirmed.');
-            folders++;
-            created=true;
-            onProgress(files,folders);
-          }
-          for(const entry of entries){
-            check();
-            if(entry.kind==='directory'){
-              await copyDirectory(entry.from,entry.to);
-              continue;
-            }
-            const id=crypto.randomUUID();
-            const result=await post('/v4/ship/files/copy-stream',{
-              source:{resource:view.resource.id,visibility,tool:sourceRead.id,grant:sourceRead.grants[0],path:entry.from},
-              destination:{...endpoint,tool:upload.id,grant:upload.grants[0],path:entry.to},
-              stat:{tool:sourceStat.id,grant:sourceStat.grants[0]},upload:id
-            });
-            if(result.upload!==id||!Number.isSafeInteger(result.copied_bytes)||result.copied_bytes<0){
-              throw Error('File copy outcome could not be confirmed.');
-            }
-            files++;
-            onProgress(files,folders);
+          if(next)continuations.add(next.after);
+          for(const entry of page.entries){
+            if(names.has(entry.name))throw Error('Directory listing contains duplicate entries.');
+            names.add(entry.name);
+            const child={kind:entry.kind,from:join(from,entry.name),to:join(to,entry.name)};
+            if(child.kind==='directory')await scan(child.from,child.to,depth+1);
+            else append(child);
           }
           cursor=next;
         }while(cursor);
       }
-      await copyDirectory(source,destination.path);
+      if(endpoint.resource===view.resource.id&&
+        (destination.path===source||destination.path.startsWith(source+'/'))){
+        throw Error('Cannot copy a folder into itself.');
+      }
+      await scan(source,destination.path,0);
+      for(const entry of plan){
+        check();
+        onMutation();
+        if(entry.kind==='directory'){
+          const result=json(decode((await post('/v4/ship/files',{
+            ...endpoint,tool:create.id,grant:create.grants[0],
+            operation:{operation:'directory_create',path:entry.to},payload:[]
+          })).bytes));
+          if(result.created!==true)throw Error('Destination folder creation could not be confirmed.');
+          folders++;
+        }else{
+          const id=crypto.randomUUID();
+          const result=await post('/v4/ship/files/copy-stream',{
+            source:{resource:view.resource.id,visibility,tool:sourceRead.id,grant:sourceRead.grants[0],path:entry.from},
+            destination:{...endpoint,tool:upload.id,grant:upload.grants[0],path:entry.to},
+            stat:{tool:sourceStat.id,grant:sourceStat.grants[0]},upload:id
+          });
+          if(result.upload!==id||!Number.isSafeInteger(result.copied_bytes)||result.copied_bytes<0){
+            throw Error('File copy outcome could not be confirmed.');
+          }
+          files++;
+        }
+        onProgress(files,folders);
+      }
       return {files,folders};
     }
     function openTransfer(sourcePath,initialMode){
@@ -509,13 +527,13 @@
               const create=eligible&&toolFor(destinationView,'DirectoryCreate');
               const upload=eligible&&toolFor(destinationView,'FileUpload');
               if(!create||!upload||!stat)throw Error('Folder creation or file transfer is unavailable on the selected resource.');
-              posted=true;
+              copyStatus.textContent='Checking source folder…';
               const progress=(files,folders)=>{
                 if(!stopped&&active&&seq===serial)copyStatus.textContent=files+' files, '+folders+' folders copied';
               };
               const result=await copyFolderTree(sourcePath,{
                 path:destination,endpoint:{resource:resource.id,visibility},create,upload,sourceRead:read,sourceStat:stat
-              },progress,()=>stopped);
+              },progress,()=>stopped,()=>{posted=true;});
               if(!active||seq!==serial)return;
               dialog.close();
               message.textContent=result.files+' files and '+result.folders+' folders copied to '+resource.name+'.';
@@ -671,3 +689,4 @@
   }
   global.ArcumFiles={mount,join,parent,toolFor,decode};
 })(globalThis);
+

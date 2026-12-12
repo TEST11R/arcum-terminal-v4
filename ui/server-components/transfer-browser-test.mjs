@@ -10,7 +10,7 @@ const asset=await readFile(new URL('../../crates/arcum-control/src/native_bridge
 const source={resource:{id:'source'},tools:['DirectoryList','FileRead','FileStat','FileRemove'].map(operation=>({id:'s-'+operation,operation,availability:'candidate',grants:['g-'+operation]}))};
 const destination={resource:{id:'dest'},file_manager:true,tools:[{id:'d-create',operation:'FileCreate',availability:'candidate',grants:['d-grant']}]};
 const calls=[];
-let mode='copy', entries=['a.txt'], deny=false, stream=false, folderMode=false, delayFolderCopy=false;
+let mode='copy', entries=['a.txt'], deny=false, stream=false, folderMode=false, delayFolderCopy=false,duplicateFolder=false;
 const folderCalls=[];
 const json=(res,v)=>res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(v));
 const server=createServer(async(req,res)=>{
@@ -38,7 +38,7 @@ const server=createServer(async(req,res)=>{
    const cursor=q.operation.cursor;
    const page=path===null?{entries:[{name:'folder',kind:'directory'}]}:
     path==='folder'&&!cursor?{entries:[{name:'a.txt',kind:'file'}],next:{after:'a.txt',identity:Array(32).fill(2)}}:
-    path==='folder'?{entries:[{name:'nested',kind:'directory'}]}:
+    path==='folder'?{entries:[{name:duplicateFolder?'a.txt':'nested',kind:duplicateFolder?'file':'directory'}]}:
     path==='folder/nested'?{entries:[{name:'b.txt',kind:'file'}]}:null;
    assert.ok(page);
    return json(res,{bytes:Array.from(Buffer.from(JSON.stringify({...page,omitted_names:false})))});
@@ -133,7 +133,14 @@ try{
  await page.select('dialog select[required]','dest');
  await send();await closed();await status('2 files and 2 folders copied to Destination.');
  assert.deepEqual(folderCalls,[['mkdir','folder'],['copy','folder/a.txt'],['mkdir','folder/nested'],['copy','folder/nested/b.txt']]);
- folderCalls.length=0;delayFolderCopy=true;
+ folderCalls.length=0;duplicateFolder=true;
+ await click('.fm-toolbar button','Copy folder');
+ await page.select('dialog select[required]','dest');
+ await send();await status('no transfer submitted');
+ assert.match(await page.$eval('dialog .fm-status',e=>e.textContent),/duplicate entries/);
+ assert.deepEqual(folderCalls,[]);
+ await click('dialog button','Cancel');await closed();
+ duplicateFolder=false;delayFolderCopy=true;
  await click('.fm-toolbar button','Copy folder');
  await page.select('dialog select[required]','dest');
  await Promise.all([page.waitForRequest(r=>r.url().endsWith('/v4/ship/files/copy-stream')),send()]);
@@ -143,3 +150,4 @@ try{
  assert.deepEqual(errors,[]);
  console.log('PASS transfer browser: copy, context cancellation, destination denial, exact grants, partial move, uncertain POST, malformed receipt, timeout without replay, confirmed move, one listing refresh, missing move grants, paginated recursive folder copy and cancellation between files.');
 }finally{if(browser)await browser.close();server.closeAllConnections();await new Promise(r=>server.close(r));}
+
