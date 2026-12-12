@@ -363,3 +363,13 @@ recursive move or fleet qualification was performed.
 
 New development builds pin canonical SSDB-GRID `c79369139058319d808599322df94fa7bd1aa439`.
 Previously signed laboratory bundles can still be verified and staged with their original engine pin and independent signing key. Existing native state requires its exact signed release binding.
+
+The canonical SSDB candidate at Terminal `4b37187f56a840878ed588db85f9a660106c5a14`
+passed a locked workspace binary build and the signed native release smoke test
+in the Linux sandbox. The test created fresh private SSDB state, denied a
+mismatched release binding, and completed two loopback Bridge starts and clean
+shutdowns. The earlier native enrollment token rotation and replay probe also
+passed against the canonical engine. The debug-profile laboratory archive and
+public verification key are in `/workspace/work/arcum-canonical-bundle.ttcPO8iB/`.
+Archive SHA-256 is `63c771f10331fb5ed90d5f9296b9e25fdc74645fe13e7ce128e0692310b8d7a5`.
+The optimized SentinelX candidate and cross-host qualification remain pending.
