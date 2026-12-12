@@ -19,6 +19,22 @@
     "arcum_auth_main": "92272950898602ae463ea1f7c25468e409ca6694",
     "result": "Mini Horizon CP-012 passed a locked offline workspace check against the verified directory sources. Remote dispatch and ANP remain gated with unchanged pins. Arcum Auth checkpoint 019 adds exact opaque-token resource binding. Bridge integration remains open."
   },
+  "development_consolidation": {
+    "terminal_bundle_revision": "2759cec3a6cce364144a8e4f2df3197b9e77c9c4",
+    "terminal_feature_baseline": "b5a0515852bd20c2de99a4d22c221413c18125bd",
+    "mini_horizon": "9142f8c",
+    "anp": "55ee28ca5fd86043597c435e3f8d1b4ceb2bfdf7",
+    "linked_amf": "887d72711da3967452a97adaa844ce6a74e16eac",
+    "amf_evidence_head": "230ce52a102e534ff71f806080997fc9cf38cac6",
+    "auth_authority_pacing_head": "1ba68ef0ca6325aff5349c1c72f6e96f4e910823",
+    "ssdb_canonical_head": "c79369139058319d808599322df94fa7bd1aa439",
+    "terminal_ssdb_pin": "c2715349e4b3fdcfb517e6e86fd7510bdac91742",
+    "bundle": "Arcum Terminal 4.2.2 lab-only, six executables, disposable Ed25519 signing key",
+    "bundle_archive_sha256": "00beecaa418800cf7eb5dd0bdc99ff735a5e161d94bfcca09b37f9a0c1f0f479",
+    "verified": "Terminal locked workspace check and binary build, 64 installer tests, three Node suites, signed bundle verification, authorized Ship read and persisted LOCKED mode after signed lab restart. The native SSDB enrollment and group-fence fixture passed in 17.01 s. Mini Horizon locked workspace check and six ANP tests passed against exact authenticated Git mirrors.",
+    "implementation_pending": "Canonical ANP Ready and application streams, cross-host execution and ZERO, disk-backed Console availability, direct transfers and recursive move recovery, wider platform modules, integrated signed upgrade and rollback.",
+    "qualification_deferred": "Large-file performance, fleet scale and prolonged stability."
+  },
   "deployment": {
     "bridge": "srv22073",
     "destination": "srv22075",
