@@ -87,7 +87,7 @@ def connections(state):
 
 
 @contextlib.contextmanager
-def engine_process(prefix, state):
+def engine_process(prefix, state, lock):
     engine = state / "db"
     binary = prefix / "bin" / "ssdb"
     sockets = [connection_socket(c, engine) for c in connections(state)]
@@ -101,7 +101,7 @@ def engine_process(prefix, state):
             raise ValueError("private engine log required")
         child = subprocess.Popen([str(binary), "serve", str(engine)], env=NATIVE_ENV,
                                  stdin=subprocess.DEVNULL, stdout=out, stderr=out,
-                                 start_new_session=True)
+                                 start_new_session=True, pass_fds=(lock,))
         try:
             deadline = time.monotonic() + 30
             while not all(s.is_socket() and not s.is_symlink() for s in sockets):
@@ -149,7 +149,7 @@ def create_state(prefix, state, ship, master, bind, origin, catalog):
         for name, table in (("ship", "ship-memberships"), ("commercial", "commercial-v1")):
             run(binary, "enroll", engine, name, "private", *POLICY)
             run(binary, "table", engine, name, "create", table, *COLUMNS)
-        with engine_process(prefix, state):
+        with engine_process(prefix, state, lock):
             conn, commercial_conn = connections(state)
             schema = prefix / "bin" / "arcum-schema"
             route = run(schema, "native-ship-init", "--fresh-exclusive", conn, ship, master,
@@ -195,19 +195,20 @@ def managed(prefix, state, pacing_dir=None):
     if state.resolve(strict=True) != state or state.stat().st_uid != os.geteuid() or state.stat().st_mode & 0o077:
         raise ValueError("private state required")
     pacing = pacing_environment(pacing_dir)
-    cfg = private_read(state / "bridge.json")
-    conn, commercial = connections(state)
-    if (cfg.get("connection") != str(conn) or cfg.get("sessions") != str(state / "auth" / "sessions.json")
-            or cfg.get("commercial", {}).get("connection") != str(commercial)):
-        raise ValueError("state/route mismatch")
-    session_rows(state / "auth" / "sessions.json", canonical_uuid(cfg["route"]["scope"]["tenant"]))
-    with locked_parent(state / "bridge.json", ".run-lock"):
+    # Keep custody in the children if the supervisor exits unexpectedly.
+    with locked_parent(state / "bridge.json", ".run-lock") as lock:
         verify_state_release(prefix, state)
-        with engine_process(prefix, state) as engine:
+        cfg = private_read(state / "bridge.json")
+        conn, commercial = connections(state)
+        if (cfg.get("connection") != str(conn) or cfg.get("sessions") != str(state / "auth" / "sessions.json")
+                or cfg.get("commercial", {}).get("connection") != str(commercial)):
+            raise ValueError("state/route mismatch")
+        session_rows(state / "auth" / "sessions.json", canonical_uuid(cfg["route"]["scope"]["tenant"]))
+        with engine_process(prefix, state, lock) as engine:
             binary = prefix / "bin" / "arcum-operations"
             env = {**NATIVE_ENV, **pacing, "ARCUM_NATIVE_BRIDGE_CONFIG": str(state / "bridge.json")}
             bridge = subprocess.Popen([str(binary)], env=env, stdin=subprocess.DEVNULL,
-                                      start_new_session=True)
+                                      start_new_session=True, pass_fds=(lock,))
             try:
                 while True:
                     if bridge.poll() is not None:

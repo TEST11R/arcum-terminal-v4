@@ -81,6 +81,11 @@ def launch(number):
                 try:
                     if health():
                         print(f'Restart {number}: native Bridge health 200', flush=True)
+                        contender = subprocess.run(args, cwd=fixture, stdin=subprocess.DEVNULL,
+                                                   capture_output=True, timeout=15)
+                        assert contender.returncode != 0
+                        assert b'installer parent busy' in contender.stderr
+                        assert health()
                         break
                 except (urllib.error.URLError, TimeoutError, ConnectionError):
                     pass

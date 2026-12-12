@@ -81,6 +81,8 @@ Example with operator-provided paths and UUIDs (run in an interactive terminal; 
 
     python3 installers/native_lab.py install BUNDLE PREFIX TRUSTED_PUBLIC_KEY STATE --ship SHIP_UUID --master ACCOUNT_UUID --origin https://bridge.example.org --catalog PRIVATE_CATALOG_JSON --bind 127.0.0.1:8080
 
+The native supervisor holds an exclusive state-directory lock while SSDB and Bridge are running. Both child processes inherit that lock, so a replacement supervisor must wait until they exit even if the original supervisor is lost.
+
 The launcher provisions a fresh private SSDB database with independent authority and Ship-commercial apps, then uses arcum-schema native-ship-init/native-commercial-init with explicit exclusive fresh custody. It starts the dedicated engine and Bridge in the foreground. Bootstrap is atomic within each RACK, not across RACKs. Initial policy is LOCKED; only a 30-day explicit InventoryRead visibility grant is seeded. The initial account session lasts 900 seconds; the operator may explicitly issue a revocable development session for up to 30 days using --ttl 2592000. Browser persistence is bounded by its remaining lifetime. no operational or spending authority is implied. Reverse proxy must use HTTPS and must never expose private engine sockets, credentials, state, tokens or request bodies in logs. /health reports process liveness only. Sign-in is an operator-issued opaque account token, not production OIDC or canonical native SCP-01 account storage. Browser sign-out clears the cookie; operator revoke-user invalidates server-side sessions.
 
 Stop the foreground supervisor with Ctrl-C. Restart using the same exact state path and independently authenticated bundle:
