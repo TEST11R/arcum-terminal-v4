@@ -20,7 +20,7 @@ rust-version = "1.89"
 # Official client only. Pinned to c271534 (contract v2 pages and named
 # nullable migrations). The engine is a separate process; this workspace
 # does not link ssdb-reception, ssdb-storage, or ssdb-authority.
-libssdb = { git = "https://github.com/TEST11R/ssdb-grid", rev = "c2715349e4b3fdcfb517e6e86fd7510bdac91742", default-features = false }
+libssdb = { git = "https://github.com/TEST11R/ssdb-grid", rev = "c79369139058319d808599322df94fa7bd1aa439", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

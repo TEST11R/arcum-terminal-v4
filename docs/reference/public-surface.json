@@ -17,7 +17,7 @@
     "runtime_ingest": false,
     "posting": false
   },
-  "ssdb_grid_rev": "c2715349e4b3fdcfb517e6e86fd7510bdac91742",
+  "ssdb_grid_rev": "c79369139058319d808599322df94fa7bd1aa439",
   "contract": {
     "minimum": 1,
     "maximum": 2
@@ -272,7 +272,7 @@
       }
     },
     "native_lifecycle": {
-      "engine_revision": "c2715349e4b3fdcfb517e6e86fd7510bdac91742",
+      "engine_revision": "c79369139058319d808599322df94fa7bd1aa439",
       "engine_owned": true,
       "critical_default": "SEALED",
       "critical_immediate_verified_reseal": true,

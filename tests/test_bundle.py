@@ -40,6 +40,18 @@ class SignedBundleTests(unittest.TestCase):
             bundle.stage(self.target, self.prefix, key or self.pub)
         self.assertFalse(self.prefix.exists())
 
+    def test_previous_engine_pin_remains_verifiable(self):
+        target = self.root / 'previous'
+        revision = 'a' * 40
+        (self.build / 'arcum-enroll').write_bytes(b'previous enrollment fixture')
+        (self.build / 'arcum-enroll').chmod(0o700)
+        with patch.object(bundle, 'PIN', install.PREVIOUS_PIN):
+            bundle.pack(self.build, target, self.key, version='0.1.0',
+                        source_revision=revision, include_enrollment=True)
+        bundle.stage(target, self.prefix, self.pub, expected_version='0.1.0',
+                     expected_source_revision=revision)
+        self.assertEqual(native_lab.release_binding(self.prefix)['source_revision'], revision)
+
     def test_versioned_bundle_requires_exact_requested_version(self):
         target = self.root / 'versioned'
         revision = 'a' * 40

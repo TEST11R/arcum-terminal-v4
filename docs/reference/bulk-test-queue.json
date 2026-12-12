@@ -4,6 +4,11 @@
   "batch": "T4-BULK-ADMISSION",
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
+    {
+      "id": "T4-CANONICAL-SSDB-PIN",
+      "work": "Build and sign the lab bundle with canonical SSDB c79369139058319d808599322df94fa7bd1aa439, then verify fresh native state, authenticated Bridge operations and restart",
+      "status": "pending"
+    },
     {"id":"T4-INVENTORY-COLLECTION-FILTERS","work":"Verify populated native Inventory projections across Ship and Pilot scopes","status":"pending"},
 
     {

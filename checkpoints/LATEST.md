@@ -360,3 +360,6 @@ normal recursive copy and cancellation between files. Evidence:
 `/data/arcum-lab/terminal-folder-bulk.ScAyH00i/test.log`.
 No live deployment, new native release, canonical ANP cross-host execution,
 recursive move or fleet qualification was performed.
+
+New development builds pin canonical SSDB-GRID `c79369139058319d808599322df94fa7bd1aa439`.
+Previously signed laboratory bundles can still be verified and staged with their original engine pin and independent signing key. Existing native state requires its exact signed release binding.

@@ -591,3 +591,6 @@ The signed laboratory packer supports optional format 3 with the exact prior bin
 The signed native enrollment launcher verifies the development prefix before starting arcum-enroll with a clean environment. Agent state must be separate from both the bundle and stage.
 
 The local build runner accepts `--build-only` for locked engine and Terminal builds with the documentation guard. It verifies all seven development executable paths.
+
+New development builds pin canonical SSDB-GRID `c79369139058319d808599322df94fa7bd1aa439`.
+Previously signed laboratory bundles can still be verified and staged with their original engine pin and independent signing key. Existing native state requires its exact signed release binding.

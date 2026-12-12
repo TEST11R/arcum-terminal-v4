@@ -1,6 +1,6 @@
 # Arcum Terminal — anchored mapping reference (MAP-011)
 
-**Canonical subordinate reference.** Detailed mapping for [Architecture](../ARCHITECTURE.md), [Semi-Switch Mapper](../SEMI-SWITCH-MAPPER.md) and [Bridge](../OPERATIONS-WORKSPACE.md). Machine companion: [inventory-mapping.json](inventory-mapping.json). Engine pin: c2715349e4b3fdcfb517e6e86fd7510bdac91742.
+**Canonical subordinate reference.** Detailed mapping for [Architecture](../ARCHITECTURE.md), [Semi-Switch Mapper](../SEMI-SWITCH-MAPPER.md) and [Bridge](../OPERATIONS-WORKSPACE.md). Machine companion: [inventory-mapping.json](inventory-mapping.json). Engine pin: c79369139058319d808599322df94fa7bd1aa439.
 
 All target rows are proposed logical designs, not deployed DDL or qualified native schemas. The current compatibility schema has 14 application tables; MAP-006/007 validators and a registration-only native mapper exist. No new table is provisioned by MAP-009 through MAP-011.
 

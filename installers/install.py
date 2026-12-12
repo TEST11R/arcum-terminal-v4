@@ -14,7 +14,8 @@ import tempfile
 
 BINARIES = ("ssdb", "arcum-operations", "arcum-admin", "arcum-connector", "arcum-mcp", "arcum-schema")
 ENROLLMENT_BINARIES = (*BINARIES, "arcum-enroll")
-PIN = "c2715349e4b3fdcfb517e6e86fd7510bdac91742"
+PIN = "c79369139058319d808599322df94fa7bd1aa439"
+PREVIOUS_PIN = "c2715349e4b3fdcfb517e6e86fd7510bdac91742"
 
 
 def digest(data):
@@ -73,7 +74,7 @@ def lab_manifest(raw):
     format_number = manifest.get("format")
     if (
         type(format_number) is not int or format_number not in (1, 2, 3)
-        or manifest.get("engine_revision") != PIN
+        or manifest.get("engine_revision") not in (PIN, PREVIOUS_PIN)
         or manifest.get("qualification") != "lab-only"
     ):
         raise ValueError("unsupported or unqualified bundle")

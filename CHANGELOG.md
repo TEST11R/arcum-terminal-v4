@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pin canonical SSDB-GRID `c79369139058319d808599322df94fa7bd1aa439` for new development builds.
+
 - Native Bridge reads the operating-policy row by its unique key. Inventory loads organization data to project scoped groups and labels. Group operations keep assignment and revision validation, and native reads still check the final authority fence.
 
 - Add focused local builds with all seven development executables.

@@ -1,7 +1,7 @@
 {
   "version": 3,
   "status": "target_logical_mapping_not_deployed",
-  "engine_revision": "c2715349e4b3fdcfb517e6e86fd7510bdac91742",
+  "engine_revision": "c79369139058319d808599322df94fa7bd1aa439",
   "reference": "docs/reference/INVENTORY-MAPPING.md",
   "sections": {
     "mapping-contract": "Mapping contract",
