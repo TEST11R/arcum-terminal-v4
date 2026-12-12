@@ -12,6 +12,7 @@ const destination={resource:{id:'dest'},file_manager:true,tools:[{id:'d-create',
 const calls=[];
 let mode='copy', entries=['a.txt'], deny=false, stream=false, folderMode=false, delayFolderCopy=false,duplicateFolder=false;
 const folderCalls=[];
+const previousTransfer='1e4dfd57-258a-456b-9564-7ef42a4fb23d';
 const json=(res,v)=>res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(v));
 const server=createServer(async(req,res)=>{
  try{
@@ -63,6 +64,8 @@ const server=createServer(async(req,res)=>{
    assert.deepEqual(q.destination,{resource:'dest',visibility:'visibility',tool:'d-upload',grant:'g-upload',path:'a.txt'});
    assert.deepEqual(q.stat,{tool:'s-FileStat',grant:'g-FileStat'});
    assert.match(q.upload,/^[0-9a-f-]{36}$/);
+   if(mode==='resume'){assert.equal(q.upload,previousTransfer);assert.equal(q.resume,true);}
+   else assert.equal(q.resume,undefined);
    if(moving)assert.deepEqual(q.remove,{tool:'s-FileRemove',grant:'g-FileRemove'});
    else assert.equal(q.remove,undefined);
    return json(res,{copied_bytes:2061,upload:q.upload,...(moving?{source_removal:'unconfirmed'}:{})});
@@ -99,7 +102,11 @@ try{
  await select();await open(false);await send();await closed();await status('Copied to Destination.');
  assert.equal(calls.filter(x=>x==='copy').length,1);
  stream=true;await select();await open(false);await send();await closed();await status('Copied to Destination.');
- assert.equal(calls.filter(x=>x==='stream').length,1);stream=false;
+ assert.equal(calls.filter(x=>x==='stream').length,1);
+ mode='resume';await select();await open(false);
+ await page.type('dialog input[maxlength="36"]',previousTransfer);
+ await send();await closed();await status('Copied to Destination.');
+ assert.equal(calls.filter(x=>x==='stream').length,2);mode='copy';stream=false;
  stream=true;await select();await open(true);await send();await closed();await status('Source removal is unconfirmed');
  assert.equal(calls.filter(x=>x==='move-stream').length,1);stream=false;
  // Context picker and cancellation issue no transfer POST.

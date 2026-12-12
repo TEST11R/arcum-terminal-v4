@@ -5,6 +5,12 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-RESOURCE-TRANSFER-RESUME",
+      "work": "Exercise interrupted native resource copy and move across destination restarts, including a missing stage and changed source",
+      "development": "Disposable Chromium confirmed explicit resume with the previous transfer ID and current selected grants",
+      "status": "pending"
+    },
+    {
       "id": "T4-NATIVE-SUPERVISOR-STATE-LOCK",
       "work": "Verify supervisor crash recovery and retained state custody through the deployment service manager",
       "development": "Signed native smoke verified two clean restarts and rejection of a concurrent launcher on both starts",

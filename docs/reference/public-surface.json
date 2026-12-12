@@ -569,6 +569,7 @@
         "chunk_bytes": {"default": 2048, "minimum": 1, "maximum": 32768},
         "destination": "create only, whole-file digest verified before publication",
         "request_fields": ["source", "destination", "stat", "upload", "resume", "chunk_bytes"],
+        "resume_requires_existing_stage": true,
         "response": ["copied_bytes", "upload", "source_job", "destination_job"],
         "browser_action": true
       },

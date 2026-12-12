@@ -590,6 +590,8 @@ The signed laboratory packer supports optional format 3 with the exact prior bin
 
 The signed native enrollment launcher verifies the development prefix before starting arcum-enroll with a clean environment. Agent state must be separate from both the bundle and stage.
 
+Bridge can resume a streaming resource copy or move when the operator supplies the previous transfer ID and selects the original paths. The destination must still have the matching stage.
+
 The local build runner accepts `--build-only` for locked engine and Terminal builds with the documentation guard. It verifies all seven development executable paths.
 
 New development builds pin canonical SSDB-GRID `c79369139058319d808599322df94fa7bd1aa439`.

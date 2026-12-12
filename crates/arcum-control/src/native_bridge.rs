@@ -1114,7 +1114,7 @@ async fn transfer_file_stream(
         let stage_progress: StageProgress = serde_json::from_slice(&stage_reply.bytes)
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         if (!stage_progress.staged && stage_progress.received != 0)
-            || (stage_progress.staged && !request.resume)
+            || stage_progress.staged != request.resume
             || stage_progress.received > snapshot.size_bytes
         {
             return Err(StatusCode::CONFLICT);

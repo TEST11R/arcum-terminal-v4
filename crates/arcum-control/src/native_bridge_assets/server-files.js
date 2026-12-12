@@ -487,6 +487,11 @@
       const pathLabel=make('label','Destination path');
       const destinationPath=make('input');destinationPath.required=true;destinationPath.maxLength=1024;
       destinationPath.value=sourcePath;pathLabel.append(destinationPath);
+      const resumeLabel=make('label','Previous transfer ID (optional)');
+      const resumeId=make('input');resumeId.maxLength=36;
+      resumeId.pattern='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
+      resumeId.spellcheck=false;resumeId.autocomplete='off';
+      resumeLabel.append(resumeId);resumeLabel.hidden=folder;resumeId.disabled=folder;
       const submit=make('button',action.value==='move'?'Move file':'Copy file');submit.type='submit';
       const impact=make('p','');
       const updateAction=()=>{const moving=action.value==='move';submit.textContent=folder?'Copy folder':moving?'Move file':'Copy file';impact.textContent=moving?'The source file will be removed after the destination copy is confirmed.':'';};
@@ -500,7 +505,7 @@
       });
       dialog.addEventListener('close',()=>dialog.remove(),{once:true});
       dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
-      form.append(make('p',sourcePath),actionLabel,targetLabel,pathLabel,impact,submit,cancel,copyStatus);
+      form.append(make('p',sourcePath),actionLabel,targetLabel,pathLabel,resumeLabel,impact,submit,cancel,copyStatus);
       dialog.append(heading,form);preview.append(dialog);
       form.addEventListener('submit',event=>{
         event.preventDefault();
@@ -510,12 +515,12 @@
         catch(error){copyStatus.textContent=error.message;return;}
         const resource=destinations.find(item=>item.id===target.value);
         if(!resource)return;
-        const moving=action.value==='move';
+        const moving=action.value==='move',previous=folder?'':resumeId.value.toLowerCase();
         const stat=toolFor(view,'FileStat'),removeTool=moving&&toolFor(view,'FileRemove');
         if(moving&&(!stat||!removeTool))return;
         run(async seq=>{
           stopped=false;
-          submit.disabled=action.disabled=target.disabled=destinationPath.disabled=true;cancel.disabled=!folder;
+          submit.disabled=action.disabled=target.disabled=destinationPath.disabled=resumeId.disabled=true;cancel.disabled=!folder;
           copyStatus.textContent='Checking destination access…';
           let posted=false,uploadId=null;
           try{
@@ -543,7 +548,8 @@
             const stream=eligible&&stat&&toolFor(destinationView,'FileUpload');
             const write=stream||create;
             if(!write)throw Error('File creation is unavailable on the selected resource.');
-            if(stream)uploadId=global.crypto.randomUUID();
+            if(previous&&!stream)throw Error('Resuming requires a streaming transfer on the selected resource.');
+            if(stream)uploadId=previous||global.crypto.randomUUID();
             copyStatus.textContent=moving?'Moving…':'Copying…';
             const request={
               source:{resource:view.resource.id,visibility,tool:read.id,grant:read.grants[0],path:sourcePath},
@@ -552,6 +558,7 @@
             if(moving||stream)request.stat={tool:stat.id,grant:stat.grants[0]};
             if(moving)request.remove={tool:removeTool.id,grant:removeTool.grants[0]};
             if(stream)request.upload=uploadId;
+            if(previous)request.resume=true;
             posted=true;
             const route='/v4/ship/files/'+(moving?'move':'copy')+(stream?'-stream':'');
             const result=await post(route,request);
@@ -578,7 +585,7 @@
               copyStatus.textContent=error.message;message.textContent='Destination access was not confirmed; no transfer submitted.';
             }
           }}
-          finally{submit.disabled=cancel.disabled=action.disabled=target.disabled=destinationPath.disabled=false;}
+          finally{submit.disabled=cancel.disabled=action.disabled=target.disabled=destinationPath.disabled=false;resumeId.disabled=folder;}
         });
       });
       dialog.showModal();

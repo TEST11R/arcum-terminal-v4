@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Resume an interrupted streaming resource transfer with its previous transfer ID.
+
 - Require the signed previous release when restoring a staged binary.
 
 - Pin canonical SSDB-GRID `c79369139058319d808599322df94fa7bd1aa439` for new development builds.
