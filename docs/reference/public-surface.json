@@ -2,6 +2,12 @@
   "name": "arcum-terminal",
   "version": "0.1.0",
   "production": false,
+  "staged_file_rollback": {
+    "request_fields": ["path", "version", "payload_hex", "signature_hex"],
+    "version_pin": "configured installed version",
+    "restores_matching_signed_bytes": true,
+    "restarts_service": false
+  },
   "installer_stage_recovery": {
     "verify_command": "bundle.py verify-stage",
     "verify_pack_command": "bundle.py verify-bundle",

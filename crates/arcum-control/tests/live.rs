@@ -746,12 +746,41 @@ async fn invoice_stays_unpaid_and_staged_file_restores() {
     )
     .await;
     assert_eq!(blocked.0, StatusCode::FORBIDDEN);
-    let restored = call(
+    let unsigned = call(
         &platform,
         "POST",
         "/v1/stages/restore",
         Some(&admin),
         r#"{"path":"agent.bin"}"#,
+    )
+    .await;
+    assert_eq!(unsigned.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let rollback_payload = b"old-bytes";
+    let rollback_signature = sign_release(&key, "0.1.0", rollback_payload);
+    let rollback_request = format!(
+        r#"{{"path":"agent.bin","version":"0.1.0","payload_hex":"{}","signature_hex":"{}"}}"#,
+        hex_of(rollback_payload),
+        hex_of(&rollback_signature)
+    );
+    let retained = files.join("agent.bin.arcum-prev");
+    fs::write(&retained, b"bad-bytes").unwrap();
+    let denied = call(
+        &platform,
+        "POST",
+        "/v1/stages/restore",
+        Some(&admin),
+        &rollback_request,
+    )
+    .await;
+    assert_eq!(denied.0, StatusCode::BAD_REQUEST, "{}", denied.1);
+    assert_eq!(fs::read(files.join("agent.bin")).unwrap(), b"new-bytes");
+    fs::write(&retained, rollback_payload).unwrap();
+    let restored = call(
+        &platform,
+        "POST",
+        "/v1/stages/restore",
+        Some(&admin),
+        &rollback_request,
     )
     .await;
     assert_eq!(restored.0, StatusCode::OK, "{}", restored.1);

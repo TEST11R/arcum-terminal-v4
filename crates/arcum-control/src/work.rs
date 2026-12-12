@@ -23,7 +23,9 @@ use arcum_store::{
     CLASS_INVOICE, CLASS_JOB, CLASS_MODULE, CLASS_MONITOR, CLASS_PRINCIPAL, CLASS_SCRIPT,
     CLASS_SERVER, CLASS_SESSION, CLASS_SUBSCRIPTION,
 };
-use arcum_updater::{accept_release, backup_tree, restore_file, stage_file, SignedRelease};
+use arcum_updater::{
+    accept_release, backup_tree, restore_signed_release, stage_file, SignedRelease,
+};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
@@ -831,9 +833,20 @@ pub struct StageBody {
     signature_hex: String,
 }
 
-#[derive(Deserialize)]
-pub struct RestoreBody {
-    path: String,
+impl StageBody {
+    fn into_signed_release(self) -> Result<(String, SignedRelease), Reply> {
+        let payload = hex::decode(self.payload_hex).map_err(|_| bad("payload"))?;
+        let mut signature = [0u8; 64];
+        hex::decode_to_slice(self.signature_hex, &mut signature).map_err(|_| bad("signature"))?;
+        Ok((
+            self.path,
+            SignedRelease {
+                version: self.version,
+                payload,
+                signature,
+            },
+        ))
+    }
 }
 
 pub async fn create_invoice(
@@ -984,26 +997,11 @@ pub async fn stage_release(
         return authz(error);
     }
     let installed = state.installed.clone();
-    let path = body.path.clone();
-    let version = body.version.clone();
-    let payload_hex = body.payload_hex.clone();
-    let signature_hex = body.signature_hex.clone();
     let actor_id = actor.id;
     block(move || {
-        let payload = hex::decode(&payload_hex).map_err(|_| bad("payload"))?;
-        let signature_bytes = hex::decode(&signature_hex).map_err(|_| bad("signature"))?;
-        if signature_bytes.len() != 64 {
-            return Err(bad("signature"));
-        }
-        let mut signature = [0u8; 64];
-        signature.copy_from_slice(&signature_bytes);
-        let release = SignedRelease {
-            version: version.clone(),
-            payload: payload.clone(),
-            signature,
-        };
+        let (path, release) = body.into_signed_release()?;
         accept_release(&installed, &public, &release).map_err(|_| bad("release"))?;
-        let bytes = stage_file(&root, &path, &payload).map_err(|_| bad("path"))?;
+        let bytes = stage_file(&root, &path, &release.payload).map_err(|_| bad("path"))?;
         store
             .put(&audit_record(None, actor_id, "stage.file", &path))
             .map_err(store_status)?;
@@ -1020,12 +1018,16 @@ pub async fn stage_release(
 pub async fn restore_stage(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-    Json(body): Json<RestoreBody>,
+    Json(body): Json<StageBody>,
 ) -> Reply {
     if state.panel != Panel::Platform {
         return forbidden("panel.boundary");
     }
-    let (Some(store), Some(root)) = (state.store.clone(), state.files_root.clone()) else {
+    let (Some(store), Some(root), Some(public)) = (
+        state.store.clone(),
+        state.files_root.clone(),
+        state.release_public,
+    ) else {
         return unavailable();
     };
     let actor = match load_actor(&store, &headers).await {
@@ -1035,10 +1037,12 @@ pub async fn restore_stage(
     if let Err(error) = authorize(&actor, Panel::Platform, Uuid::nil(), true) {
         return authz(error);
     }
-    let path = body.path.clone();
+    let installed = state.installed.clone();
     let actor_id = actor.id;
     block(move || {
-        restore_file(&root, &path).map_err(|_| bad("path"))?;
+        let (path, release) = body.into_signed_release()?;
+        restore_signed_release(&root, &path, &installed, &public, &release)
+            .map_err(|_| bad("release"))?;
         store
             .put(&audit_record(None, actor_id, "stage.restore", &path))
             .map_err(store_status)?;

@@ -74,7 +74,7 @@ arcum-connector pty SERVER_ID PROGRAM [ARG...] -- TEXT
 
 `POST /v1/invoices` creates status `open`. `POST /v1/invoices/capture` returns 503 `provider` and does not change the row. `POST /v1/invoices/void` sets `void`. There is no paid status.
 
-`POST /v1/stages` checks the release signature, copies the current file to `name.arcum-prev`, and writes the payload. `process_replaced` is false. `POST /v1/stages/restore` copies the previous bytes back. The file and the audit row are not one commit. `/v1/upgrades` is still a journal: `applied` is false, and its rollback does not restore bytes.
+`POST /v1/stages` checks the release signature, copies the current file to `name.arcum-prev`, and writes the payload. `process_replaced` is false. `POST /v1/stages/restore` requires `path`, `version`, `payload_hex` and `signature_hex`. It restores the retained bytes only when they match the signed release at the configured installed version. The file and the audit row are not one commit. `/v1/upgrades` is still a journal: `applied` is false, and its rollback does not restore bytes.
 
 ## HTTP
 

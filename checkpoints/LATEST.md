@@ -373,3 +373,5 @@ passed against the canonical engine. The debug-profile laboratory archive and
 public verification key are in `/workspace/work/arcum-canonical-bundle.ttcPO8iB/`.
 Archive SHA-256 is `63c771f10331fb5ed90d5f9296b9e25fdc74645fe13e7ce128e0692310b8d7a5`.
 The optimized SentinelX candidate and cross-host qualification remain pending.
+
+Platform staged file restoration now verifies the signed previous payload and configured installed version before atomically restoring retained bytes.
