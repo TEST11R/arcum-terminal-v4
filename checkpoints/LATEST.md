@@ -341,3 +341,22 @@ binding before startup, and ran two loopback Bridge starts with clean shutdowns.
 `17aa58e19910526bc0ea79651ed443dc81b8424ccc3893a728466ac4b91afc80`.
 Canonical ANP cross-host PTY and filesystem checks remain gated. Fleet-scale
 and production lifecycle qualification remain pending.
+
+### Bulk folder transfer validation
+
+Terminal revision `ddab947b7b4f2a2c35dd3d979d11cc3f299a3443` preflights recursive folder-copy metadata
+before issuing destination mutations. The candidate refuses repeated names or
+continuations, unsupported entries, copying a folder into itself, and plans
+exceeding 4096 entries or 64 nested levels. The plan stores paths and kinds,
+not file payloads; each file still uses the existing guarded streaming route.
+Copy remains non-atomic once mutations start. Empty-file uploads now select
+the native upload path when its grant is available; zero-byte end-to-end
+publication remains to be verified.
+
+On srv22075, both edited JavaScript files passed Node syntax checks and the
+disposable Chromium transfer regression exited zero. The regression includes
+duplicate entries across directory pages with no destination mutations,
+normal recursive copy and cancellation between files. Evidence:
+`/data/arcum-lab/terminal-folder-bulk.ScAyH00i/test.log`.
+No live deployment, new native release, canonical ANP cross-host execution,
+recursive move or fleet qualification was performed.
