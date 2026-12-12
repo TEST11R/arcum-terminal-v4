@@ -4,6 +4,10 @@ use arcum_control::mcp_stdio::serve_stdio;
 use arcum_store::Directory;
 
 fn main() -> ExitCode {
+    if std::env::args_os().skip(1).eq([std::ffi::OsString::from("--version")]) {
+        println!("arcum-mcp {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     let Some(path) = env::var_os("ARCUM_SSDB_CONNECTION") else {
         eprintln!("ARCUM_SSDB_CONNECTION is required");
         return ExitCode::FAILURE;

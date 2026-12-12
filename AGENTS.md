@@ -77,8 +77,7 @@ For every public change, in the same commit:
 ## What this policy does not do
 
 It does not raise a completion score, close Ubuntu qualification, or mark
-a version production-ready. Laboratory line 0.1.0 stays 0.1.0 until a real
-release decision. ZNT stays deferred. A match is not a page. A finished
+a version production-ready. Product patch versions advance within V4.2; the Cargo workspace version, Terminal executable versions, signed product bundle and UI must agree. The 4.2.3 candidate is laboratory-only; do not promote without acceptance. ZNT stays deferred. A match is not a page. A finished
 SSDB column migration is not reversed in place.
 
 

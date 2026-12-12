@@ -3,6 +3,10 @@ use arcum_domain::Panel;
 
 #[tokio::main]
 async fn main() {
+    if std::env::args_os().skip(1).eq([std::ffi::OsString::from("--version")]) {
+        println!("arcum-operations {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     if let Some(path) = std::env::var_os("ARCUM_NATIVE_BRIDGE_CONFIG") {
         arcum_control::native_runtime::serve_native(std::path::Path::new(&path))
             .await

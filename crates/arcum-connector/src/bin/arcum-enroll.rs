@@ -454,6 +454,10 @@ fn run() -> io::Result<()> {
     }
 }
 fn main() -> std::process::ExitCode {
+    if std::env::args_os().skip(1).eq([std::ffi::OsString::from("--version")]) {
+        println!("arcum-enroll {}", env!("CARGO_PKG_VERSION"));
+        return std::process::ExitCode::SUCCESS;
+    }
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {

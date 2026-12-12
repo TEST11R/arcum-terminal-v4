@@ -9,6 +9,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import tomllib
 
 from install import (
     BINARIES, ENROLLMENT_BINARIES, PIN, install, lab_manifest, locked_parent, sync_directory,
@@ -38,8 +39,42 @@ def openssl(*args):
                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
 
 
-def pack(binary_dir, destination, signing_key, *, version=None, source_revision=None, include_enrollment=False):
+def product_identity(root):
+    root = Path(root).resolve(strict=True)
+    def git(*args):
+        return subprocess.check_output(
+            ['git', '-C', str(root), *args], text=True, timeout=30
+        ).strip()
+    if Path(git('rev-parse', '--show-toplevel')) != root:
+        raise ValueError('product source must be the Terminal checkout root')
+    if git('status', '--porcelain', '--untracked-files=normal'):
+        raise ValueError('product source checkout must be clean')
+    with (root / 'Cargo.toml').open('rb') as source:
+        version = tomllib.load(source)['workspace']['package']['version']
+    revision = git('rev-parse', 'HEAD')
+    validate_release(version, revision)
+    return version, revision
+
+
+def verify_product_binaries(directory, names, version):
+    for name in names:
+        if name == 'ssdb':
+            continue  # independent engine version
+        result = subprocess.run(
+            [str(directory / name), '--version'], check=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, timeout=10,
+        )
+        if result.stdout != f'{name} {version}\n'.encode() or result.stderr:
+            raise ValueError('product executable version mismatch: ' + name)
+
+
+def pack(binary_dir, destination, signing_key, *, version=None, source_revision=None, include_enrollment=False, product_root=None):
     """Trusted build inputs only; signing is not release qualification."""
+    if product_root is not None:
+        if version is not None or source_revision is not None:
+            raise ValueError("checked product pack derives version and source revision")
+        version, source_revision = product_identity(product_root)
     if include_enrollment or version is not None or source_revision is not None:
         validate_release(version, source_revision)
     binary_dir = Path(binary_dir).resolve(strict=True)
@@ -70,6 +105,10 @@ def pack(binary_dir, destination, signing_key, *, version=None, source_revision=
                     os.fchmod(out.fileno(), 0o700)
                     os.fsync(out.fileno())
                 files[name] = h.hexdigest()
+            if product_root is not None:
+                verify_product_binaries(staged, files, version)
+                if product_identity(product_root) != (version, source_revision):
+                    raise ValueError('product source changed during packing')
             manifest = {'format': 1, 'engine_revision': PIN, 'qualification': 'lab-only', 'files': files}
             if version is not None:
                 manifest.update(format=3 if include_enrollment else 2, version=version, source_revision=source_revision)
@@ -190,6 +229,7 @@ def main():
     a.add_argument('binary_dir'); a.add_argument('destination'); a.add_argument('signing_key')
     a.add_argument('--version'); a.add_argument('--source-revision')
     a.add_argument('--include-enrollment', action='store_true')
+    a.add_argument('--product', action='store_true', help='derive identity from clean Terminal checkout and verify staged executable versions')
     for name in ('stage', 'verify-stage'):
         a = sub.add_parser(name)
         a.add_argument('bundle'); a.add_argument('prefix'); a.add_argument('trusted_public_key')
@@ -204,7 +244,8 @@ def main():
         if args.command == 'pack':
             result = pack(args.binary_dir, args.destination, args.signing_key,
                           version=args.version, source_revision=args.source_revision,
-                          include_enrollment=args.include_enrollment)
+                          include_enrollment=args.include_enrollment,
+                          product_root=Path(__file__).resolve().parents[1] if args.product else None)
         elif args.command == 'stage':
             result = stage(args.bundle, args.prefix, args.trusted_public_key,
                                   expected_version=args.expect_version, expected_source_revision=args.expect_source_revision)

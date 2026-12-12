@@ -497,7 +497,7 @@ fn clear_session() -> Response {
 }
 async fn liveness() -> Response {
     (
-        [(header::CACHE_CONTROL, "no-store")],
+        [(header::CACHE_CONTROL, "no-store"), (header::HeaderName::from_static("x-arcum-version"), env!("CARGO_PKG_VERSION"))],
         "native-bridge process alive",
     )
         .into_response()

@@ -3,6 +3,10 @@ use arcum_domain::Panel;
 
 #[tokio::main]
 async fn main() {
+    if std::env::args_os().skip(1).eq([std::ffi::OsString::from("--version")]) {
+        println!("arcum-admin {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     if let Some(path) = std::env::var_os("ARCUM_NATIVE_ADMIN_CONFIG") {
         let args: Vec<_> = std::env::args_os().skip(1).collect();
         if args.len() == 2 && args[0] == "import-grant" {
@@ -26,7 +30,7 @@ async fn main() {
         bind,
         store: open_store(),
         platform_token: std::env::var("ARCUM_PLATFORM_TOKEN").ok(),
-        installed: std::env::var("ARCUM_INSTALLED").unwrap_or_else(|_| "0.1.0".into()),
+        installed: std::env::var("ARCUM_INSTALLED").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into()),
         ..AppState::bare(Panel::Platform)
     };
     if let Ok(root) = std::env::var("ARCUM_FILES_ROOT") {

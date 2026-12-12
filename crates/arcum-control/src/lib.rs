@@ -58,7 +58,7 @@ impl AppState {
             file_browser_write_enabled: false,
             file_browser_trash_enabled: false,
             release_public: None,
-            installed: "0.1.0".into(),
+            installed: env!("CARGO_PKG_VERSION").into(),
             demo_auth: None,
         }
     }
@@ -66,6 +66,7 @@ impl AppState {
 
 #[derive(Serialize)]
 struct Health {
+    product_version: &'static str,
     component: &'static str,
     panel: &'static str,
     database: &'static str,
@@ -185,6 +186,7 @@ pub fn router(state: AppState) -> Router {
 
 async fn health(State(state): State<Arc<AppState>>) -> Json<Health> {
     Json(Health {
+        product_version: env!("CARGO_PKG_VERSION"),
         component: "arcum-control",
         panel: match state.panel {
             Panel::Operations => "operations",

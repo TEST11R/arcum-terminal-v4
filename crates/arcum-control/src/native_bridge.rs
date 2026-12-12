@@ -460,7 +460,7 @@ async fn jobs(
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
     Ok(private(result))
 }
-fn asset(content_type: &'static str, body: &'static str) -> Response {
+fn asset(content_type: &'static str, body: impl IntoResponse) -> Response {
     ([(header::CONTENT_TYPE,content_type),
         (header::CACHE_CONTROL,"private, no-store"),
         (header::CONTENT_SECURITY_POLICY,"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"),
@@ -471,7 +471,7 @@ async fn bridge_page(auth: Option<Extension<VerifiedAccount>>) -> Result<Respons
     account(auth)?;
     Ok(asset(
         "text/html; charset=utf-8",
-        include_str!("native_bridge_assets/bridge.html"),
+        include_str!("native_bridge_assets/bridge.html").replace("{{PRODUCT_VERSION}}", env!("CARGO_PKG_VERSION")),
     ))
 }
 async fn bridge_script(auth: Option<Extension<VerifiedAccount>>) -> Result<Response, StatusCode> {

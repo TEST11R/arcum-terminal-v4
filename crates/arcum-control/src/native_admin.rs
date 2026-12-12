@@ -174,7 +174,7 @@ fn origin(headers: &HeaderMap, state: &Admin) -> bool {
 fn private<T: Serialize>(value: T) -> Response {
     ([(header::CACHE_CONTROL, "private, no-store")], Json(value)).into_response()
 }
-fn asset(mime: &'static str, body: &'static str) -> Response {
+fn asset(mime: &'static str, body: impl IntoResponse) -> Response {
     ([(header::CONTENT_TYPE,mime),(header::CACHE_CONTROL,"private, no-store"),
         (header::CONTENT_SECURITY_POLICY,"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"),
         (header::REFERRER_POLICY,"no-referrer"),(header::X_CONTENT_TYPE_OPTIONS,"nosniff")],body).into_response()
@@ -271,7 +271,7 @@ async fn signout(State(state): State<Arc<Admin>>, headers: HeaderMap) -> Respons
 async fn page() -> Response {
     asset(
         "text/html; charset=utf-8",
-        include_str!("native_admin_assets/admin.html"),
+        include_str!("native_admin_assets/admin.html").replace("{{PRODUCT_VERSION}}", env!("CARGO_PKG_VERSION")),
     )
 }
 async fn script() -> Response {
