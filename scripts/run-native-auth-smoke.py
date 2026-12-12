@@ -55,7 +55,10 @@ class Proxy(http.server.BaseHTTPRequestHandler):
             upstream.close()
 
 def post(path, body, bearer=None):
-    conn = http.client.HTTPConnection("127.0.0.1", backend_port, timeout=10)
+    # Fixture provisioning may make multiple paced durable writes. Keep the
+    # shorter HTTPS introspection deadline used by the Bridge test unchanged.
+    timeout = 35 if args.auth_ssdb_bin is not None else 10
+    conn = http.client.HTTPConnection("127.0.0.1", backend_port, timeout=timeout)
     try:
         headers = {"Content-Type": "application/json"}
         if bearer:
@@ -66,6 +69,8 @@ def post(path, body, bearer=None):
         if response.status != 200:
             raise RuntimeError(f"{path} returned HTTP {response.status}")
         return json.loads(data)
+    except TimeoutError as error:
+        raise RuntimeError(f"{path} exceeded the {timeout}s fixture setup deadline") from error
     finally:
         conn.close()
 
@@ -171,10 +176,16 @@ with auth_rack(), (lab / "authority.log").open("x") as logfile:
                           "code_challenge": challenge, "scope": "openid", "consent": True, "resource": [resource]}, service)
             return post("/v1/oauth/token", {"grant_type": "authorization_code", "client_id": client["client_id"],
                         "code": issued["code"], "redirect_uri": redirect, "code_verifier": verifier}, None)["access_token"]
-        access = mint(audience)
-        wrong = mint("https://another.example")
         revoked = mint(audience)
         post("/v1/oauth/revoke", {"token": revoked}, service)
+        if args.auth_ssdb_bin is not None:
+            # Mint the tokens exercised after restart with fresh operator
+            # authority. Durable provisioning can outlast a bootstrap token.
+            service = post("/v1/refresh", {
+                "refresh_token": operator["refresh_token"],
+            })["access_token"]
+        wrong = mint("https://another.example")
+        access = mint(audience)
         if args.auth_ssdb_bin is not None:
             stop(authority)
             authority = start_authority()

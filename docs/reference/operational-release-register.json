@@ -35,6 +35,15 @@
     "implementation_pending": "Canonical ANP Ready and application streams, cross-host execution and ZERO, disk-backed Console availability, direct transfers and recursive move recovery, wider platform modules, integrated signed upgrade and rollback.",
     "qualification_deferred": "Large-file performance, fleet scale and prolonged stability."
   },
+  "consolidated_component_smokes": {
+    "terminal_revision": "859ee28",
+    "auth_revision": "1ba68ef0ca6325aff5349c1c72f6e96f4e910823",
+    "auth_ssdb_revision": "9ea2d177fe7bde688ddfee88789c6555005ae4fd",
+    "auth_binary_sha256": "1f8ed39f2eb1b007f089d2cfe1a9657e2b08c9172b921c6d507cf0bb11d3679d",
+    "auth_ssdb_binary_sha256": "4796895e008f7feadad900fc2296295a8d66b841ee97c83053be934545867cae",
+    "evidence": "Pinned Auth and its SSDB engine compiled with locked dependencies. File-backed Auth plus native Terminal SSDB passed HTTPS bearer and browser session smoke, wrong audience and revoked credential denial, in 1.50 s after setup. On the same consolidated Terminal revision, native Console passed in 27.53 s and signed File Read passed in 16.84 s in isolated same-host fixtures.",
+    "durable_auth_blocker": "The durable Auth provisioning sequence timed out in OAuth token exchange even after refreshing the setup credential and allowing a 35-second setup request. The Bridge introspection deadline was unchanged. Durable Auth restart integration remains open."
+  },
   "deployment": {
     "bridge": "srv22073",
     "destination": "srv22075",
