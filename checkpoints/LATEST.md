@@ -309,3 +309,5 @@ Empty-folder removal passed focused Linux and Chromium checks. The filesystem re
 File Manager now coordinates recursive folder copy through unfiltered signed listing pages and the bounded Bridge relay. The disposable Chromium fixture verified nested copies across two pages, exact source and destination grants, progress completion and cancellation before the next operation. Deployed two-resource transfer, whole-folder restart recovery and cross-host verification remain queued.
 
 Inventory projects group and label memberships through the existing native visibility fence. Focused tests cover scoped exclusion of unrelated groups and hidden resource memberships, plus local browser filters.
+
+The signed development lab bundle can include the current enrollment executable with exact binary allowlisting and legacy format support. The focused bundle suite covers missing and tampered enrollment binaries.

@@ -583,3 +583,5 @@ File Manager can delete the current empty folder when it has a qualified Directo
 File Manager can copy a non-root folder to a different authorized Server resource. It walks signed source directory pages with DirectoryList and uses source FileRead and FileStat. The destination requires DirectoryCreate and FileUpload. Copies use the existing bounded Bridge relay and create-only publication. The browser shows completed folder and file counts and can stop after the current operation. Earlier successes remain at the destination on stop, conflict, or an unconfirmed response.
 
 The Inventory response includes visible collection memberships as collection IDs, kinds, names, and visible resource IDs. Ship grants can show groups assigned to visible resources. Group grants show only their exact granted group, and resource grants omit group metadata. Labels are limited to visible resources. Bridge filters this existing view locally.
+
+The signed laboratory packer supports optional format 3 with the exact prior binary set plus `arcum-enroll`. It requires version and source pins and verifies every staged binary. Staging remains inactive.

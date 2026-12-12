@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Include the enrollment executable in opt-in signed development bundles.
+
 - Filter visible Inventory by Ship groups and labels.
 
 - Add recursive File Manager folder copy over the bounded Bridge relay.
