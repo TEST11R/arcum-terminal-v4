@@ -317,3 +317,27 @@ The signed development lab bundle can include the current enrollment executable 
 The signed enrollment launcher passed argument and state-boundary tests. A verified format-3 stage ran arcum-enroll as the local unprivileged account and refused status without an enrollment receipt. Live signed launcher enrollment and service startup remain queued.
 
 The local build runner now supports a focused build-only mode and checks arcum-enroll alongside the six original executables. Shell syntax and a disposable runner fixture passed. A full fresh build through the revised runner remains pending.
+
+### Signed consolidated development release
+
+Terminal `5bd2cc7675bfd52a2a3b238b6b70e2c01dc0d934` and SSDB
+`c2715349e4b3fdcfb517e6e86fd7510bdac91742` built successfully in the
+`srv22075` laboratory with Rust 1.89.0 and locked offline dependencies.
+The signed format-3 release and inactive stage passed verification.
+
+Lab directory:
+`/data/arcum-lab/arcum-consolidation-8d4eb76.9ZVrzXQY/merged-5bd2cc7-tree`.
+The archive under `distribution/` is
+`arcum-terminal-enrollment-consolidated-dev-0.1.0.tar.gz`
+(SHA-256 `507d21f221cfc2c9a244a5dfca41d4d240f1f18eda927fc512175e465beb32ea`).
+The public verification key and `SHA256SUMS` are in the same directory.
+
+The native release smoke test exited zero. It rejected a mismatched source
+revision, provisioned fresh private SSDB state, refused a mismatched release
+binding before startup, and ran two loopback Bridge starts with clean shutdowns.
+`build.log` SHA-256:
+`73fe688d0a37e3cf549793a096f98a4c1b50fccd1b5653f524493bb31356a5ff`.
+`smoke.log` SHA-256:
+`17aa58e19910526bc0ea79651ed443dc81b8424ccc3893a728466ac4b91afc80`.
+Canonical ANP cross-host PTY and filesystem checks remain gated. Fleet-scale
+and production lifecycle qualification remain pending.
