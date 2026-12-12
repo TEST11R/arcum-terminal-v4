@@ -166,3 +166,5 @@ The signed Bridge launcher accepts either a private local session file or an `ar
 Use `bundle.py pack --include-enrollment --version VERSION --source-revision REV` with the existing positional arguments to produce a format-3 lab bundle with `arcum-enroll`. Use the format-3-aware stager and independent Ed25519 public key. Older bundles remain supported.
 
 Run a verified format-3 client under its unprivileged agent account with `python3 installers/native_enroll.py BUNDLE PREFIX TRUSTED_PUBLIC_KEY STATE enroll --origin HTTPS_ORIGIN`. Supply the token through standard input. The same launcher supports `status` and `observe` with the existing state directory.
+
+For a focused development build, pass `--build-only` after the laboratory directory and before any fetch or vendor option. This checks the pinned source and builds the engine and workspace executables, including arcum-enroll.

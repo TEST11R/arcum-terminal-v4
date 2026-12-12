@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add focused local builds with all seven development executables.
+
 - Launch the development enrollment client from a verified signed stage.
 
 - Include the enrollment executable in opt-in signed development bundles.

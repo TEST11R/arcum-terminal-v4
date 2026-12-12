@@ -373,6 +373,7 @@
       "fixture_tests_passed": 53,
       "release_ready": false,
       "signed_lab_bundle": {
+        "local_build_only": "scripts/build-local.sh V4 ENGINE LAB --build-only",
         "enrollment_format": "format 3 with --include-enrollment",
         "enrollment_launcher": "native_enroll.py BUNDLE PREFIX KEY STATE enroll|observe|status",
         "pack": "python3 installers/bundle.py pack BINARY_DIR DESTINATION SIGNING_KEY",

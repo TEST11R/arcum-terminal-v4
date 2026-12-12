@@ -313,3 +313,5 @@ Inventory projects group and label memberships through the existing native visib
 The signed development lab bundle can include the current enrollment executable with exact binary allowlisting and legacy format support. The focused bundle suite covers missing and tampered enrollment binaries.
 
 The signed enrollment launcher passed argument and state-boundary tests. A verified format-3 stage ran arcum-enroll as the local unprivileged account and refused status without an enrollment receipt. Live signed launcher enrollment and service startup remain queued.
+
+The local build runner now supports a focused build-only mode and checks arcum-enroll alongside the six original executables. Shell syntax and a disposable runner fixture passed. A full fresh build through the revised runner remains pending.

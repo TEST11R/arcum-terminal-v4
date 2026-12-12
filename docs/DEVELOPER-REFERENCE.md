@@ -587,3 +587,5 @@ The Inventory response includes visible collection memberships as collection IDs
 The signed laboratory packer supports optional format 3 with the exact prior binary set plus `arcum-enroll`. It requires version and source pins and verifies every staged binary. Staging remains inactive.
 
 The signed native enrollment launcher verifies the development prefix before starting arcum-enroll with a clean environment. Agent state must be separate from both the bundle and stage.
+
+The local build runner accepts `--build-only` for locked engine and Terminal builds with the documentation guard. It verifies all seven development executable paths.
