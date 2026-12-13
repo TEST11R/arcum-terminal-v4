@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Enable explicit single-command signed Bridge user service installation and restart on unexpected listener exit; bound engine stop during supervised shutdown.
+
 - Resume an interrupted streaming resource transfer with its previous transfer ID.
 
 - Require the signed previous release when restoring a staged binary.

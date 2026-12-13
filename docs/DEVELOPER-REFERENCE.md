@@ -604,3 +604,8 @@ All Terminal binaries report their Cargo workspace version on an exact standalon
 ### Recoverable folder move
 
 The existing File Manager can move a bounded tree between distinct resources using current DirectoryList, FileStat, FileRead, FileRemove, DirectoryRemove, DirectoryCreate and FileUpload grants. A tab-local recovery record retains source identities and exact native transfer IDs before writes. Confirmed file moves precede empty-directory cleanup. A resumed file uses its original stage and preflight identity; uncertain directory mutations are not replayed and need inspection. This is non-atomic and does not provide cross-host ANP transport or a durable server-side batch transaction. Native build and browser integration are pending.
+
+
+### Signed Bridge single-command user service activation
+
+The explicit `--enable-user-service` option on `bridge-install.sh install` provisions a fresh signed Bridge and requests activation of its dedicated user unit in the same interactive command. It refuses existing unit names and never replaces an existing installation. A failed or uncertain activation preserves state for operator reconciliation. Unexpected listener exit, including status zero, is a supervisor failure; engine shutdown is bounded within the unit stop budget. Existing foreground and prepare-only modes are unchanged. User service manager and external HTTPS remain prerequisites; production and remote execution are not qualified.

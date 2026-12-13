@@ -55,10 +55,10 @@ def verify_state_release(prefix, state):
         raise ValueError('native state belongs to a different signed release; no implicit migration')
 
 
-def run(binary, *args, capture=False):
+def run(binary, *args, capture=False, timeout=60):
     result = subprocess.run([str(binary), *map(str, args)], env=NATIVE_ENV,
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, check=True, timeout=60)
+                            stderr=subprocess.PIPE, check=True, timeout=timeout)
     if capture:
         if len(result.stdout) > 65536:
             raise ValueError("unexpected bootstrap output")
@@ -112,7 +112,7 @@ def engine_process(prefix, state, lock):
         finally:
             if child.poll() is None:
                 try:
-                    run(binary, "stop", engine)
+                    run(binary, "stop", engine, timeout=20)
                 except (OSError, subprocess.SubprocessError):
                     child.terminate()
                 try:
@@ -212,9 +212,7 @@ def managed(prefix, state, pacing_dir=None):
             try:
                 while True:
                     if bridge.poll() is not None:
-                        if bridge.returncode:
-                            raise RuntimeError("native Bridge listener exited")
-                        return
+                        raise RuntimeError("native Bridge listener exited unexpectedly")
                     if engine.poll() is not None:
                         raise RuntimeError("dedicated engine exited")
                     time.sleep(0.25)

@@ -40,3 +40,9 @@ Start using run or generate the user unit using service with NEW_BUNDLE and NEW_
 ### Native provider concurrency
 
 For a deployment that separately provisions signed file and terminal providers, the private Bridge configuration accepts independent `file_limits` and `terminal_limits` objects. Omission keeps four file operations and eight terminal sessions. For example, `"file_limits":{"total":20,"per_user":8,"per_resource":4}` permits twenty active file requests overall. Supply all three positive fields. File totals cannot exceed 64, and neither subordinate limit can exceed the total. A relay occupies one user slot and a slot on each participating resource through completion of the native worker. These settings grant no resource access and do not mount a provider.
+
+### One-command user service activation
+
+The explicit `--enable-user-service` option on `bridge-install.sh install` provisions a fresh signed Bridge and requests activation of its dedicated user unit in the same interactive command. It refuses existing unit names and never replaces an existing installation. A failed or uncertain activation preserves state for operator reconciliation. Unexpected listener exit, including status zero, is a supervisor failure; engine shutdown is bounded within the unit stop budget. Existing foreground and prepare-only modes are unchanged. User service manager and external HTTPS remain prerequisites; production and remote execution are not qualified.
+
+Append `--enable-user-service` to the fresh install command above. The local user manager must already be running; the option is incompatible with `--prepare-only`. A successful command reports service-manager acceptance, not HTTP or application readiness. No lingering or system-wide service is configured. If activation is uncertain, inspect `systemctl --user status arcum-bridge.service` and the private state before any retry. Do not repeat fresh installation over the existing root.

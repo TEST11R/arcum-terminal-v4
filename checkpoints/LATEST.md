@@ -379,3 +379,6 @@ The optimized SentinelX candidate and cross-host qualification remain pending.
 Bridge accepts a previous transfer ID when resuming a streaming resource copy or move. Resume requires an existing destination stage and current grants.
 
 Platform staged file restoration now verifies the signed previous payload and configured installed version before atomically restoring retained bytes.
+
+
+Bridge one-command service candidate: explicit `--enable-user-service` provisions a fresh signed Bridge and requests activation of its dedicated user unit in the same interactive command. Existing units and installations are refused. Unexpected listener exit is a supervisor failure; engine shutdown is bounded. Syntax verification only; native service activation not yet exercised for this change. Production status unchanged.

@@ -67,7 +67,10 @@ def main():
             a.add_argument("--origin", required=True)
             a.add_argument("--bind", default="127.0.0.1:8080")
             a.add_argument("--catalog", type=Path)
-            a.add_argument("--prepare-only", action="store_true")
+            mode = a.add_mutually_exclusive_group()
+            mode.add_argument("--prepare-only", action="store_true")
+            mode.add_argument("--enable-user-service", action="store_true",
+                              help="Install and start the dedicated user service in one command")
     args = p.parse_args()
     try:
         if os.uname().sysname != "Linux" or os.uname().machine != "x86_64" or os.geteuid() == 0:
@@ -82,6 +85,9 @@ def main():
             verify_bundle(args.bundle, args.key, **pins)
             if args.catalog:
                 private_read(args.catalog)
+            if args.enable_user_service:
+                from bridge_service import preflight_activation
+                preflight_activation(args.root, args.bundle, args.key)
             root = fresh_root(args.root)
             prefix = native_lab.verify_prefix(args.bundle, root / "prefix", args.key, **pins)
             catalog = args.catalog
@@ -99,8 +105,16 @@ def main():
             if args.prepare_only:
                 print("Prepared only; no service started or login credential issued.", flush=True)
                 return 0
+            if args.enable_user_service:
+                from bridge_service import activate, publish
+                native_lab.verify_state_release(prefix, state)
+                unit = publish(root, args.bundle, args.key, args.version, args.revision)
+                activate(unit)
+                print("Bridge user service start accepted; /health is liveness only.", flush=True)
             print("Initial short-lived account token:",
                   issue(state / "auth" / "sessions.json", ship, master, 900), flush=True)
+            if args.enable_user_service:
+                return 0
         else:
             root = existing_root(args.root)
             from bridge_switch import slot, switch
