@@ -623,9 +623,11 @@ impl ShipRuntimeRegistry {
         let all: Vec<_> = resources.iter().map(|r| r.value.record.clone()).collect();
         let org = self.0.organization(snap, ctx, &all)?;
         if let Target::Group { id, revision } = grant.target {
-            if !org.collections().iter().any(|g| {
-                g.id == id && g.kind == CollectionKind::Group && g.revision == revision
-            }) {
+            if !org
+                .collections()
+                .iter()
+                .any(|g| g.id == id && g.kind == CollectionKind::Group && g.revision == revision)
+            {
                 return Err(StoreError::Denied);
             }
         }
@@ -636,13 +638,11 @@ impl ShipRuntimeRegistry {
             .filter(|r| match grant.target {
                 Target::Ship => true,
                 Target::Resource(id) => r.id == id,
-                Target::Group { id, .. } => {
-                    org.assignments().iter().any(|a| {
-                        a.kind == CollectionKind::Group
-                            && a.collection_id == id
-                            && a.resource_id == r.id
-                    })
-                },
+                Target::Group { id, .. } => org.assignments().iter().any(|a| {
+                    a.kind == CollectionKind::Group
+                        && a.collection_id == id
+                        && a.resource_id == r.id
+                }),
             })
             .collect();
         visible.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
@@ -748,7 +748,7 @@ impl ShipRuntimeRegistry {
     ) -> Result<ResolvedRead, StoreError> {
         let started_at = resolution_started(query)?;
         let snap = self.reader().snapshot(self.reader().scope)?;
-        self.resolve_operation_at(&snap, ctx, catalog, query, started_at)
+        self.resolve_operation_at(&snap, ctx, catalog, query, started_at, None)
     }
 
     /// Check member visibility and resolve the current terminal operation
@@ -766,7 +766,7 @@ impl ShipRuntimeRegistry {
         let started_at = resolution_started(query)?;
         let snap = self.reader().snapshot(self.reader().scope)?;
         let context = snap.domain.select(user).map_err(|_| StoreError::Denied)?;
-        let workspace = self.workspace_at(
+        let (workspace, rows) = self.workspace_rows(
             &snap,
             &context,
             catalog,
@@ -774,7 +774,8 @@ impl ShipRuntimeRegistry {
             query.resource,
             query.now,
         )?;
-        let resolved = self.resolve_operation_at(&snap, &context, catalog, query, started_at)?;
+        let resolved =
+            self.resolve_operation_at(&snap, &context, catalog, query, started_at, Some(rows))?;
         Ok((context, workspace, resolved))
     }
 
@@ -785,22 +786,27 @@ impl ShipRuntimeRegistry {
         catalog: &Catalog<'_>,
         query: &ReadQuery<'_>,
         started_at: u64,
+        rows: Option<super::workspace::OperationRows>,
     ) -> Result<ResolvedRead, StoreError> {
         let scope = self.reader().scope;
         snap.domain
             .revalidate(ctx)
             .map_err(|_| StoreError::Denied)?;
-        let resources = self.resources(snap, catalog)?;
+        let (resources, checked) = match rows {
+            Some(rows) => (rows.resources, Some((rows.binding, rows.generation))),
+            None => (self.resources(snap, catalog)?, None),
+        };
         let r = resources
             .iter()
             .find(|r| r.value.record.id == query.resource)
             .ok_or(StoreError::Missing)?
             .value
             .clone();
-        let b = self
-            .binding(snap, query.resource)?
-            .ok_or(StoreError::Denied)?
-            .value;
+        let b = match &checked {
+            Some((binding, _)) => binding.clone(),
+            None => self.binding(snap, query.resource)?.map(|row| row.value),
+        }
+        .ok_or(StoreError::Denied)?;
         if !r.active
             || !b.active
             || b.resource_revision != r.record.revision
@@ -831,9 +837,12 @@ impl ShipRuntimeRegistry {
         {
             return Err(StoreError::Denied);
         }
-        let g = super::enrollment::ShipEnrollmentStore(self.reader().clone())
-            .active_generation(snap, query.resource)?
-            .ok_or(StoreError::Denied)?;
+        let g = match checked {
+            Some((_, generation)) => generation,
+            None => super::enrollment::ShipEnrollmentStore(self.reader().clone())
+                .active_generation(snap, query.resource)?,
+        }
+        .ok_or(StoreError::Denied)?;
         let o = query.observation;
         if g.connector != b.connector
             || g.generation != b.generation

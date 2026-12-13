@@ -8,7 +8,7 @@ use crate::{
 };
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
-    os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -213,6 +213,7 @@ pub(super) fn admit(path: &Path) -> Result<(), StoreError> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
     use super::*;
 
     fn private_dir() -> PathBuf {

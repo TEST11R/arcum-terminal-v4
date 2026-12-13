@@ -5,6 +5,12 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-V423-CONSOLE-ROWS",
+      "work": "Resolve worker proof refusal under concurrent disk-backed Console exchange and repeat authorization, cancellation and revocation checks.",
+      "development": "de42fe7 plus snapshot row reuse. Locked live workspace built. Native attested PTY and four pacing tests passed. HTTP fixture failed at exchange with 503 and worker proof rejection.",
+      "status": "pending"
+    },
+    {
       "id": "T4-RESOURCE-TRANSFER-RESUME",
       "work": "Exercise interrupted native resource copy and move across destination restarts, including a missing stage and changed source",
       "development": "Disposable Chromium confirmed explicit resume with the previous transfer ID and current selected grants",

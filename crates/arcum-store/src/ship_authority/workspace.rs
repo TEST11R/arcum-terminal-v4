@@ -63,6 +63,13 @@ fn cap(t: &ReadTool) -> Capability {
         ReadKind::FileRead | ReadKind::FileStat | ReadKind::DirectoryList => Capability::FilesRead,
     }
 }
+/// Consumed within one resolution only. Never reused across snapshots.
+pub(super) struct OperationRows {
+    pub resources: Vec<super::access::Stored<super::runtime_registry::Resource>>,
+    pub binding: Option<super::runtime_registry::RuntimeBinding>,
+    pub generation: Option<arcum_domain::enrollment::Generation>,
+}
+
 impl ShipRuntimeRegistry {
     /// One selected resource only; visibility requires an exact current
     /// InventoryRead grant. Discovery uses the same native fence as the
@@ -117,6 +124,19 @@ impl ShipRuntimeRegistry {
         id: Uuid,
         now: u64,
     ) -> Result<Workspace, StoreError> {
+        self.workspace_rows(snap, ctx, catalog, visibility, id, now)
+            .map(|(w, _)| w)
+    }
+
+    pub(super) fn workspace_rows(
+        &self,
+        snap: &super::Snapshot,
+        ctx: &ShipContext,
+        catalog: &Catalog<'_>,
+        visibility: Uuid,
+        id: Uuid,
+        now: u64,
+    ) -> Result<(Workspace, OperationRows), StoreError> {
         // The inspector does not publish relationships. Reuse one resource and
         // organization snapshot instead of expanding the whole Inventory graph
         // and then reading the same protected records again.
@@ -281,19 +301,26 @@ impl ShipRuntimeRegistry {
         tools.sort_by_key(|t| t.id);
         let server = self.server_view(snap, &resource, binding.as_ref(), generation.as_ref())?;
         self.rows().recheck(snap)?;
-        Ok(Workspace {
-            resource,
-            fence,
-            origin: if rental { "rental" } else { "brought_in" },
-            mode: match mode {
-                Some(Mode::Ready) => "ready",
-                Some(Mode::Locked) => "locked",
-                Some(Mode::Maintenance) => "maintenance",
-                None => "uninitialized",
+        Ok((
+            Workspace {
+                resource,
+                fence,
+                origin: if rental { "rental" } else { "brought_in" },
+                mode: match mode {
+                    Some(Mode::Ready) => "ready",
+                    Some(Mode::Locked) => "locked",
+                    Some(Mode::Maintenance) => "maintenance",
+                    None => "uninitialized",
+                },
+                tools,
+                visibility_expires,
+                server,
             },
-            tools,
-            visibility_expires,
-            server,
-        })
+            OperationRows {
+                resources,
+                binding,
+                generation,
+            },
+        ))
     }
 }
