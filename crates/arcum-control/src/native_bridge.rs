@@ -969,6 +969,7 @@ async fn copy_file(
 
 fn relay_chunks(
     size: u64,
+    staged: u64,
     chunk_bytes: u32,
     mut read: impl FnMut(u64, u32) -> Result<Vec<u8>, StatusCode>,
     mut append: impl FnMut(u64, Vec<u8>) -> Result<(), StatusCode>,
@@ -976,16 +977,25 @@ fn relay_chunks(
     if !(1..=MAX_UPLOAD_CHUNK).contains(&chunk_bytes) {
         return Err(StatusCode::BAD_REQUEST);
     }
+    if staged > size {
+        return Err(StatusCode::CONFLICT);
+    }
     let mut digest = operation_hasher();
     let mut offset = 0;
     while offset < size {
-        let length = (size - offset).min(u64::from(chunk_bytes)) as u32;
+        // Rehash the entire pinned source, but do not retransmit a staged
+        // prefix. Split at the exact recovery offset even if chunk size changed.
+        // Publish independently hashes the whole stage before rename.
+        let end = if offset < staged { staged } else { size };
+        let length = (end - offset).min(u64::from(chunk_bytes)) as u32;
         let bytes = read(offset, length)?;
         if bytes.len() != length as usize {
             return Err(StatusCode::CONFLICT);
         }
         digest.update(&bytes);
-        append(offset, bytes)?;
+        if offset >= staged {
+            append(offset, bytes)?;
+        }
         offset += u64::from(length);
     }
     Ok(digest.finalize().into())
@@ -1121,6 +1131,7 @@ async fn transfer_file_stream(
         }
         let digest = relay_chunks(
             snapshot.size_bytes,
+            stage_progress.received,
             chunk_bytes,
             |offset, length| {
                 run_current(
@@ -1211,11 +1222,51 @@ async fn transfer_file_stream(
 
 #[cfg(test)]
 #[test]
+fn file_relay_resumes_without_resending_staged_bytes() {
+    let source = b"verified contents";
+    for staged in [0, 1, 4, 7, source.len()] {
+        let mut destination = source[..staged].to_vec();
+        let digest = relay_chunks(
+            source.len() as u64,
+            staged as u64,
+            4,
+            |offset, length| {
+                let start = offset as usize;
+                Ok(source[start..start + length as usize].to_vec())
+            },
+            |offset, bytes| {
+                assert_eq!(offset as usize, destination.len());
+                assert!(!bytes.is_empty() && bytes.len() <= 4);
+                destination.extend(bytes);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(destination, source);
+        assert_eq!(digest, operation_digest(source));
+        if staged > 0 {
+            destination[0] ^= 1;
+            assert_ne!(digest, operation_digest(&destination));
+        }
+    }
+    assert_eq!(
+        relay_chunks(1, 2, 4, |_, _| unreachable!(), |_, _| unreachable!()),
+        Err(StatusCode::CONFLICT)
+    );
+    assert_eq!(
+        relay_chunks(0, 0, 4, |_, _| unreachable!(), |_, _| unreachable!()).unwrap(),
+        operation_digest(&[])
+    );
+}
+
+#[cfg(test)]
+#[test]
 fn file_relay_hashes_each_bounded_range_before_publication() {
     let bytes = vec![0x9c; MAX_UPLOAD_CHUNK as usize + 13];
     let mut received = Vec::new();
     let digest = relay_chunks(
         bytes.len() as u64,
+        0,
         MAX_UPLOAD_CHUNK,
         |offset, length| Ok(bytes[offset as usize..offset as usize + length as usize].to_vec()),
         |offset, chunk| {
@@ -1231,6 +1282,7 @@ fn file_relay_hashes_each_bounded_range_before_publication() {
     assert_eq!(
         relay_chunks(
             2,
+            0,
             MAX_FILE_CREATE,
             |_, _| Ok(vec![0]),
             |_, _| panic!("short source range must not be staged")

@@ -5,15 +5,21 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-V423-AUTH-WORKER",
+      "work": "Verify separate-host worker placement, live destination authorization and persistent Auth restart with the signed deployment.",
+      "development": "Auth 2beb6c9 and Terminal 6ab9b30 passed native Auth restart, HTTPS browser and bearer admission, revoked credential, wrong audience and origin refusals on separate optimized c793691 racks. Mini Horizon 4c8e0c0 passed 47 SDK and scheduler tests locally. ANP stream review and ZERO remain open.",
+      "status": "pending"
+    },
+    {
       "id": "T4-V423-CONSOLE-ROWS",
       "work": "Resolve worker proof refusal under concurrent disk-backed Console exchange and repeat authorization, cancellation and revocation checks.",
-      "development": "de42fe7 plus snapshot row reuse. Locked live workspace built. Native attested PTY and four pacing tests passed. HTTP fixture failed at exchange with 503 and worker proof rejection.",
+      "development": "6ab9b30 locked live build, native PTY and four pacing tests passed. Debug SSDB failed HTTP exchange with engine refusal. Optimized c793691 passed native_terminal_http_flow in 30.30s with no deadline or gate changes. Same host only.",
       "status": "pending"
     },
     {
       "id": "T4-RESOURCE-TRANSFER-RESUME",
       "work": "Exercise interrupted native resource copy and move across destination restarts, including a missing stage and changed source",
-      "development": "Disposable Chromium confirmed explicit resume with the previous transfer ID and current selected grants",
+      "development": "Disposable Chromium confirmed explicit resume with the previous transfer ID and current selected grants. Two bounded relay tests and the connector stage reopen and digest test passed. Resume hashes the full source and sends only the suffix.",
       "status": "pending"
     },
     {
