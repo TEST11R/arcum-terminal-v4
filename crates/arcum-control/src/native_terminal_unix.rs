@@ -182,6 +182,18 @@ impl TerminalTransport for DeferredTerminal {
         self.io_deadline = Some((n + Duration::from_secs(5)).min(end));
         Ok(())
     }
+    fn peek_output(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let socket = self.connected.as_ref().ok_or(io::ErrorKind::NotConnected)?;
+        match rustix::net::recv(
+            socket,
+            buffer,
+            rustix::net::RecvFlags::PEEK | rustix::net::RecvFlags::DONTWAIT,
+        ) {
+            Ok((bytes, _)) => Ok(bytes),
+            Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => Ok(0),
+            Err(e) => Err(e.into()),
+        }
+    }
     fn output_ready(&mut self) -> io::Result<bool> {
         if self.deadline.is_none_or(|d| Instant::now() >= d) {
             self.connected.take();

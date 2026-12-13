@@ -35,6 +35,10 @@ pub trait TerminalRuntime: Send + Sync {
 pub trait TerminalTransport: Read + Write + Send {
     fn begin_frame(&mut self) -> io::Result<()>;
     fn output_ready(&mut self) -> io::Result<bool>;
+    /// Optional nonblocking peek, never consume or wait for more output.
+    fn peek_output(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+        Ok(0)
+    }
 }
 pub struct TerminalChannel {
     pub observation: HostObservation,
@@ -288,10 +292,25 @@ impl Session {
             c.stream
                 .begin_frame()
                 .map_err(|_| DeliveryError::Transport)?;
-            let frame = self
+            let mut frame = self
                 .rx
                 .read(&mut c.stream)
                 .map_err(|_| DeliveryError::Transport)?;
+            if let Frame::Output(bytes) = &mut frame {
+                use arcum_domain::terminal_wire::{HEADER, MAX_OUTPUT};
+                let left = MAX_OUTPUT - bytes.len();
+                if left != 0 && !self.cancelled.load(Ordering::Acquire) {
+                    let mut buffer = [0u8; MAX_OUTPUT + HEADER];
+                    let count = c
+                        .stream
+                        .peek_output(&mut buffer[..left + HEADER])
+                        .map_err(|_| DeliveryError::Transport)?;
+                    let ready = buffer.get(..count).ok_or(DeliveryError::Transport)?;
+                    self.rx
+                        .append_ready_output(&mut c.stream, ready, bytes)
+                        .map_err(|_| DeliveryError::Transport)?;
+                }
+            }
             self.current(registry, catalog, user, account_expires)
                 .inspect_err(|_| {
                     eprintln!("native console exchange output authorization refused")

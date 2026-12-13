@@ -40,7 +40,7 @@
     {
       "id": "T4-V423-CONSOLE-ROWS",
       "work": "Resolve worker proof refusal under concurrent disk-backed Console exchange and repeat authorization, cancellation and revocation checks.",
-      "development": "6ab9b30 locked live build, native PTY and four pacing tests passed. Debug SSDB failed HTTP exchange with engine refusal. Optimized c793691 passed native_terminal_http_flow in 30.30s with no deadline or gate changes. Same host only.",
+      "development": "6ab9b30 locked live build, native PTY and four pacing tests passed. Debug SSDB failed HTTP exchange with engine refusal. Optimized c793691 passed native_terminal_http_flow in 30.30s with no deadline or gate changes. Same host only. Live binaries compiled with bounded Console output aggregation. Partial frames, close ordering, output cap and replay check passed locally. Concurrent disk-backed authorization remains pending.",
       "status": "pending"
     },
     {

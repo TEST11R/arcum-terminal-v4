@@ -120,6 +120,43 @@ impl Codec {
         self.ended = matches!(frame, Frame::Close | Frame::Closed);
         Ok(())
     }
+    /// Read a single bounded response from a non-consuming snapshot of
+    /// additional bytes. Only whole output frames may join the response.
+    /// The real stream remains authoritative for nonce, sequence and payload.
+    pub fn append_ready_output(
+        &mut self,
+        stream: &mut impl Read,
+        mut snapshot: &[u8],
+        output: &mut Vec<u8>,
+    ) -> io::Result<()> {
+        if self.direction != Direction::ToBridge
+            || self.writing != Some(false)
+            || self.ended
+            || output.is_empty()
+            || output.len() > MAX_OUTPUT
+        {
+            return Err(invalid());
+        }
+        for _ in 1..16 {
+            if snapshot.len() < HEADER || snapshot[28] != 4 {
+                break;
+            }
+            let len = u32::from_be_bytes(snapshot[29..HEADER].try_into().unwrap()) as usize;
+            if len == 0 || len > MAX_OUTPUT - output.len() || snapshot.len() < HEADER + len {
+                break;
+            }
+            match self.read(stream)? {
+                Frame::Output(bytes) if bytes.len() == len => output.extend_from_slice(&bytes),
+                _ => {
+                    self.ended = true;
+                    return Err(invalid());
+                }
+            }
+            snapshot = &snapshot[HEADER + len..];
+        }
+        Ok(())
+    }
+
     pub fn read(&mut self, stream: &mut impl Read) -> io::Result<Frame> {
         let seq = self.begin(false)?;
         let mut h = [0; HEADER];
@@ -245,6 +282,46 @@ mod tests {
     use super::*;
     use std::io::Cursor;
     const NONCE: [u8; 16] = [7; 16];
+
+    #[test]
+    fn ready_output_keeps_partial_close_and_oversized_frames_queued() {
+        let codec = || Codec::new(Direction::ToBridge, [1; 16]).unwrap();
+        let mut tx = codec();
+        let mut wire = Vec::new();
+        for bytes in [vec![1], vec![2], vec![3], vec![4; MAX_OUTPUT]] {
+            tx.write(&mut wire, &Frame::Output(bytes)).unwrap();
+        }
+        tx.write(&mut wire, &Frame::Closed).unwrap();
+        let mut rx = codec();
+        let mut stream = wire.as_slice();
+        let Frame::Output(mut bytes) = rx.read(&mut stream).unwrap() else {
+            panic!()
+        };
+        let snapshot = &stream[..2 * HEADER + 1];
+        rx.append_ready_output(&mut stream, snapshot, &mut bytes)
+            .unwrap();
+        assert_eq!(bytes, [1, 2]);
+        let snapshot = stream;
+        rx.append_ready_output(&mut stream, snapshot, &mut bytes)
+            .unwrap();
+        assert_eq!(bytes, [1, 2, 3]);
+        assert_eq!(
+            rx.read(&mut stream).unwrap(),
+            Frame::Output(vec![4; MAX_OUTPUT])
+        );
+        let snapshot = stream;
+        rx.append_ready_output(&mut stream, snapshot, &mut bytes)
+            .unwrap();
+        assert_eq!(rx.read(&mut stream).unwrap(), Frame::Closed);
+
+        let mut rx = codec();
+        let mut replay = wire.as_slice();
+        rx.read(&mut replay).unwrap();
+        assert!(rx
+            .append_ready_output(&mut wire.as_slice(), &wire, &mut bytes)
+            .is_err());
+        assert!(rx.ended());
+    }
 
     #[test]
     fn browser_golden_frame() {
