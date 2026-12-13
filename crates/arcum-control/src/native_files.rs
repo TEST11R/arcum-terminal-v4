@@ -301,7 +301,7 @@ pub mod unix_runtime {
                     || keys[0] == keys[1]
                     || keys[0] == keys[2]
                     || keys[1] == keys[2]
-                    || routes.len() >= 64
+                    || routes.len() >= crate::native_peer_channel::MAX_PINNED_ROUTES
                     || routes.insert(p.resource.id, p).is_some()
                 {
                     return Err(DeliveryError::Transport);

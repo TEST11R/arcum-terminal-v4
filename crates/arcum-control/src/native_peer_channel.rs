@@ -17,6 +17,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) const MAX_PINNED_ROUTES: usize = 1024;
+
 /// Trusted deployment input. A connector route never accepts a URL or a socket
 /// path supplied by the authenticated Bridge account. Signed dispatch and
 /// receipt checks remain mandatory after transport authentication.

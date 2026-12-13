@@ -60,7 +60,12 @@ struct Config {
     commercial: Option<CommercialConfig>,
     observation_master: Option<Uuid>,
     #[serde(default)]
-    terminal_limits: crate::native_bridge::TerminalLimits,
+    terminal_limits: crate::native_bridge::OperationLimits,
+    #[serde(
+        default = "crate::native_bridge::default_file_limits",
+        deserialize_with = "crate::native_bridge::read_file_limits"
+    )]
+    file_limits: crate::native_bridge::OperationLimits,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -497,7 +502,13 @@ fn clear_session() -> Response {
 }
 async fn liveness() -> Response {
     (
-        [(header::CACHE_CONTROL, "no-store"), (header::HeaderName::from_static("x-arcum-version"), env!("CARGO_PKG_VERSION"))],
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (
+                header::HeaderName::from_static("x-arcum-version"),
+                env!("CARGO_PKG_VERSION"),
+            ),
+        ],
         "native-bridge process alive",
     )
         .into_response()
@@ -540,6 +551,7 @@ async fn serve_native_inner(
         || cfg.tools.len() > 256
         || cfg.issuers.len() > 32
         || !cfg.terminal_limits.valid()
+        || !cfg.file_limits.valid_file()
     {
         return Err(bad());
     }
@@ -670,7 +682,9 @@ async fn serve_native_inner(
         None => bridge,
     };
     let bridge = match file_runtime {
-        Some(runtime) => bridge.with_file_runtime(runtime, install_origin.clone())?,
+        Some(runtime) => {
+            bridge.with_file_runtime_limits(runtime, install_origin.clone(), cfg.file_limits)?
+        }
         None => bridge,
     };
     let bridge = match terminal_runtime {

@@ -62,7 +62,7 @@ impl ScopedUnixTerminalRuntime {
                 || p.issuer_key == p.dispatch_key
                 || r.worker_key == p.issuer_key
                 || r.worker_key == p.dispatch_key
-                || map.len() >= 64
+                || map.len() >= crate::native_peer_channel::MAX_PINNED_ROUTES
                 || map.insert(p.resource.id, r).is_some()
             {
                 return Err(DeliveryError::Transport);

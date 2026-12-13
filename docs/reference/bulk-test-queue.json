@@ -14,6 +14,12 @@
       ]
     },
     {
+      "id": "T4-V423-PROVIDER-LIMITS",
+      "work": "Exercise configured file limits and terminal quotas with real enrolled providers, cancellation and mixed traffic during fleet qualification.",
+      "development": "Atomic two-resource admission and quota cleanup passed locally. Route capacity changed without activating providers.",
+      "status": "pending"
+    },
+    {
       "id": "T4-V423-FOLDER-MOVE-RECOVERY",
       "work": "Compile native source-identity fence and run actual Chromium/native folder move, stage resume, changed source rejection, nonempty cleanup denial, and restart recovery across enrolled resources.",
       "development": "Exact candidate asset parsed and pure journal engine fixtures passed in V8 with a test-only TextEncoder shim for ASCII paths. Native Rust and full browser integration pending; build host SSH unavailable.",

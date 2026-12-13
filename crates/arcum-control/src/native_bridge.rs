@@ -75,10 +75,34 @@ pub struct BridgeCatalog {
 struct FileAccess {
     runtime: arcum_infra::Compatibility<Arc<dyn crate::native_files::FileRuntime>>,
     origin: String,
-    slots: Arc<tokio::sync::Semaphore>,
+    quota: Arc<OperationQuota>,
 }
 
-const FILE_OPERATION_SLOTS: usize = 4;
+pub(crate) fn read_file_limits<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<OperationLimits, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct FileLimits {
+        total: usize,
+        per_user: usize,
+        per_resource: usize,
+    }
+    let limits = FileLimits::deserialize(input)?;
+    Ok(OperationLimits {
+        total: limits.total,
+        per_user: limits.per_user,
+        per_resource: limits.per_resource,
+    })
+}
+
+pub(crate) fn default_file_limits() -> OperationLimits {
+    OperationLimits {
+        total: 4,
+        per_user: 4,
+        per_resource: 4,
+    }
+}
 
 pub struct NativeBridge {
     registry: ShipRuntimeRegistry,
@@ -126,11 +150,20 @@ impl NativeBridge {
     /// Mount only a separately provisioned FileRuntime at this listener's
     /// configured HTTPS origin. Enrollment issuance is separate authority.
     pub fn with_file_runtime(
-        mut self,
+        self,
         runtime: Arc<dyn crate::native_files::FileRuntime>,
         origin: String,
     ) -> std::io::Result<Self> {
-        if !crate::native_runtime::valid_origin(&origin) {
+        self.with_file_runtime_limits(runtime, origin, default_file_limits())
+    }
+
+    pub(crate) fn with_file_runtime_limits(
+        mut self,
+        runtime: Arc<dyn crate::native_files::FileRuntime>,
+        origin: String,
+        limits: OperationLimits,
+    ) -> std::io::Result<Self> {
+        if !limits.valid_file() || !crate::native_runtime::valid_origin(&origin) {
             return Err(std::io::ErrorKind::InvalidInput.into());
         }
         let runtime = arcum_infra::Compatibility::select(
@@ -142,7 +175,10 @@ impl NativeBridge {
         self.files = Some(FileAccess {
             runtime,
             origin,
-            slots: Arc::new(tokio::sync::Semaphore::new(FILE_OPERATION_SLOTS)),
+            quota: Arc::new(OperationQuota {
+                limits,
+                counts: Default::default(),
+            }),
         });
         Ok(self)
     }
@@ -151,14 +187,14 @@ impl NativeBridge {
         runtime: Arc<dyn crate::native_terminal::TerminalRuntime>,
         origin: String,
     ) -> std::io::Result<Self> {
-        self.with_terminal_runtime_limits(runtime, origin, TerminalLimits::default())
+        self.with_terminal_runtime_limits(runtime, origin, OperationLimits::default())
     }
 
     pub(crate) fn with_terminal_runtime_limits(
         mut self,
         runtime: Arc<dyn crate::native_terminal::TerminalRuntime>,
         origin: String,
-        limits: TerminalLimits,
+        limits: OperationLimits,
     ) -> std::io::Result<Self> {
         if !crate::native_runtime::valid_origin(&origin) || !limits.valid() {
             return Err(std::io::ErrorKind::InvalidInput.into());
@@ -166,7 +202,7 @@ impl NativeBridge {
         self.terminals = Some(Arc::new(TerminalAccess {
             runtime,
             origin,
-            quota: Arc::new(TerminalQuota {
+            quota: Arc::new(OperationQuota {
                 limits,
                 counts: Default::default(),
             }),
@@ -471,7 +507,8 @@ async fn bridge_page(auth: Option<Extension<VerifiedAccount>>) -> Result<Respons
     account(auth)?;
     Ok(asset(
         "text/html; charset=utf-8",
-        include_str!("native_bridge_assets/bridge.html").replace("{{PRODUCT_VERSION}}", env!("CARGO_PKG_VERSION")),
+        include_str!("native_bridge_assets/bridge.html")
+            .replace("{{PRODUCT_VERSION}}", env!("CARGO_PKG_VERSION")),
     ))
 }
 async fn bridge_script(auth: Option<Extension<VerifiedAccount>>) -> Result<Response, StatusCode> {
@@ -842,7 +879,10 @@ fn run_file(
 fn admit_file_worker(
     bridge: &NativeBridge,
     headers: &HeaderMap,
-) -> Result<tokio::sync::OwnedSemaphorePermit, StatusCode> {
+    user: Uuid,
+    resource: Uuid,
+    destination: Option<Uuid>,
+) -> Result<OperationSlot, StatusCode> {
     let mount = bridge
         .files
         .as_ref()
@@ -850,9 +890,10 @@ fn admit_file_worker(
     if !same_file_origin(headers, &mount.origin) {
         return Err(StatusCode::FORBIDDEN);
     }
-    Arc::clone(&mount.slots)
-        .try_acquire_owned()
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+    mount
+        .quota
+        .try_reserve_pair(user, resource, destination)
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)
 }
 
 async fn files(
@@ -862,7 +903,7 @@ async fn files(
     Json(request): Json<FileBody>,
 ) -> Result<Response, StatusCode> {
     let account = account(auth)?;
-    let permit = admit_file_worker(&bridge, &headers)?;
+    let permit = admit_file_worker(&bridge, &headers, account.user, request.resource, None)?;
     let completed = tokio::task::spawn_blocking(move || {
         // Keep the slot until native processing ends, even if HTTP disconnects.
         let _permit = permit;
@@ -1033,7 +1074,13 @@ async fn transfer_file_stream(
     headers: HeaderMap,
     request: StreamCopyBody,
 ) -> Result<Response, StatusCode> {
-    let permit = admit_file_worker(&bridge, &headers)?;
+    let permit = admit_file_worker(
+        &bridge,
+        &headers,
+        account.user,
+        request.source.resource,
+        Some(request.destination.resource),
+    )?;
     let chunk_bytes = request.chunk_bytes.unwrap_or(MAX_FILE_CREATE);
     if request.source.resource == request.destination.resource
         || request.upload.is_nil()
@@ -1372,7 +1419,13 @@ async fn transfer_file(
     request: CopyFileBody,
     move_grants: Option<(FileGrant, FileGrant)>,
 ) -> Result<Response, StatusCode> {
-    let permit = admit_file_worker(&bridge, &headers)?;
+    let permit = admit_file_worker(
+        &bridge,
+        &headers,
+        account.user,
+        request.source.resource,
+        Some(request.destination.resource),
+    )?;
     if request.source.resource == request.destination.resource {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -1633,13 +1686,13 @@ fn file_output_requires_current_exact_tool_and_device() {
 // Bounded browser sessions; only trusted runtime composition can mount them.
 #[derive(Clone, Copy, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub(crate) struct TerminalLimits {
+pub(crate) struct OperationLimits {
     total: usize,
     per_user: usize,
     per_resource: usize,
 }
 
-impl Default for TerminalLimits {
+impl Default for OperationLimits {
     fn default() -> Self {
         Self {
             total: 8,
@@ -1649,7 +1702,11 @@ impl Default for TerminalLimits {
     }
 }
 
-impl TerminalLimits {
+impl OperationLimits {
+    pub(crate) fn valid_file(self) -> bool {
+        self.valid() && self.total <= 64
+    }
+
     pub(crate) fn valid(self) -> bool {
         (1..=1024).contains(&self.total)
             && (1..=self.total).contains(&self.per_user)
@@ -1658,20 +1715,36 @@ impl TerminalLimits {
 }
 
 #[derive(Default)]
-struct TerminalCounts {
+struct OperationCounts {
     total: usize,
     users: std::collections::HashMap<Uuid, usize>,
     resources: std::collections::HashMap<Uuid, usize>,
 }
 
-struct TerminalQuota {
-    limits: TerminalLimits,
-    counts: std::sync::Mutex<TerminalCounts>,
+struct OperationQuota {
+    limits: OperationLimits,
+    counts: std::sync::Mutex<OperationCounts>,
 }
 
-impl TerminalQuota {
-    fn try_reserve(self: &Arc<Self>, user: Uuid, resource: Uuid) -> Option<TerminalSlot> {
+impl OperationQuota {
+    fn try_reserve(self: &Arc<Self>, user: Uuid, resource: Uuid) -> Option<OperationSlot> {
+        self.try_reserve_pair(user, resource, None)
+    }
+
+    // Charge one operation and both distinct resources under the same lock.
+    fn try_reserve_pair(
+        self: &Arc<Self>,
+        user: Uuid,
+        resource: Uuid,
+        destination: Option<Uuid>,
+    ) -> Option<OperationSlot> {
+        let destination = destination.filter(|id| *id != resource);
         let mut counts = self.counts.lock().ok()?;
+        if destination.is_some_and(|id| {
+            counts.resources.get(&id).copied().unwrap_or(0) >= self.limits.per_resource
+        }) {
+            return None;
+        }
         if counts.total >= self.limits.total
             || counts.users.get(&user).copied().unwrap_or(0) >= self.limits.per_user
             || counts.resources.get(&resource).copied().unwrap_or(0) >= self.limits.per_resource
@@ -1681,7 +1754,11 @@ impl TerminalQuota {
         counts.total += 1;
         *counts.users.entry(user).or_default() += 1;
         *counts.resources.entry(resource).or_default() += 1;
-        Some(TerminalSlot {
+        if let Some(id) = destination {
+            *counts.resources.entry(id).or_default() += 1;
+        }
+        Some(OperationSlot {
+            destination,
             quota: self.clone(),
             user,
             resource,
@@ -1689,13 +1766,14 @@ impl TerminalQuota {
     }
 }
 
-struct TerminalSlot {
-    quota: Arc<TerminalQuota>,
+struct OperationSlot {
+    destination: Option<Uuid>,
+    quota: Arc<OperationQuota>,
     user: Uuid,
     resource: Uuid,
 }
 
-impl TerminalSlot {
+impl OperationSlot {
     fn open<T: Send + 'static>(
         self,
         open: impl FnOnce() -> Result<T, StatusCode> + Send + 'static,
@@ -1704,17 +1782,20 @@ impl TerminalSlot {
     }
 }
 
-impl Drop for TerminalSlot {
+impl Drop for OperationSlot {
     fn drop(&mut self) {
         if let Ok(mut counts) = self.quota.counts.lock() {
+            if let Some(id) = self.destination {
+                release_operation_count(counts.resources.entry(id));
+            }
             counts.total -= 1;
-            release_terminal_count(counts.users.entry(self.user));
-            release_terminal_count(counts.resources.entry(self.resource));
+            release_operation_count(counts.users.entry(self.user));
+            release_operation_count(counts.resources.entry(self.resource));
         }
     }
 }
 
-fn release_terminal_count(entry: std::collections::hash_map::Entry<'_, Uuid, usize>) {
+fn release_operation_count(entry: std::collections::hash_map::Entry<'_, Uuid, usize>) {
     if let std::collections::hash_map::Entry::Occupied(mut count) = entry {
         if *count.get() == 1 {
             count.remove();
@@ -1728,9 +1809,43 @@ mod terminal_quota_tests {
     use super::*;
 
     #[test]
+    fn file_pair_admission_is_atomic_and_releases_both_endpoints() {
+        let limits = OperationLimits {
+            total: 20,
+            per_user: 2,
+            per_resource: 1,
+        };
+        assert!(limits.valid_file());
+        assert!(!OperationLimits {
+            total: 65,
+            ..limits
+        }
+        .valid_file());
+        let quota = Arc::new(OperationQuota {
+            limits,
+            counts: Default::default(),
+        });
+        let (user, a, b, c) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let pair = quota.try_reserve_pair(user, a, Some(b)).unwrap();
+        assert!(quota.try_reserve_pair(user, c, Some(b)).is_none());
+        assert!(quota.try_reserve(user, b).is_none());
+        let other = quota.try_reserve(user, c).unwrap();
+        assert!(quota.try_reserve(user, Uuid::new_v4()).is_none());
+        drop((pair, other));
+        assert!(quota.try_reserve_pair(user, b, Some(a)).is_some());
+        let counts = quota.counts.lock().unwrap();
+        assert!(counts.resources.is_empty() && counts.users.is_empty() && counts.total == 0);
+    }
+
+    #[test]
     fn abandoned_open_holds_slot_until_worker_exits() {
-        let quota = Arc::new(TerminalQuota {
-            limits: TerminalLimits {
+        let quota = Arc::new(OperationQuota {
+            limits: OperationLimits {
                 total: 1,
                 per_user: 1,
                 per_resource: 1,
@@ -1812,8 +1927,8 @@ mod terminal_quota_tests {
 
     #[test]
     fn enforces_each_limit_and_releases_slots() {
-        let quota = Arc::new(TerminalQuota {
-            limits: TerminalLimits {
+        let quota = Arc::new(OperationQuota {
+            limits: OperationLimits {
                 total: 2,
                 per_user: 1,
                 per_resource: 1,
@@ -1849,12 +1964,12 @@ struct TerminalEntry {
     cancelled: Arc<std::sync::atomic::AtomicBool>,
     session: std::sync::Mutex<crate::native_terminal::Session>,
     exchange_slot: Arc<tokio::sync::Semaphore>,
-    _slot: TerminalSlot,
+    _slot: OperationSlot,
 }
 struct TerminalAccess {
     runtime: Arc<dyn crate::native_terminal::TerminalRuntime>,
     origin: String,
-    quota: Arc<TerminalQuota>,
+    quota: Arc<OperationQuota>,
     sessions: std::sync::Mutex<std::collections::HashMap<Uuid, Arc<TerminalEntry>>>,
 }
 impl TerminalAccess {

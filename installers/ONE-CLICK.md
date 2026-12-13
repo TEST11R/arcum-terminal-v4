@@ -36,3 +36,7 @@ sh installers/bridge-install.sh switch OLD_BUNDLE ROOT TRUSTED_PUBLIC_KEY --vers
 ```
 
 Start using run or generate the user unit using service with NEW_BUNDLE and NEW_SHA. Roll back offline with the same compatibility signature and the two bundles and revisions reversed. The switch only replaces the release binding under the supervisor lock. It retains both prefixes and does not migrate or rewind database contents. If publication is interrupted, repeat the exact switch command before starting services. A staged prefix alone never activates a release.
+
+### Native provider concurrency
+
+For a deployment that separately provisions signed file and terminal providers, the private Bridge configuration accepts independent `file_limits` and `terminal_limits` objects. Omission keeps four file operations and eight terminal sessions. For example, `"file_limits":{"total":20,"per_user":8,"per_resource":4}` permits twenty active file requests overall. Supply all three positive fields. File totals cannot exceed 64, and neither subordinate limit can exceed the total. A relay occupies one user slot and a slot on each participating resource through completion of the native worker. These settings grant no resource access and do not mount a provider.
