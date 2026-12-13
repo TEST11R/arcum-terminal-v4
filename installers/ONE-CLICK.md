@@ -14,4 +14,15 @@ For unattended preparation only append `--prepare-only`; use the existing native
 sh installers/bridge-install.sh run BUNDLE_DIR ROOT TRUSTED_PUBLIC_KEY --version 4.2.3 --revision VERIFIED_40_HEX_TERMINAL_REVISION
 ```
 
-A failed bootstrap preserves its partial state for inspection; do not retry over that state. This entrypoint does not adopt an existing database, create a system service, terminate another Bridge, install a TLS proxy or activate a production release. It does not replace the token-only Server enrollment installer. The current combined candidate still needs a signed executable bundle and full native verification.
+A failed bootstrap preserves its partial state for inspection; do not retry over that state. This entrypoint does not adopt an existing database, create a system-wide service, terminate another Bridge, install a TLS proxy or activate a production release. It does not replace the token-only Server enrollment installer. The current combined candidate still needs a signed executable bundle and full native verification.
+
+### Supervised user service
+
+After preparation, use a stable, trusted checkout and protected paths without spaces. Keep the signed bundle and verification key available on every restart. Under the dedicated lab account, with a user systemd manager and no existing arcum-bridge.service, run
+
+```sh
+unit=$(sh installers/bridge-install.sh service BUNDLE_DIR ROOT TRUSTED_PUBLIC_KEY --version 4.2.3 --revision VERIFIED_40_HEX_TERMINAL_REVISION) || exit 1
+systemctl --user enable --now "$unit"
+```
+
+The service command verifies the staged release and state binding before writing a private unit under ROOT. It refuses a conflicting unit file. Activation is explicit. The user manager must be running for automatic restarts. The unit rechecks signatures at startup and allows the supervisor to shut down Bridge before SSDB. To deactivate, run `systemctl --user disable --now arcum-bridge.service`. This preserves the installation and database. Do not move or repurpose the checkout while enabled.

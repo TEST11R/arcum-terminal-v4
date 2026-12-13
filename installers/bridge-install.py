@@ -52,7 +52,7 @@ def main():
     os.umask(0o077)
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
-    for command in ("install", "run"):
+    for command in ("install", "run", "service"):
         a = sub.add_parser(command)
         for name in ("bundle", "root", "key"):
             a.add_argument(name, type=Path)
@@ -98,8 +98,15 @@ def main():
                   issue(state / "auth" / "sessions.json", ship, master, 900), flush=True)
         else:
             root = existing_root(args.root)
+            if args.command == "service":
+                existing_root(root / "prefix")
             prefix = native_lab.verify_prefix(args.bundle, root / "prefix", args.key, **pins)
             state = root / "state"
+            if args.command == "service":
+                from bridge_service import publish
+                native_lab.verify_state_release(prefix, existing_root(state))
+                print(publish(root, args.bundle, args.key, args.version, args.revision))
+                return 0
         def stop(_sig, _frame):
             raise KeyboardInterrupt
         signal.signal(signal.SIGTERM, stop)

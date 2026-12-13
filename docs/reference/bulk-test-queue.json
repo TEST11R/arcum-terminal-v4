@@ -6,7 +6,7 @@
   "pending": [
     {
       "id": "T4-V423-BRIDGE-ONE-COMMAND",
-      "work": "Shell and Python syntax passed. On srv22075, signed version mismatch rejected before root publication; actual fresh SSDB bootstrap of previous signed 5bd2cc7 bundle exceeded SSH deadline. No completed release state or live deployment. Verify exact candidate signed build, native bootstrap/restart and service manager integration.",
+      "work": "Local signed e53cf0b bootstrap passed. User unit verified with systemd-analyze and its command reached health 200 and stopped cleanly. Pending real user manager enable, reboot, restart limits and rollback on isolated signed candidate.",
       "status": "pending",
       "command": [
         "python3",
