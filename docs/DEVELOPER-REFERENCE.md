@@ -600,3 +600,7 @@ Previously signed laboratory bundles can still be verified and staged with their
 ### Product version (4.2.3 development candidate)
 
 All Terminal binaries report their Cargo workspace version on an exact standalone `--version`. The compatibility health JSON includes `product_version`; the native Bridge health response retains its body and adds `X-Arcum-Version`. Authenticated Bridge and Administration pages display the compiled version. Use `bundle.py pack --product` with trusted build inputs; the source revision is the clean Terminal checkout HEAD, never the engine revision. No execution authority, schema change or production activation.
+
+### Recoverable folder move
+
+The existing File Manager can move a bounded tree between distinct resources using current DirectoryList, FileStat, FileRead, FileRemove, DirectoryRemove, DirectoryCreate and FileUpload grants. A tab-local recovery record retains source identities and exact native transfer IDs before writes. Confirmed file moves precede empty-directory cleanup. A resumed file uses its original stage and preflight identity; uncertain directory mutations are not replayed and need inspection. This is non-atomic and does not provide cross-host ANP transport or a durable server-side batch transaction. Native build and browser integration are pending.

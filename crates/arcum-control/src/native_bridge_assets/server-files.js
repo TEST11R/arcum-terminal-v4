@@ -13,6 +13,43 @@
   const toolFor=(v,kind)=>v.tools.find(t=>t.operation===kind&&t.availability==='candidate'&&t.grants.length>0);
   function decode(bytes){if(!Array.isArray(bytes)||bytes.some(b=>!Number.isInteger(b)||b<0||b>255))throw Error('Invalid file response');return Uint8Array.from(bytes);}
   const json=bytes=>JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+function folderMoveActions(record, validPath) {
+  const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+  const identity=v=>Array.isArray(v)&&v.length===32&&v.some(n=>n!==0)&&v.every(n=>Number.isInteger(n)&&n>=0&&n<=255);
+  if(!record||record.version!==1||!uuid.test(record.target)||!validPath(record.source)||!validPath(record.destination)||
+    !Array.isArray(record.plan)||record.plan.length<1||record.plan.length>4096||typeof record.pending!=='boolean')throw Error('Invalid folder move recovery record.');
+  const directories=new Set(),names=new Set(),ids=new Set(),actions=[];
+  for(const [index,e] of record.plan.entries()){
+    if(!e||!validPath(e.from)||!validPath(e.to)||!['directory','file'].includes(e.kind)||
+      (index===0?(e.kind!=='directory'||e.from!==record.source):(!e.from.startsWith(record.source+'/')||!directories.has(e.from.split('/').slice(0,-1).join('/'))))||
+      e.to!==record.destination+e.from.slice(record.source.length)||names.has(e.from))throw Error('Invalid folder move plan.');
+    names.add(e.from);
+    if(e.kind==='directory'){directories.add(e.from);actions.push({...e,kind:'mkdir'});}
+    else{
+      if(!uuid.test(e.upload)||ids.has(e.upload)||!identity(e.identity))throw Error('Invalid folder move file custody.');
+      ids.add(e.upload);actions.push(e);
+    }
+  }
+  for(const e of [...record.plan].reverse())if(e.kind==='directory')actions.push({...e,kind:'rmdir'});
+  if(!Number.isSafeInteger(record.cursor)||record.cursor<0||record.cursor>actions.length||
+    (record.pending&&record.cursor===actions.length))throw Error('Invalid folder move progress.');
+  return actions;
+}
+async function executeFolderMove(record, actions, save, perform, keepGoing, progress) {
+  while(record.cursor<actions.length){
+    if(!keepGoing())return false;
+    const step=actions[record.cursor],resume=record.pending;
+    // Only an existing file stage can resume. Never replay an uncertain
+    // directory creation or deletion.
+    if(resume&&step.kind!=='file')throw Error('Directory operation outcome is uncertain. Inspect both resources before discarding this recovery record.');
+    if(!resume){const pending={...record,pending:true};save(pending);record=pending;}
+    await perform(step,resume);
+    const confirmed={...record,cursor:record.cursor+1,pending:false};
+    save(confirmed);record=confirmed;
+    progress(record.cursor,actions.length);
+  }
+  return true;
+}
   const FILE_READ_BYTES=32768;
   const IDLE_MS=5*60*1000;
   const REQUEST_TIMEOUT_MS=90*1000;
@@ -38,6 +75,19 @@
       }catch{return null;}
     }
     let stagedUpload=recoverUpload();
+    const moveRecoveryKey='arcum-folder-move-v1:'+JSON.stringify([view.resource.id,visibility]);
+    const validMovePath=p=>{try{return typeof p==='string'&&!!p&&p.split('/').reduce(join,'')===p;}catch{return false;}};
+    let moveRecovery=null,moveRecoveryInvalid=false;
+    try{
+      const raw=sessionStorage.getItem(moveRecoveryKey);
+      if(raw!==null){
+        const record=JSON.parse(raw);folderMoveActions(record,validMovePath);
+        if(record.target===view.resource.id)throw Error('Same-resource move refused.');
+        moveRecovery=record;
+      }
+    }catch{moveRecoveryInvalid=true;}
+    function saveMove(record){sessionStorage.setItem(moveRecoveryKey,JSON.stringify(record));moveRecovery=record;}
+    function clearMove(){sessionStorage.removeItem(moveRecoveryKey);moveRecovery=null;moveRecoveryInvalid=false;}
     function saveUpload(state){
       try{
         sessionStorage.setItem(recoveryKey,JSON.stringify({
@@ -131,11 +181,19 @@
     const download=button('Download',()=>{if(!selected)return;downloadFile(selected);});
     const cancelDownload=button('Cancel download',()=>{downloadAbort?.abort();cancelDownload.disabled=true;});
     const copyFolder=button('Copy folder',()=>openTransfer(path,'folder'));
+    const moveFolder=button('Move folder',()=>openTransfer(path,'folder-move'));
+    const resumeFolder=button('Resume folder move',()=>{if(moveRecovery)openTransfer(moveRecovery.source,'folder-resume');});
+    const discardFolder=button('Discard folder move record',()=>{
+      if(busy||!global.confirm('Discard local recovery information? This does not undo remote changes. Inspect both resources first.'))return;
+      try{clearMove();update();message.textContent='Folder move recovery record discarded; remote files unchanged.';}
+      catch{message.textContent='Could not clear the local recovery record.';}
+    });
     const copy=button('Copy to resource',()=>openTransfer(selected,'copy'));
     const moveResource=button('Move to resource',()=>openTransfer(selected,'move'));
     const canMove=()=>toolFor(view,'FileRead')&&toolFor(view,'FileStat')&&toolFor(view,'FileRemove');
+    const canMoveFolder=()=>canMove()&&toolFor(view,'DirectoryList')&&toolFor(view,'DirectoryRemove');
     copyFolder.hidden=copy.hidden=moveResource.hidden=destinations.length===0;
-    bar.append(up,reload,previous,next,newDir,deleteFolder,newFile,pick,move,permissions,edit,remove,download,cancelDownload,pauseUpload,resumeUpload,cancelUpload,copyFolder,copy,moveResource,upload);
+    bar.append(up,reload,previous,next,newDir,deleteFolder,newFile,pick,move,permissions,edit,remove,download,cancelDownload,pauseUpload,resumeUpload,cancelUpload,copyFolder,moveFolder,resumeFolder,discardFolder,copy,moveResource,upload);
     host.append(title,bar,crumb,search,message,list,preview);
     function update(){
       up.disabled=busy||!path||!toolFor(view,'DirectoryList');reload.disabled=busy||!toolFor(view,'DirectoryList');
@@ -160,6 +218,10 @@
       cancelDownload.hidden=downloadAbort===null;
       cancelDownload.disabled=downloadAbort===null||downloadAbort.signal.aborted;
       copyFolder.disabled=busy||!listingReady||!path||!toolFor(view,'DirectoryList')||!toolFor(view,'FileRead')||!toolFor(view,'FileStat');
+      moveFolder.hidden=!canMoveFolder()||destinations.length===0;
+      moveFolder.disabled=busy||!listingReady||!path||!!moveRecovery||moveRecoveryInvalid;
+      resumeFolder.hidden=!moveRecovery;resumeFolder.disabled=busy||!listingReady||!canMoveFolder();
+      discardFolder.hidden=!moveRecovery&&!moveRecoveryInvalid;discardFolder.disabled=busy;
       copy.disabled=busy||!listingReady||!selected||!toolFor(view,'FileRead');
       moveResource.disabled=busy||!listingReady||!selected||!canMove();
     }
@@ -390,10 +452,8 @@
     });}
     async function submitCreate(p,bytes){if(bytes.length>2048)throw Error('New files are limited to 2 KiB.');const hash=await digest(bytes);if(!active)return;await request('FileCreate',{operation:'file_create',path:p,length:bytes.length,content_digest:hash},bytes);}
     async function createBytes(p,bytes){return run(async seq=>{await submitCreate(p,bytes);await mutationDone(seq,'File created.');});}
-    async function copyFolderTree(source,destination,onProgress,stopped,onMutation){
-      const {endpoint,create,upload,sourceRead,sourceStat}=destination;
-      let files=0,folders=0;
-      const check=()=>{if(stopped()||!active)throw Error('Folder copy stopped.');};
+    async function planFolder(source,destination,check,forMove=false){
+      const {endpoint}=destination;
       // Resolve bounded directory metadata before the first write. A malformed,
       // cyclic or unsupported listing must not leave a partially created tree.
       const plan=[];
@@ -425,7 +485,17 @@
             names.add(entry.name);
             const child={kind:entry.kind,from:join(from,entry.name),to:join(to,entry.name)};
             if(child.kind==='directory')await scan(child.from,child.to,depth+1);
-            else append(child);
+            else{
+              if(forMove){
+                check();
+                const stat=json(await request('FileStat',{operation:'file_stat',path:child.from}));
+                check();
+                if(!Array.isArray(stat.identity)||stat.identity.length!==32||!stat.identity.some(n=>n!==0)||
+                  !stat.identity.every(n=>Number.isInteger(n)&&n>=0&&n<=255))throw Error('Source file identity could not be confirmed.');
+                child.identity=stat.identity;child.upload=crypto.randomUUID();
+              }
+              append(child);
+            }
           }
           cursor=next;
         }while(cursor);
@@ -435,6 +505,13 @@
         throw Error('Cannot copy a folder into itself.');
       }
       await scan(source,destination.path,0);
+      return plan;
+    }
+    async function copyFolderTree(source,destination,onProgress,stopped,onMutation){
+      const {endpoint,create,upload,sourceRead,sourceStat}=destination;
+      let files=0,folders=0;
+      const check=()=>{if(stopped()||!active)throw Error('Folder copy stopped.');};
+      const plan=await planFolder(source,destination,check);
       for(const entry of plan){
         check();
         onMutation();
@@ -461,20 +538,68 @@
       }
       return {files,folders};
     }
+    async function moveFolderTree(source,destination,onProgress,stopped,onMutation,resuming){
+      const {endpoint,create,upload,sourceRead,sourceStat,sourceRemove}=destination;
+      if(endpoint.resource===view.resource.id)throw Error('Folder streaming move requires a different resource.');
+      let record=moveRecovery;
+      if(resuming){
+        if(!record||record.source!==source||record.target!==endpoint.resource||record.destination!==destination.path)throw Error('Folder move recovery scope changed.');
+      }else{
+        if(record||moveRecoveryInvalid)throw Error('Resolve the existing folder move recovery record first.');
+        const check=()=>{if(stopped()||!active)throw Error('Folder move stopped before mutation.');};
+        const plan=await planFolder(source,destination,check,true);check();
+        record={version:1,source,destination:destination.path,target:endpoint.resource,plan,cursor:0,pending:false};
+        folderMoveActions(record,validMovePath);saveMove(record);
+      }
+      const actions=folderMoveActions(record,validMovePath);
+      const finished=await executeFolderMove(record,actions,saveMove,async(step,resume)=>{
+        if(!active)throw Error('File workspace closed.');
+        onMutation();
+        if(step.kind==='mkdir'){
+          const result=json(decode((await post('/v4/ship/files',{
+            ...endpoint,tool:create.id,grant:create.grants[0],operation:{operation:'directory_create',path:step.to},payload:[]
+          })).bytes));
+          if(result.created!==true)throw Error('Destination folder creation unconfirmed.');
+        }else if(step.kind==='file'){
+          const result=await post('/v4/ship/files/move-stream',{
+            source:{resource:view.resource.id,visibility,tool:sourceRead.id,grant:sourceRead.grants[0],path:step.from},
+            destination:{...endpoint,tool:upload.id,grant:upload.grants[0],path:step.to},
+            stat:{tool:sourceStat.id,grant:sourceStat.grants[0]},remove:{tool:sourceRemove.id,grant:sourceRemove.grants[0]},
+            upload:step.upload,resume,expected_source_identity:step.identity
+          });
+          if(result.upload!==step.upload||!Number.isSafeInteger(result.copied_bytes)||result.copied_bytes<0||
+            result.source_removal!=='confirmed')throw Error('File move outcome is unconfirmed. The original transfer ID is retained.');
+        }else{
+          // All planned files were confirmed moved. Never remove a nonempty
+          // directory or one whose fresh signed identity changed.
+          const page=await listPage(step.from,null,'');
+          if(!Array.isArray(page.entries)||page.entries.length!==0||page.next!=null||page.omitted_names!==false||
+            !Array.isArray(page.identity)||page.identity.length!==32||
+            !page.identity.every(n=>Number.isInteger(n)&&n>=0&&n<=255))throw Error('Source directory is not confirmed empty. No deletion was attempted.');
+          if(!active||stopped())throw Error('Folder move stopped before cleanup.');
+          const result=json(await request('DirectoryRemove',{operation:'directory_remove',path:step.from,expected_identity:page.identity}));
+          if(result.removed!==true)throw Error('Source directory removal unconfirmed.');
+        }
+      },()=>active&&!stopped(),onProgress);
+      if(finished)clearMove();
+      return finished;
+    }
     function openTransfer(sourcePath,initialMode){
-      const read=toolFor(view,'FileRead'),folder=initialMode==='folder';
+      const read=toolFor(view,'FileRead'),folderMoving=['folder-move','folder-resume'].includes(initialMode);
+      const folder=initialMode==='folder'||folderMoving,resuming=initialMode==='folder-resume';
+      if(folderMoving&&!canMoveFolder())return;
       if(!active||busy||!listingReady||!sourcePath||!read||!destinations.length)return;
       const dialog=make('dialog',undefined,'fm-copy-dialog');
-      const heading=make('h3',folder?'Copy folder':initialMode==='move'?'Move file':initialMode==='copy'?'Copy file':'Transfer file');
+      const heading=make('h3',resuming?'Resume folder move':folderMoving?'Move folder':folder?'Copy folder':initialMode==='move'?'Move file':initialMode==='copy'?'Copy file':'Transfer file');
       dialog.setAttribute('aria-label',heading.textContent);
       const form=make('form',undefined,'fm-create');
       const actionLabel=make('label','Action');
       const action=make('select');
-      for(const [value,label] of [['copy','Copy file'],['move','Move file']]){
-        if(value==='move'&&(folder||!canMove()))continue;
+      for(const [value,label] of (folderMoving?[['move','Move folder']]:[['copy','Copy file'],['move','Move file']])){
+        if(value==='move'&&((!folderMoving&&folder)||!canMove()))continue;
         const option=make('option',label);option.value=value;action.append(option);
       }
-      action.value=folder?'copy':initialMode??'copy';
+      action.value=folderMoving?'move':folder?'copy':initialMode??'copy';
       actionLabel.hidden=Boolean(initialMode);
       actionLabel.append(action);
       const targetLabel=make('label','Destination resource');
@@ -486,7 +611,8 @@
       targetLabel.append(target);
       const pathLabel=make('label','Destination path');
       const destinationPath=make('input');destinationPath.required=true;destinationPath.maxLength=1024;
-      destinationPath.value=sourcePath;pathLabel.append(destinationPath);
+      destinationPath.value=resuming?moveRecovery.destination:sourcePath;pathLabel.append(destinationPath);
+      if(resuming){target.value=moveRecovery.target;target.disabled=destinationPath.disabled=true;}
       const resumeLabel=make('label','Previous transfer ID (optional)');
       const resumeId=make('input');resumeId.maxLength=36;
       resumeId.pattern='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
@@ -494,7 +620,7 @@
       resumeLabel.append(resumeId);resumeLabel.hidden=folder;resumeId.disabled=folder;
       const submit=make('button',action.value==='move'?'Move file':'Copy file');submit.type='submit';
       const impact=make('p','');
-      const updateAction=()=>{const moving=action.value==='move';submit.textContent=folder?'Copy folder':moving?'Move file':'Copy file';impact.textContent=moving?'The source file will be removed after the destination copy is confirmed.':'';};
+      const updateAction=()=>{const moving=action.value==='move';submit.textContent=resuming?'Resume move':folderMoving?'Move folder':folder?'Copy folder':moving?'Move file':'Copy file';impact.textContent=folderMoving?'Files move individually, then confirmed-empty source folders are removed. Recovery is retained in this browser tab. Uncertain directory mutations require manual inspection.':moving?'The source file will be removed after the destination copy is confirmed.':'';};
       action.addEventListener('change',updateAction);updateAction();
       const cancel=make('button','Cancel');cancel.type='button';
       const copyStatus=make('p','', 'fm-status');copyStatus.setAttribute('role','status');
@@ -528,11 +654,23 @@
             if(!active||seq!==serial)return;
             const eligible=destinationView.resource?.id===resource.id&&destinationView.file_manager;
             if(folder){
-              if(stopped){dialog.close();message.textContent='Folder copy stopped.';return;}
+              if(stopped){dialog.close();message.textContent=folderMoving?'Folder move paused.':'Folder copy stopped.';return;}
               const create=eligible&&toolFor(destinationView,'DirectoryCreate');
               const upload=eligible&&toolFor(destinationView,'FileUpload');
               if(!create||!upload||!stat)throw Error('Folder creation or file transfer is unavailable on the selected resource.');
               copyStatus.textContent='Checking source folder…';
+              if(folderMoving){
+                if(!canMoveFolder()||!removeTool)throw Error('Source folder move is not authorized.');
+                const finished=await moveFolderTree(sourcePath,{
+                  path:destination,endpoint:{resource:resource.id,visibility},create,upload,
+                  sourceRead:read,sourceStat:stat,sourceRemove:removeTool
+                },(done,total)=>{if(active&&seq===serial)copyStatus.textContent=done+' of '+total+' folder move operations confirmed';},()=>stopped,()=>{posted=true;},resuming);
+                if(!active||seq!==serial)return;
+                dialog.close();
+                if(finished&&(path===sourcePath||path.startsWith(sourcePath+'/'))){path=parent(sourcePath);query='';searchInput.value='';crumb.textContent='/'+path;}
+                await mutationDone(seq,finished?'Folder moved to '+resource.name+'.':'Folder move paused. Resume from the saved recovery record.');
+                return;
+              }
               const progress=(files,folders)=>{
                 if(!stopped&&active&&seq===serial)copyStatus.textContent=files+' files, '+folders+' folders copied';
               };
@@ -580,12 +718,12 @@
               // source removal. Discard stale entries and require a fresh list
               // and selection rather than letting this dialog replay the POST.
               dialog.close();invalidateListing();
-              message.textContent=error.message+(folder?' Check the destination for a partial folder copy.':' Check both resources and operation history; refresh before a new transfer.')+(uploadId?' Transfer ID '+uploadId+'.':'');
+              message.textContent=error.message+(folderMoving?' Recovery retained. Check both resources and refresh before resuming.':folder?' Check the destination for a partial folder copy.':' Check both resources and operation history; refresh before a new transfer.')+(uploadId?' Transfer ID '+uploadId+'.':'');
             }else{
               copyStatus.textContent=error.message;message.textContent='Destination access was not confirmed; no transfer submitted.';
             }
           }}
-          finally{submit.disabled=cancel.disabled=action.disabled=target.disabled=destinationPath.disabled=false;resumeId.disabled=folder;}
+          finally{submit.disabled=cancel.disabled=action.disabled=false;target.disabled=destinationPath.disabled=resuming;resumeId.disabled=folder;}
         });
       });
       dialog.showModal();

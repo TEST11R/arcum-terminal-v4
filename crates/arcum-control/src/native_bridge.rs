@@ -918,6 +918,8 @@ struct StreamCopyBody {
     resume: bool,
     remove: Option<FileGrant>,
     chunk_bytes: Option<u32>,
+    /// Folder recovery pins the preflight file identity across browser restarts.
+    expected_source_identity: Option<[u8; 32]>,
 }
 
 #[derive(Deserialize)]
@@ -1098,6 +1100,12 @@ async fn transfer_file_stream(
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         if snapshot.identity == [0; 32] {
             return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
+        if request
+            .expected_source_identity
+            .is_some_and(|expected| expected != snapshot.identity)
+        {
+            return Err(StatusCode::CONFLICT);
         }
         if snapshot.size_bytes > MAX_UPLOAD_BYTES {
             return Err(StatusCode::PAYLOAD_TOO_LARGE);

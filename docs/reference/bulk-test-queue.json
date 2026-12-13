@@ -5,6 +5,12 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-V423-FOLDER-MOVE-RECOVERY",
+      "work": "Compile native source-identity fence and run actual Chromium/native folder move, stage resume, changed source rejection, nonempty cleanup denial, and restart recovery across enrolled resources.",
+      "development": "Exact candidate asset parsed and pure journal engine fixtures passed in V8 with a test-only TextEncoder shim for ASCII paths. Native Rust and full browser integration pending; build host SSH unavailable.",
+      "status": "pending"
+    },
+    {
       "id": "T4-V423-SIGNED-SANDBOX",
       "work": "Validate independent sandbox key provisioning, rollover and crash recovery before enabling processor adapters. Live settlement remains disabled.",
       "development": "Two signed receipt domain tests, three proof pacing tests and settlement_live on two disposable optimized c793691 racks passed. Submitted to Unknown to Confirmed persisted across a ledger reopen. Missing reviewer signature and unconfigured authority were denied.",
@@ -45,8 +51,11 @@
       "work": "Build and sign the lab bundle with canonical SSDB c79369139058319d808599322df94fa7bd1aa439, then verify fresh native state, authenticated Bridge operations and restart",
       "status": "pending"
     },
-    {"id":"T4-INVENTORY-COLLECTION-FILTERS","work":"Verify populated native Inventory projections across Ship and Pilot scopes","status":"pending"},
-
+    {
+      "id": "T4-INVENTORY-COLLECTION-FILTERS",
+      "work": "Verify populated native Inventory projections across Ship and Pilot scopes",
+      "status": "pending"
+    },
     {
       "id": "T4-RECURSIVE-FOLDER-COPY",
       "work": "Verify native two-resource folder copy, interruption and conflict reconciliation, and cross-host dispatch",
@@ -106,7 +115,14 @@
       "work": "Exercise configured native Bridge against the real Arcum Auth authority over TLS with an explicit Ship and principal binding",
       "environment": "separate disposable native SSDB racks for Bridge and Auth, optional Auth file rack, and loopback TLS 1.3 proxy",
       "requires": "Arcum Auth b0d2fc36d74e3e149ba14f2212b0c19ca6ca5a76 or later with introspection metadata",
-      "command": ["python3", "scripts/run-native-auth-smoke.py", "AUTH_BIN", "SSDB_BIN", "LIVE_TEST_BIN", "PRIVATE_LAB_PARENT"],
+      "command": [
+        "python3",
+        "scripts/run-native-auth-smoke.py",
+        "AUTH_BIN",
+        "SSDB_BIN",
+        "LIVE_TEST_BIN",
+        "PRIVATE_LAB_PARENT"
+      ],
       "status": "executed-local",
       "scope": "Same-host bearer and browser session smoke passed with both Auth backends. The SSDB run used Arcum Auth 1ba68ef0ca6325aff5349c1c72f6e96f4e910823, restarted Auth and verified previous token and revocation state. Deployed cross-host identity, shared Auth enrollment pacing, identity-provider redirect sign-in, and signed launcher execution remain open."
     },
@@ -116,7 +132,25 @@
       "environment": "unprivileged Linux native SSDB and same-host PTY fixture",
       "status": "executed-local",
       "scope": "Optimized pinned engine passed on tmpfs and with file-backed local sandbox storage and private shared pacing after sharing the exchange authority snapshot. Mounted laboratory disk and deployed cross-host Console checks remain open.",
-      "command": ["cargo", "test", "--locked", "-p", "arcum-connector", "--features", "live", "-p", "arcum-store", "--features", "live", "--test", "native_file_fast_browser_flow", "native_terminal_http_flow", "--", "--exact", "--nocapture"]
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-connector",
+        "--features",
+        "live",
+        "-p",
+        "arcum-store",
+        "--features",
+        "live",
+        "--test",
+        "native_file_fast_browser_flow",
+        "native_terminal_http_flow",
+        "--",
+        "--exact",
+        "--nocapture"
+      ]
     },
     {
       "id": "T4-OP-E02",
