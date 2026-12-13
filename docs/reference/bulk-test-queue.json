@@ -5,6 +5,15 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-V423-BRIDGE-ONE-COMMAND",
+      "work": "Shell and Python syntax passed. On srv22075, signed version mismatch rejected before root publication; actual fresh SSDB bootstrap of previous signed 5bd2cc7 bundle exceeded SSH deadline. No completed release state or live deployment. Verify exact candidate signed build, native bootstrap/restart and service manager integration.",
+      "status": "pending",
+      "command": [
+        "python3",
+        "tests/native_release_smoke.py"
+      ]
+    },
+    {
       "id": "T4-V423-FOLDER-MOVE-RECOVERY",
       "work": "Compile native source-identity fence and run actual Chromium/native folder move, stage resume, changed source rejection, nonempty cleanup denial, and restart recovery across enrolled resources.",
       "development": "Exact candidate asset parsed and pure journal engine fixtures passed in V8 with a test-only TextEncoder shim for ASCII paths. Native Rust and full browser integration pending; build host SSH unavailable.",

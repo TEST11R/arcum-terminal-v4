@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""One-command signed, fresh Bridge laboratory installation and restart.
+No root service, public listener, remote executor or implicit state migration.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import signal
+import sys
+import uuid
+
+import native_lab
+from bundle import verify_bundle
+from install import validate_release
+from native_bridge import issue, private_read, trusted_parent
+
+
+def fresh_root(path):
+    root = trusted_parent(Path(path))
+    if root.exists() or root.is_symlink():
+        raise ValueError("fresh installation root required; use run for an existing release")
+    if len(os.fsencode(root / "state" / "db")) > 60:
+        raise ValueError("choose a shorter installation path for SSDB Unix sockets")
+    root.mkdir(mode=0o700)
+    return root
+
+
+def existing_root(path):
+    root = trusted_parent(Path(path))
+    m = root.lstat()
+    if not root.is_dir() or root.is_symlink() or m.st_uid != os.geteuid() or m.st_mode & 0o077:
+        raise ValueError("private existing installation root required")
+    return root
+
+
+def validate_origin(origin, bind):
+    from urllib.parse import urlsplit
+    parsed = urlsplit(origin)
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
+            or parsed.path or parsed.query or parsed.fragment
+            or any(c.isspace() for c in origin)):
+        raise ValueError("exact HTTPS origin required")
+    if parsed.port is not None and not 1 <= parsed.port <= 65535:
+        raise ValueError("invalid HTTPS port")
+    host, sep, port = bind.rpartition(":")
+    if not sep or host != "127.0.0.1" or not 1 <= int(port) <= 65535:
+        raise ValueError("explicit IPv4 loopback bind required")
+
+
+def main():
+    os.umask(0o077)
+    p = argparse.ArgumentParser(description=__doc__)
+    sub = p.add_subparsers(dest="command", required=True)
+    for command in ("install", "run"):
+        a = sub.add_parser(command)
+        for name in ("bundle", "root", "key"):
+            a.add_argument(name, type=Path)
+        a.add_argument("--version", required=True)
+        a.add_argument("--revision", required=True)
+        if command == "install":
+            a.add_argument("--origin", required=True)
+            a.add_argument("--bind", default="127.0.0.1:8080")
+            a.add_argument("--catalog", type=Path)
+            a.add_argument("--prepare-only", action="store_true")
+    args = p.parse_args()
+    try:
+        if os.uname().sysname != "Linux" or os.uname().machine != "x86_64" or os.geteuid() == 0:
+            raise ValueError("Linux x86_64 and a dedicated non-root account required")
+        validate_release(args.version, args.revision)
+        pins = dict(expected_version=args.version, expected_source_revision=args.revision)
+        if args.command == "install":
+            validate_origin(args.origin, args.bind)
+            if not args.prepare_only and not sys.stdout.isatty():
+                raise ValueError("interactive terminal required for the initial session credential")
+            # Reject invalid artifacts before creating the install root.
+            verify_bundle(args.bundle, args.key, **pins)
+            if args.catalog:
+                private_read(args.catalog)
+            root = fresh_root(args.root)
+            prefix = native_lab.verify_prefix(args.bundle, root / "prefix", args.key, **pins)
+            catalog = args.catalog
+            if catalog is None:
+                catalog = root / "catalog.json"
+                # No execution grants, tools, issuer or unqualified provider.
+                with catalog.open("x", encoding="utf-8") as out:
+                    json.dump({"types": [{"id": "server", "version": 1}],
+                               "relations": [], "tools": [], "issuers": []}, out)
+            (root / "pacing").mkdir(mode=0o700)
+            ship, master = str(uuid.uuid4()), str(uuid.uuid4())
+            state = native_lab.create_state(prefix, root / "state", ship, master,
+                                            args.bind, args.origin, catalog)
+            print("Signed Bridge laboratory state initialized:", state, flush=True)
+            if args.prepare_only:
+                print("Prepared only; no service started or login credential issued.", flush=True)
+                return 0
+            print("Initial short-lived account token:",
+                  issue(state / "auth" / "sessions.json", ship, master, 900), flush=True)
+        else:
+            root = existing_root(args.root)
+            prefix = native_lab.verify_prefix(args.bundle, root / "prefix", args.key, **pins)
+            state = root / "state"
+        def stop(_sig, _frame):
+            raise KeyboardInterrupt
+        signal.signal(signal.SIGTERM, stop)
+        try:
+            native_lab.managed(prefix, state, root / "pacing")
+        except KeyboardInterrupt:
+            pass
+        return 0
+    except (ValueError, OSError, RuntimeError) as exc:
+        p.exit(1, "Bridge installation refused: " + str(exc) + "\n")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
