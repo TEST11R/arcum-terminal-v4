@@ -47,7 +47,12 @@ TimeoutStopSec=60
 [Install]
 WantedBy=default.target
 """
-    target = root / "arcum-bridge.service"
+    unit_dir = root
+    if (root / ("prefix-" + revision)).exists():
+        unit_dir = root / ("service-" + revision)
+        unit_dir.mkdir(mode=0o700, exist_ok=True)
+        argument(unit_dir, True)
+    target = unit_dir / "arcum-bridge.service"
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         candidate = Path(tmp) / target.name
         with candidate.open("x", encoding="ascii") as out:
@@ -62,5 +67,6 @@ WantedBy=default.target
                     or info.st_mode & 0o077 or info.st_size != len(unit)
                     or target.read_bytes() != unit.encode("ascii")):
                 raise ValueError("existing service differs or is unsafe; refusing replacement")
+    sync_directory(unit_dir)
     sync_directory(root)
     return target

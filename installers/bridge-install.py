@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import subprocess
 import sys
 import uuid
 
@@ -52,12 +53,16 @@ def main():
     os.umask(0o077)
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
-    for command in ("install", "run", "service"):
+    for command in ("install", "run", "service", "switch"):
         a = sub.add_parser(command)
         for name in ("bundle", "root", "key"):
             a.add_argument(name, type=Path)
         a.add_argument("--version", required=True)
         a.add_argument("--revision", required=True)
+        if command == "switch":
+            a.add_argument("--to-bundle", type=Path, required=True)
+            a.add_argument("--to-revision", required=True)
+            a.add_argument("--pair-signature", type=Path, required=True)
         if command == "install":
             a.add_argument("--origin", required=True)
             a.add_argument("--bind", default="127.0.0.1:8080")
@@ -98,10 +103,15 @@ def main():
                   issue(state / "auth" / "sessions.json", ship, master, 900), flush=True)
         else:
             root = existing_root(args.root)
-            if args.command == "service":
-                existing_root(root / "prefix")
-            prefix = native_lab.verify_prefix(args.bundle, root / "prefix", args.key, **pins)
-            state = root / "state"
+            from bridge_switch import slot, switch
+            state = existing_root(root / "state")
+            existing_root(root / "prefix")
+            if args.command == "switch":
+                validate_release(args.version, args.to_revision)
+                switch(root, state, args)
+                return 0
+            prefix = existing_root(slot(root, args.revision))
+            native_lab.verify_prefix(args.bundle, prefix, args.key, **pins)
             if args.command == "service":
                 from bridge_service import publish
                 native_lab.verify_state_release(prefix, existing_root(state))
@@ -115,7 +125,7 @@ def main():
         except KeyboardInterrupt:
             pass
         return 0
-    except (ValueError, OSError, RuntimeError) as exc:
+    except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         p.exit(1, "Bridge installation refused: " + str(exc) + "\n")
 
 

@@ -14,7 +14,7 @@ For unattended preparation only append `--prepare-only`; use the existing native
 sh installers/bridge-install.sh run BUNDLE_DIR ROOT TRUSTED_PUBLIC_KEY --version 4.2.3 --revision VERIFIED_40_HEX_TERMINAL_REVISION
 ```
 
-A failed bootstrap preserves its partial state for inspection; do not retry over that state. This entrypoint does not adopt an existing database, create a system-wide service, terminate another Bridge, install a TLS proxy or activate a production release. It does not replace the token-only Server enrollment installer. The current combined candidate still needs a signed executable bundle and full native verification.
+A failed bootstrap preserves its partial state for inspection; do not retry over that state. This entrypoint does not adopt an existing database, create a system-wide service, terminate another Bridge, install a TLS proxy or activate a production release. It does not replace the token-only Server enrollment installer. Production activation remains gated.
 
 ### Supervised user service
 
@@ -26,3 +26,13 @@ systemctl --user enable --now "$unit"
 ```
 
 The service command verifies the staged release and state binding before writing a private unit under ROOT. It refuses a conflicting unit file. Activation is explicit. The user manager must be running for automatic restarts. The unit rechecks signatures at startup and allows the supervisor to shut down Bridge before SSDB. To deactivate, run `systemctl --user disable --now arcum-bridge.service`. This preserves the installation and database. Do not move or repurpose the checkout while enabled.
+
+### Offline laboratory switch and rollback
+
+Stop and disable the current user unit before switching. Keep a consistent offline backup and both signed bundles. Only same-version format 3 builds with the same canonical SSDB and schema binaries are eligible. The trusted release signer must separately approve bidirectional state compatibility. The Ed25519 signature covers ASCII `arcum-lab-reversible-v1` followed by the two lowercase manifest SHA-256 hex digests in ascending order, one field per line with a final LF. Keep signing keys off the installation host.
+
+```sh
+sh installers/bridge-install.sh switch OLD_BUNDLE ROOT TRUSTED_PUBLIC_KEY --version 4.2.3 --revision OLD_SHA --to-bundle NEW_BUNDLE --to-revision NEW_SHA --pair-signature PAIR_SIG
+```
+
+Start using run or generate the user unit using service with NEW_BUNDLE and NEW_SHA. Roll back offline with the same compatibility signature and the two bundles and revisions reversed. The switch only replaces the release binding under the supervisor lock. It retains both prefixes and does not migrate or rewind database contents. If publication is interrupted, repeat the exact switch command before starting services. A staged prefix alone never activates a release.
