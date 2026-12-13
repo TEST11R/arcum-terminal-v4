@@ -77,6 +77,7 @@ name = "arcum-store"
 version = "4.2.3"
 dependencies = [
  "arcum-domain",
+ "ed25519-dalek 2.2.0",
  "libssdb",
  "serde",
  "serde_json",

@@ -409,35 +409,122 @@ pub fn settlement_unknown(s: &Settlement, expected: u64) -> Result<Settlement, E
     }
     transition(s, expected, SettlementState::Unknown)
 }
+/// Provisioned by the accounting authority, never decoded from a receipt.
+#[derive(Clone, Copy, Debug)]
+pub struct SandboxKeys {
+    pub processor: [u8; 32],
+    pub reviewer: [u8; 32],
+    pub processor_epoch: u64,
+    pub reviewer_epoch: u64,
+    pub valid_from: u64,
+    pub expires: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct ProcessorEvidence {
-    pub settlement: Uuid,
-    pub processor_ref: Uuid,
-    pub idempotency: Uuid,
-    pub currency: Currency,
-    pub amount_minor: u64,
     pub succeeded: bool,
-    pub independently_verified: bool,
     pub digest: [u8; 32],
+    pub issued: u64,
+    pub expires: u64,
+    pub processor_signature: [u8; 64],
+    pub reviewer_signature: [u8; 64],
 }
+
+/// Both signers must independently check the immutable terms and source
+/// evidence. An Unknown transition does not change those terms.
+pub fn sandbox_receipt_bytes(
+    s: &Settlement,
+    e: &ProcessorEvidence,
+    keys: &SandboxKeys,
+    accounting: Uuid,
+    policy_revision: u64,
+) -> Result<Vec<u8>, Error> {
+    let ids = [
+        accounting,
+        s.id,
+        s.provider_ship,
+        s.ledger_transaction,
+        s.idempotency,
+        s.processor_ref.ok_or(Error::State)?,
+        s.requester,
+        s.approver.ok_or(Error::State)?,
+    ];
+    if !nonnil(&ids)
+        || s.amount_minor == 0
+        || s.approver == Some(s.requester)
+        || s.approver == Some(s.provider_ship)
+        || s.requester == s.provider_ship
+        || policy_revision == 0
+        || keys.processor_epoch == 0
+        || keys.reviewer_epoch == 0
+        || e.digest == [0; 32]
+        || e.issued == 0
+        || e.issued < keys.valid_from
+        || e.expires > keys.expires
+        || e.expires <= e.issued
+    {
+        return Err(Error::Invalid);
+    }
+    let mut bytes = b"arcum/sandbox-settlement/v1\0".to_vec();
+    for id in ids {
+        bytes.extend(id.as_bytes());
+    }
+    for number in [
+        policy_revision,
+        s.amount_minor,
+        keys.processor_epoch,
+        keys.reviewer_epoch,
+        e.issued,
+        e.expires,
+    ] {
+        bytes.extend(number.to_be_bytes());
+    }
+    bytes.extend(s.currency.code());
+    bytes.push(u8::from(e.succeeded));
+    bytes.extend(e.digest);
+    Ok(bytes)
+}
+
+pub fn sandbox_review_bytes(receipt: &[u8], signature: &[u8; 64]) -> Vec<u8> {
+    let mut bytes = b"arcum/sandbox-settlement-review/v1\0".to_vec();
+    bytes.extend(receipt);
+    bytes.extend(signature);
+    bytes
+}
+
 pub fn reconcile_settlement(
     s: &Settlement,
     expected: u64,
     e: &ProcessorEvidence,
+    keys: &SandboxKeys,
+    accounting: Uuid,
+    policy_revision: u64,
+    now: u64,
 ) -> Result<Settlement, Error> {
+    use ed25519_dalek::{Signature, VerifyingKey};
     if !matches!(
         s.state,
         SettlementState::Submitted | SettlementState::Unknown
-    ) || !e.independently_verified
-        || e.digest == [0; 32]
-        || e.settlement != s.id
-        || Some(e.processor_ref) != s.processor_ref
-        || e.idempotency != s.idempotency
-        || e.currency != s.currency
-        || e.amount_minor != s.amount_minor
+    ) || now < e.issued
+        || now >= e.expires
     {
         return Err(Error::Unknown);
     }
+    let receipt = sandbox_receipt_bytes(s, e, keys, accounting, policy_revision)?;
+    let processor = VerifyingKey::from_bytes(&keys.processor).map_err(|_| Error::Denied)?;
+    let reviewer = VerifyingKey::from_bytes(&keys.reviewer).map_err(|_| Error::Denied)?;
+    if processor == reviewer || processor.is_weak() || reviewer.is_weak() {
+        return Err(Error::Denied);
+    }
+    processor
+        .verify_strict(&receipt, &Signature::from_bytes(&e.processor_signature))
+        .map_err(|_| Error::Denied)?;
+    reviewer
+        .verify_strict(
+            &sandbox_review_bytes(&receipt, &e.processor_signature),
+            &Signature::from_bytes(&e.reviewer_signature),
+        )
+        .map_err(|_| Error::Denied)?;
     transition(
         s,
         expected,
@@ -447,4 +534,140 @@ pub fn reconcile_settlement(
             SettlementState::Failed
         },
     )
+}
+
+#[cfg(test)]
+mod sandbox_tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+    fn fixture(success: bool) -> (Settlement, ProcessorEvidence, SandboxKeys, Uuid) {
+        let processor = SigningKey::from_bytes(&[3; 32]);
+        let reviewer = SigningKey::from_bytes(&[5; 32]);
+        let keys = SandboxKeys {
+            processor: processor.verifying_key().to_bytes(),
+            reviewer: reviewer.verifying_key().to_bytes(),
+            processor_epoch: 3,
+            reviewer_epoch: 5,
+            valid_from: 1,
+            expires: 100,
+        };
+        let id = Uuid::new_v4;
+        let scope = id();
+        let s = Settlement {
+            id: id(),
+            provider_ship: id(),
+            currency: Currency::new(*b"USD").unwrap(),
+            amount_minor: 123,
+            ledger_transaction: id(),
+            idempotency: id(),
+            requester: id(),
+            approver: Some(id()),
+            processor_ref: Some(id()),
+            state: SettlementState::Submitted,
+            revision: 3,
+        };
+        let mut e = ProcessorEvidence {
+            succeeded: success,
+            digest: [7; 32],
+            issued: 10,
+            expires: 20,
+            processor_signature: [0; 64],
+            reviewer_signature: [0; 64],
+        };
+        let bytes = sandbox_receipt_bytes(&s, &e, &keys, scope, 2).unwrap();
+        e.processor_signature = processor.sign(&bytes).to_bytes();
+        e.reviewer_signature = reviewer
+            .sign(&sandbox_review_bytes(&bytes, &e.processor_signature))
+            .to_bytes();
+        (s, e, keys, scope)
+    }
+
+    #[test]
+    fn signed_results_close_unknown_once() {
+        for success in [true, false] {
+            let (s, e, k, scope) = fixture(success);
+            let unknown = settlement_unknown(&s, 3).unwrap();
+            assert_eq!(
+                reconcile_settlement(&unknown, 3, &e, &k, scope, 2, 10),
+                Err(Error::Stale)
+            );
+            let done = reconcile_settlement(&unknown, 4, &e, &k, scope, 2, 10).unwrap();
+            assert_eq!(
+                done.state,
+                if success {
+                    SettlementState::Confirmed
+                } else {
+                    SettlementState::Failed
+                }
+            );
+            assert!(reconcile_settlement(&done, 5, &e, &k, scope, 2, 10).is_err());
+        }
+    }
+
+    #[test]
+    fn signed_receipts_bind_terms_scope_epoch_time_and_independent_review() {
+        let (s, e, k, scope) = fixture(true);
+        for now in [9, 20] {
+            assert!(reconcile_settlement(&s, 3, &e, &k, scope, 2, now).is_err());
+        }
+        assert!(reconcile_settlement(&s, 3, &e, &k, Uuid::new_v4(), 2, 12).is_err());
+        assert!(reconcile_settlement(&s, 3, &e, &k, scope, 3, 12).is_err());
+        for bad in [
+            SandboxKeys {
+                reviewer: k.processor,
+                ..k
+            },
+            SandboxKeys {
+                processor_epoch: 4,
+                ..k
+            },
+            SandboxKeys {
+                reviewer_epoch: 6,
+                ..k
+            },
+            SandboxKeys { expires: 15, ..k },
+        ] {
+            assert!(reconcile_settlement(&s, 3, &e, &bad, scope, 2, 12).is_err());
+        }
+        for bad in [
+            Settlement {
+                amount_minor: 124,
+                ..s.clone()
+            },
+            Settlement {
+                ledger_transaction: Uuid::new_v4(),
+                ..s.clone()
+            },
+            Settlement {
+                provider_ship: Uuid::new_v4(),
+                ..s.clone()
+            },
+            Settlement {
+                currency: Currency::new(*b"EUR").unwrap(),
+                ..s.clone()
+            },
+        ] {
+            assert!(reconcile_settlement(&bad, 3, &e, &k, scope, 2, 12).is_err());
+        }
+        for bad in [
+            ProcessorEvidence {
+                succeeded: false,
+                ..e.clone()
+            },
+            ProcessorEvidence {
+                reviewer_signature: [0; 64],
+                ..e.clone()
+            },
+            ProcessorEvidence {
+                digest: [9; 32],
+                ..e.clone()
+            },
+            ProcessorEvidence {
+                processor_signature: [0; 64],
+                ..e.clone()
+            },
+        ] {
+            assert!(reconcile_settlement(&s, 3, &bad, &k, scope, 2, 12).is_err());
+        }
+    }
 }

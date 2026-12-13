@@ -13,19 +13,30 @@ struct PostedLine {
     line: Line,
 }
 #[derive(Clone)]
-pub struct Ledger(Rack);
+pub struct Ledger(Rack, Option<finance::SandboxKeys>);
 impl Ledger {
     pub fn open(
         registry: &RouteRegistry,
         scope: ScopeKey,
         connection: &Path,
     ) -> Result<Self, StoreError> {
-        Ok(Self(Rack::open_initialized(
-            registry,
-            scope,
-            connection,
-            Purpose::PlatformAccounting,
-        )?))
+        Ok(Self(
+            Rack::open_initialized(registry, scope, connection, Purpose::PlatformAccounting)?,
+            None,
+        ))
+    }
+
+    /// Only trusted provisioning can supply sandbox verification keys.
+    /// The ordinary admin reader remains unconfigured.
+    pub fn open_sandbox(
+        registry: &RouteRegistry,
+        scope: ScopeKey,
+        connection: &Path,
+        keys: finance::SandboxKeys,
+    ) -> Result<Self, StoreError> {
+        let mut ledger = Self::open(registry, scope, connection)?;
+        ledger.1 = Some(keys);
+        Ok(ledger)
     }
     fn read_all(&self, f: &Fence) -> Result<Vec<Transaction>, StoreError> {
         let rows = self.0.list::<Transaction>(f, "TRANSACTION")?;
@@ -559,6 +570,25 @@ impl Ledger {
         {
             return Err(StoreError::Denied);
         }
+        self.settlement_source(&f, &old.value)?;
+        for (key, kind) in [
+            (
+                format!("@settlement-source/{}", old.value.ledger_transaction),
+                "SETTLEMENT_SOURCE",
+            ),
+            (
+                format!("@settlement-key/{}", old.value.idempotency),
+                "SETTLEMENT_KEY",
+            ),
+        ] {
+            let record = self
+                .0
+                .get::<Uuid>(&f, &key, kind)?
+                .ok_or(StoreError::Decode)?;
+            if record.rev != 1 || record.value != g.object {
+                return Err(StoreError::Decode);
+            }
+        }
         let processor = old.value.processor_ref.ok_or(StoreError::Denied)?;
         let marker = self
             .0
@@ -569,7 +599,15 @@ impl Ledger {
         }
         let (s, action) = match evidence {
             Some(e) => (
-                finance::reconcile_settlement(&old.value, expected, e),
+                finance::reconcile_settlement(
+                    &old.value,
+                    expected,
+                    e,
+                    self.1.as_ref().ok_or(StoreError::Denied)?,
+                    self.0.scope.tenant,
+                    self.0.scope.policy_revision,
+                    now,
+                ),
                 "SANDBOX_RECONCILE",
             ),
             None => (

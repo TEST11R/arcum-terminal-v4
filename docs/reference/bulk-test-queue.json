@@ -5,6 +5,12 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-V423-SIGNED-SANDBOX",
+      "work": "Validate independent sandbox key provisioning, rollover and crash recovery before enabling processor adapters. Live settlement remains disabled.",
+      "development": "Two signed receipt domain tests, three proof pacing tests and settlement_live on two disposable optimized c793691 racks passed. Submitted to Unknown to Confirmed persisted across a ledger reopen. Missing reviewer signature and unconfigured authority were denied.",
+      "status": "pending"
+    },
+    {
       "id": "T4-V423-AUTH-WORKER",
       "work": "Verify separate-host worker placement, live destination authorization and persistent Auth restart with the signed deployment.",
       "development": "Auth 2beb6c9 and Terminal 6ab9b30 passed native Auth restart, HTTPS browser and bearer admission, revoked credential, wrong audience and origin refusals on separate optimized c793691 racks. Mini Horizon 4c8e0c0 passed 47 SDK and scheduler tests locally. ANP stream review and ZERO remain open.",

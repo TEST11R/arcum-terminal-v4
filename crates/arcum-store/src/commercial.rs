@@ -11,11 +11,7 @@ use libssdb::client::{
     Scalar, ScalarRef, Session,
 };
 use serde::{de::DeserializeOwned, Serialize};
-use std::{
-    path::Path,
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
-};
+use std::{path::Path, sync::Arc};
 use uuid::Uuid;
 pub const TABLE: &str = "commercial-v1";
 pub const COLUMNS: &[&str] = &["!text", "text", "text", "text", "text", "integer"];
@@ -25,7 +21,7 @@ const FENCE_ROW: u64 = 1;
 pub(super) struct Rack {
     pub scope: ScopeKey,
     session: Arc<Session>,
-    wake: Arc<Mutex<Vec<Instant>>>,
+    pacing: crate::ship_authority::ProofPacing,
 }
 pub(super) struct Fence {
     pub version: u64,
@@ -150,7 +146,13 @@ impl Rack {
         if scope.purpose != purpose
             || !matches!(
                 purpose,
-                Purpose::ShipCommercial | Purpose::ProviderCapacity | Purpose::PlatformAccounting | Purpose::Platform | Purpose::PlatformVerification | Purpose::PlatformCases | Purpose::Audit
+                Purpose::ShipCommercial
+                    | Purpose::ProviderCapacity
+                    | Purpose::PlatformAccounting
+                    | Purpose::Platform
+                    | Purpose::PlatformVerification
+                    | Purpose::PlatformCases
+                    | Purpose::Audit
             )
         {
             return Err(StoreError::Denied);
@@ -191,21 +193,12 @@ impl Rack {
         let rack = Self {
             scope,
             session: Arc::new(session),
-            wake: Arc::new(Mutex::new(Vec::new())),
+            pacing: crate::ship_authority::ProofPacing::new(&endpoint)?,
         };
         Ok(rack)
     }
     fn admit(&self) -> Result<(), StoreError> {
-        let mut calls = self.wake.lock().map_err(|_| StoreError::Denied)?;
-        let now = Instant::now();
-        calls.retain(|t| {
-            now.duration_since(*t) < Duration::from_millis(crate::schema::WAKE_WINDOW_MS.into())
-        });
-        if calls.len() >= crate::schema::WAKE_MAXIMUM as usize {
-            return Err(StoreError::Limit);
-        }
-        calls.push(now);
-        Ok(())
+        self.pacing.admit()
     }
     pub fn fence(&self) -> Result<Fence, StoreError> {
         self.admit()?;
