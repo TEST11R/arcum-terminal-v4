@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import tempfile
 
 from install import sync_directory
@@ -70,3 +71,47 @@ WantedBy=default.target
     sync_directory(unit_dir)
     sync_directory(root)
     return target
+
+
+def require_unused_unit():
+    """Refuse existing units, including inactive or masked installations."""
+    result = subprocess.run(
+        ["/usr/bin/systemctl", "--user", "show", "--property=LoadState",
+         "--value", "arcum-bridge.service"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, timeout=15, check=False,
+    )
+    if result.stdout.strip() != "not-found":
+        raise ValueError("working user service manager with unused arcum-bridge.service required")
+
+
+def preflight_activation(root, bundle, key):
+    """Reject unsupported service inputs before native state provisioning."""
+    root = trusted_parent(root)
+    if not re.fullmatch(r"/[a-zA-Z0-9_./+-]+", str(root)):
+        raise ValueError("service requires protected absolute paths without special characters")
+    argument(Path(__file__).with_name("bridge-install.py"))
+    argument(bundle, True)
+    argument(key)
+    require_unused_unit()
+
+
+def activate(unit):
+    """Request a start only for the newly published, explicitly selected unit."""
+    unit = argument(unit)
+    require_unused_unit()
+    # No --force, no replacement, no system-wide configuration or sudo.
+    # An interrupted or failed enable may leave a unit installed; preserve
+    # state and report the uncertainty rather than retrying or deleting it.
+    try:
+        subprocess.run(
+            ["/usr/bin/systemctl", "--user", "enable", "--now", unit],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            timeout=90, check=True,
+        )
+        subprocess.run(
+            ["/usr/bin/systemctl", "--user", "is-active", "--quiet", "arcum-bridge.service"],
+            stdin=subprocess.DEVNULL, timeout=15, check=True,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError("user service activation failed or is uncertain; state preserved; inspect systemctl --user status arcum-bridge.service") from exc

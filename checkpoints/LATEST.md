@@ -379,3 +379,12 @@ The optimized SentinelX candidate and cross-host qualification remain pending.
 Bridge accepts a previous transfer ID when resuming a streaming resource copy or move. Resume requires an existing destination stage and current grants.
 
 Platform staged file restoration now verifies the signed previous payload and configured installed version before atomically restoring retained bytes.
+
+
+Bridge one-command service candidate: explicit `--enable-user-service` provisions a fresh signed Bridge and requests activation of its dedicated user unit in the same interactive command. Existing units and installations are refused. Unexpected listener exit is a supervisor failure; engine shutdown is bounded. Syntax verification only; native service activation not yet exercised for this change. Production status unchanged.
+
+
+Signed fresh Bridge installation and the existing supervisor now accept explicitly provisioned Arcum Auth with an exact Ship/Master mapping and private external credential references. No local bearer or fallback session store is created for external mode. Existing local state and signed release checks are retained. Python syntax verification passed; native external Auth deployment and restart not yet exercised. Production gates remain unchanged.
+
+
+Native upload publication reconciliation candidate: FileUpload Status now optionally returns published_size (null or unsigned byte count). A private connector receipt binds the existing upload identity, exact size, content digest and post-rename file identity. The receipt is durably written after no-replace publication. A fresh authorized Publish for the same upload verifies the exact current destination and digest before returning success; it never overwrites. Stream transfer resume uses the published size only as a hint and rehashes the pinned source before reconciliation. Cross-resource move also requires a current matching publication status before source removal; old workers without receipts cannot confirm removal. Browser publication recovery is explicit, with no retransmission after a recorded publication. Receipts are bounded to 4096 per journal, not automatically pruned, and cannot be removed with Abort. Failure between rename and receipt creation remains uncertain and requires inspection. Source disappearance, changed identity or missing receipt never implies success. No direct peer transfer, atomic cross-host move, production activation or new grant is claimed. Implementation only; full native compilation and integration pending.

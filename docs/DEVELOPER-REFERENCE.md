@@ -604,3 +604,18 @@ All Terminal binaries report their Cargo workspace version on an exact standalon
 ### Recoverable folder move
 
 The existing File Manager can move a bounded tree between distinct resources using current DirectoryList, FileStat, FileRead, FileRemove, DirectoryRemove, DirectoryCreate and FileUpload grants. A tab-local recovery record retains source identities and exact native transfer IDs before writes. Confirmed file moves precede empty-directory cleanup. A resumed file uses its original stage and preflight identity; uncertain directory mutations are not replayed and need inspection. This is non-atomic and does not provide cross-host ANP transport or a durable server-side batch transaction. Native build and browser integration are pending.
+
+
+### Signed Bridge single-command user service activation
+
+The explicit `--enable-user-service` option on `bridge-install.sh install` provisions a fresh signed Bridge and requests activation of its dedicated user unit in the same interactive command. It refuses existing unit names and never replaces an existing installation. A failed or uncertain activation preserves state for operator reconciliation. Unexpected listener exit, including status zero, is a supervisor failure; engine shutdown is bounded within the unit stop budget. Existing foreground and prepare-only modes are unchanged. User service manager and external HTTPS remain prerequisites; production and remote execution are not qualified.
+
+
+### Signed Bridge external account authority
+
+The signed fresh Bridge installer accepts `--arcum-auth-config PRIVATE_JSON --ship SHIP_UUID --master ACCOUNT_UUID` to select an independently provisioned Arcum Auth provider. The private document uses the existing native `arcum_auth` configuration schema; the explicit Ship and Master must match its bindings. The installer validates the provider configuration and private credential paths before provisioning. No local account session store or bootstrap bearer is issued in external mode. The supervised launcher checks the existing state and release bindings and accepts exactly one authentication mode, including external Auth on restart. Native Auth introspection and membership checks remain mandatory; no account mapping is inferred, no fallback is installed, and no existing database is migrated.
+
+
+### File upload publication reconciliation
+
+FileUpload Status now optionally returns published_size (null or unsigned byte count). A private connector receipt binds the existing upload identity, exact size, content digest and post-rename file identity. The receipt is durably written after no-replace publication. A fresh authorized Publish for the same upload verifies the exact current destination and digest before returning success; it never overwrites. Stream transfer resume uses the published size only as a hint and rehashes the pinned source before reconciliation. Cross-resource move also requires a current matching publication status before source removal; old workers without receipts cannot confirm removal. Browser publication recovery is explicit, with no retransmission after a recorded publication. Receipts are bounded to 4096 per journal, not automatically pruned, and cannot be removed with Abort. Failure between rename and receipt creation remains uncertain and requires inspection. Source disappearance, changed identity or missing receipt never implies success. No direct peer transfer, atomic cross-host move, production activation or new grant is claimed.

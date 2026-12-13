@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Reconcile durably recorded upload publication, including explicit browser and streamed transfer recovery; require current receipt before source removal.
+
+- Wire preprovisioned external Arcum Auth into fresh signed Bridge installation and supervised restart with exact Ship/Master binding, without issuing local credentials.
+
+- Enable explicit single-command signed Bridge user service installation and restart on unexpected listener exit; bound engine stop during supervised shutdown.
+
 - Resume an interrupted streaming resource transfer with its previous transfer ID.
 
 - Require the signed previous release when restoring a staged binary.

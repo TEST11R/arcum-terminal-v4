@@ -1,5 +1,5 @@
 //! Private connector staging for signed, create-only uploads.
-use super::{lock_write_root, move_parent, unix_now, ReadError};
+use super::{file_identity, lock_write_root, move_parent, unix_now, ReadError};
 use arcum_domain::{
     execution_authority::{operation_digest, operation_hasher, Actor, Binding},
     typed_read::{ReadDispatch, ReadRequest, UploadStep, MAX_UPLOAD_BYTES},
@@ -8,7 +8,7 @@ use sha2::Digest;
 use std::{
     ffi::CString,
     fs::File,
-    io::{ErrorKind, Read},
+    io::{ErrorKind, Read, Write},
     os::{
         fd::{AsRawFd, FromRawFd},
         unix::fs::{FileExt, MetadataExt},
@@ -16,6 +16,8 @@ use std::{
 };
 
 const MAX_STAGED: usize = 32;
+const MAX_RECEIPTS: usize = 4096;
+const RECEIPT_BYTES: usize = 72;
 
 fn before(expires: u64) -> Result<(), ReadError> {
     if unix_now()? >= expires {
@@ -35,6 +37,110 @@ fn staging(journal: &File) -> Result<File, ReadError> {
     let (dir, _) = move_parent(journal, "upload-staging/item")?;
     lock_write_root(&dir)?;
     Ok(dir)
+}
+
+// The staging lock is held across every operation, including receipt access.
+// Keep completed receipts outside the bounded active staging directory.
+fn receipts(journal: &File) -> Result<File, ReadError> {
+    let result = unsafe { libc::mkdirat(journal.as_raw_fd(), c"upload-receipts".as_ptr(), 0o700) };
+    if result == 0 {
+        journal.sync_all().map_err(|_| ReadError::Io)?;
+    } else if std::io::Error::last_os_error().kind() != ErrorKind::AlreadyExists {
+        return Err(ReadError::Io);
+    }
+    let (dir, _) = move_parent(journal, "upload-receipts/item")?;
+    Ok(dir)
+}
+
+struct Publication {
+    size: u64,
+    digest: [u8; 32],
+    identity: [u8; 32],
+}
+
+fn load_receipt(dir: &File, name: &CString) -> Result<Option<Publication>, ReadError> {
+    let Some(mut file) = open_stage(dir, name, libc::O_RDONLY)? else {
+        return Ok(None);
+    };
+    if file.metadata().map_err(|_| ReadError::Io)?.len() != RECEIPT_BYTES as u64 {
+        return Err(ReadError::Stale);
+    }
+    let mut bytes = [0; RECEIPT_BYTES];
+    file.read_exact(&mut bytes).map_err(|_| ReadError::Io)?;
+    let mut size = [0; 8];
+    let mut digest = [0; 32];
+    let mut identity = [0; 32];
+    size.copy_from_slice(&bytes[..8]);
+    digest.copy_from_slice(&bytes[8..40]);
+    identity.copy_from_slice(&bytes[40..]);
+    let size = u64::from_be_bytes(size);
+    if size > MAX_UPLOAD_BYTES || identity == [0; 32] {
+        return Err(ReadError::Stale);
+    }
+    Ok(Some(Publication { size, digest, identity }))
+}
+
+fn reserve_receipt(dir: &File) -> Result<(), ReadError> {
+    let entries = std::fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))
+        .map_err(|_| ReadError::Io)?;
+    if entries.take(MAX_RECEIPTS).count() >= MAX_RECEIPTS {
+        return Err(ReadError::Denied);
+    }
+    Ok(())
+}
+
+fn save_receipt(dir: &File, name: &CString, receipt: &Publication) -> Result<(), ReadError> {
+    let mut file = open_stage(dir, name, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?
+        .ok_or(ReadError::Io)?;
+    file.write_all(&receipt.size.to_be_bytes())
+        .and_then(|()| file.write_all(&receipt.digest))
+        .and_then(|()| file.write_all(&receipt.identity))
+        .and_then(|()| file.sync_all())
+        .map_err(|_| ReadError::Io)?;
+    dir.sync_all().map_err(|_| ReadError::Io)
+}
+
+fn current_publication(
+    parent: &File,
+    name: &CString,
+    receipt: &Publication,
+    expires: u64,
+) -> Result<File, ReadError> {
+    before(expires)?;
+    let file = open_stage(parent, name, libc::O_RDONLY)?.ok_or(ReadError::Stale)?;
+    let metadata = file.metadata().map_err(|_| ReadError::Io)?;
+    if metadata.len() != receipt.size || file_identity(&metadata) != receipt.identity {
+        return Err(ReadError::Stale);
+    }
+    Ok(file)
+}
+
+fn verify_publication(
+    parent: &File,
+    name: &CString,
+    receipt: &Publication,
+    expires: u64,
+) -> Result<(), ReadError> {
+    let mut file = current_publication(parent, name, receipt, expires)?;
+    let mut hash = operation_hasher();
+    let mut remaining = receipt.size;
+    let mut buffer = [0; 32768];
+    while remaining != 0 {
+        before(expires)?;
+        let count = remaining.min(buffer.len() as u64) as usize;
+        file.read_exact(&mut buffer[..count]).map_err(|_| ReadError::Io)?;
+        hash.update(&buffer[..count]);
+        remaining -= count as u64;
+    }
+    if <[u8; 32]>::from(hash.finalize()) != receipt.digest
+        || file_identity(&file.metadata().map_err(|_| ReadError::Io)?) != receipt.identity
+    {
+        return Err(ReadError::Stale);
+    }
+    // Reopen the name: the original file handle alone is not evidence that
+    // the destination still refers to that file.
+    current_publication(parent, name, receipt, expires)?;
+    Ok(())
 }
 
 fn entry_name(
@@ -147,29 +253,16 @@ fn append(
     Ok(existing + tail.len() as u64)
 }
 
-// Separate from the stage quota. Only a fixed-size commitment is retained.
-// Slot collisions evict evidence and fail closed, never authorize another upload.
-fn receipt_slot(name: &CString) -> Result<CString, ReadError> {
-    CString::new([b"upload-proof-".as_slice(), &name.as_bytes()[..4]].concat())
-        .map_err(|_| ReadError::Denied)
-}
-
-fn commitment(name: &CString, file: &File, digest: &[u8; 32]) -> Result<[u8; 32], ReadError> {
-    let metadata = file.metadata().map_err(|_| ReadError::Io)?;
-    let mut material = b"arcum/published-upload/v1\0".to_vec();
-    material.extend_from_slice(name.as_bytes());
-    material.extend_from_slice(&super::file_identity(&metadata));
-    material.extend_from_slice(digest);
-    Ok(operation_digest(&material))
-}
-
-fn verify_contents(
-    mut file: &File,
+fn publish(
+    stage: (&File, &CString),
+    destination: (&File, &CString),
     size: u64,
     expected: &[u8; 32],
     expires: u64,
-) -> Result<(), ReadError> {
-    let initial = super::file_identity(&file.metadata().map_err(|_| ReadError::Io)?);
+) -> Result<Publication, ReadError> {
+    let (dir, name) = stage;
+    let (target, destination_name) = destination;
+    let mut file = open_stage(dir, name, libc::O_RDONLY)?.ok_or(ReadError::Stale)?;
     if file.metadata().map_err(|_| ReadError::Io)?.len() != size {
         return Err(ReadError::Stale);
     }
@@ -188,55 +281,6 @@ fn verify_contents(
     if digest != *expected {
         return Err(ReadError::Stale);
     }
-    if super::file_identity(&file.metadata().map_err(|_| ReadError::Io)?) != initial {
-        return Err(ReadError::Stale);
-    }
-    Ok(())
-}
-
-fn verify_publication(
-    journal: &File,
-    name: &CString,
-    destination: (&File, &CString),
-    size: u64,
-    digest: &[u8; 32],
-    expires: u64,
-) -> Result<(), ReadError> {
-    let slot = receipt_slot(name)?;
-    let receipt = open_stage(journal, &slot, libc::O_RDONLY)?.ok_or(ReadError::Stale)?;
-    if receipt.metadata().map_err(|_| ReadError::Io)?.len() != 32 {
-        return Err(ReadError::Stale);
-    }
-    let mut proof = [0; 32];
-    receipt
-        .read_exact_at(&mut proof, 0)
-        .map_err(|_| ReadError::Io)?;
-    let current =
-        || open_stage(destination.0, destination.1, libc::O_RDONLY)?.ok_or(ReadError::Stale);
-    let file = current()?;
-    if commitment(name, &file, digest)? != proof {
-        return Err(ReadError::Stale);
-    }
-    verify_contents(&file, size, digest, expires)?;
-    before(expires)?;
-    if commitment(name, &current()?, digest)? != proof {
-        return Err(ReadError::Stale);
-    }
-    Ok(())
-}
-
-fn publish(
-    journal: &File,
-    stage: (&File, &CString),
-    destination: (&File, &CString),
-    size: u64,
-    expected: &[u8; 32],
-    expires: u64,
-) -> Result<(), ReadError> {
-    let (dir, name) = stage;
-    let (target, destination_name) = destination;
-    let file = open_stage(dir, name, libc::O_RDONLY)?.ok_or(ReadError::Stale)?;
-    verify_contents(&file, size, expected, expires)?;
     file.sync_all().map_err(|_| ReadError::Io)?;
     before(expires)?;
     let result = unsafe {
@@ -254,18 +298,13 @@ fn publish(
     }
     target.sync_all().map_err(|_| ReadError::Io)?;
     dir.sync_all().map_err(|_| ReadError::Io)?;
-    let proof = commitment(name, &file, expected)?;
-    let slot = receipt_slot(name)?;
-    // A torn write can never match a new commitment. Serialize under the
-    // staging lock, and sync the receipt before returning publication success.
-    let receipt = open_stage(journal, &slot, libc::O_RDWR | libc::O_CREAT)?.ok_or(ReadError::Io)?;
-    receipt.set_len(0).map_err(|_| ReadError::Io)?;
-    receipt.write_all_at(&proof, 0).map_err(|_| ReadError::Io)?;
-    receipt
-        .sync_all()
-        .and_then(|_| journal.sync_all())
-        .map_err(|_| ReadError::Io)?;
-    Ok(())
+    let receipt = Publication {
+        size,
+        digest,
+        identity: file_identity(&file.metadata().map_err(|_| ReadError::Io)?),
+    };
+    current_publication(target, destination_name, &receipt, expires)?;
+    Ok(receipt)
 }
 
 pub(super) fn execute(
@@ -296,7 +335,9 @@ pub(super) fn execute(
     {
         return Err(ReadError::Denied);
     }
+    let receipt_dir = receipts(journal)?;
     before(expires)?;
+    let receipt = load_receipt(&receipt_dir, &name)?;
     let status = match action {
         UploadStep::Status => {
             let file = open_stage(&dir, &name, libc::O_RDONLY)?;
@@ -306,9 +347,21 @@ pub(super) fn execute(
                 .transpose()
                 .map_err(|_| ReadError::Io)?
                 .map_or(0, |m| m.len());
-            serde_json::json!({"received":received,"staged":file.is_some()})
+            let published_size = if let Some(receipt) = &receipt {
+                if file.is_some() {
+                    return Err(ReadError::Stale);
+                }
+                current_publication(&parent, &destination_name, receipt, expires)?;
+                Some(receipt.size)
+            } else {
+                None
+            };
+            serde_json::json!({"received":received,"staged":file.is_some(),"published_size":published_size})
         }
         UploadStep::Append { offset, .. } => {
+            if receipt.is_some() {
+                return Err(ReadError::Stale);
+            }
             let received = append(&dir, &name, *offset, bytes, expires)?;
             serde_json::json!({"received":received,"staged":true})
         }
@@ -316,37 +369,39 @@ pub(super) fn execute(
             size,
             content_digest,
         } => {
-            if *size == 0 && append(&dir, &name, 0, &[], expires)? != 0 {
-                return Err(ReadError::Stale);
+            if let Some(receipt) = &receipt {
+                if receipt.size != *size || receipt.digest != *content_digest
+                    || open_stage(&dir, &name, libc::O_RDONLY)?.is_some()
+                {
+                    return Err(ReadError::Stale);
+                }
+                verify_publication(&parent, &destination_name, receipt, expires)?;
+                receipt_dir.sync_all().map_err(|_| ReadError::Io)?;
+            } else {
+                // Reserve bounded journal capacity before an irreversible rename.
+                reserve_receipt(&receipt_dir)?;
+                if *size == 0 && append(&dir, &name, 0, &[], expires)? != 0 {
+                    return Err(ReadError::Stale);
+                }
+                let completed = publish(
+                    (&dir, &name),
+                    (&parent, &destination_name),
+                    *size,
+                    content_digest,
+                    expires,
+                )?;
+                // A failure between rename and this durable receipt remains
+                // uncertain. Never infer publication from equal destination bytes.
+                save_receipt(&receipt_dir, &name, &completed)?;
             }
-            publish(
-                journal,
-                (&dir, &name),
-                (&parent, &destination_name),
-                *size,
-                content_digest,
-                expires,
-            )?;
             serde_json::json!({"published":true,"size_bytes":size})
         }
-        UploadStep::Verify {
-            size,
-            content_digest,
-        } => {
-            if open_stage(&dir, &name, libc::O_RDONLY)?.is_some() {
-                return Err(ReadError::Stale);
-            }
-            verify_publication(
-                journal,
-                &name,
-                (&parent, &destination_name),
-                *size,
-                content_digest,
-                expires,
-            )?;
-            serde_json::json!({"published":true,"size_bytes":size,"verified":true})
-        }
         UploadStep::Abort => {
+            // A publication receipt is not staging and cannot be erased by abort.
+            if receipt.is_some() {
+                return serde_json::to_vec(&serde_json::json!({"discarded":false}))
+                    .map_err(|_| ReadError::Io);
+            }
             let exists = open_stage(&dir, &name, libc::O_RDONLY)?.is_some();
             if exists {
                 before(expires)?;
@@ -490,26 +545,19 @@ mod tests {
             run(publish(operation_digest(&expected)), &[]).unwrap()["published"],
             true
         );
-        let verify = |digest| UploadStep::Verify {
-            size: complete,
-            content_digest: digest,
-        };
+        assert_eq!(fs::read(destination.join("output")).unwrap(), expected);
+        assert_eq!(run(UploadStep::Status, &[]).unwrap()["staged"], false);
+        assert_eq!(run(UploadStep::Status, &[]).unwrap()["published_size"], complete);
         assert_eq!(
-            run(verify(operation_digest(&expected)), &[]).unwrap()["verified"],
+            run(publish(operation_digest(&expected)), &[]).unwrap()["published"],
             true
         );
-        assert!(run(verify(operation_digest(b"wrong")), &[]).is_err());
+        assert!(matches!(run(append(0, second), second), Err(ReadError::Stale)));
+        assert_eq!(run(UploadStep::Abort, &[]).unwrap()["discarded"], false);
         assert_eq!(fs::read(destination.join("output")).unwrap(), expected);
-        assert_eq!(run(UploadStep::Status, &[]).unwrap()["staged"], false);
-        assert_eq!(run(append(0, second), second).unwrap()["received"], 4);
-        assert_eq!(run(UploadStep::Abort, &[]).unwrap()["discarded"], true);
-        assert_eq!(run(UploadStep::Status, &[]).unwrap()["staged"], false);
-        assert_eq!(fs::read(destination.join("output")).unwrap(), expected);
-        fs::remove_file(destination.join("output")).unwrap();
+        fs::rename(destination.join("output"), destination.join("old-output")).unwrap();
         fs::write(destination.join("output"), &expected).unwrap();
-        assert!(run(verify(operation_digest(&expected)), &[]).is_err());
-        fs::remove_file(destination.join("output")).unwrap();
-        assert_eq!(run(empty, &[]).unwrap()["published"], true);
-        assert_eq!(fs::metadata(destination.join("output")).unwrap().len(), 0);
+        assert!(run(publish(operation_digest(&expected)), &[]).is_err());
+        assert!(run(UploadStep::Status, &[]).is_err());
     }
 }

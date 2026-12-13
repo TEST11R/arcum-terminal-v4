@@ -16,7 +16,7 @@ import subprocess
 import time
 import uuid
 from native_bridge import (trusted_parent, private_read, replace_private,
-                           canonical_uuid, session_rows, issue)
+                           canonical_uuid, issue, validate_runtime_auth, validate_external_bootstrap)
 from bundle import stage, verify_stage, bounded
 from install import lab_manifest
 from install import locked_parent
@@ -55,10 +55,10 @@ def verify_state_release(prefix, state):
         raise ValueError('native state belongs to a different signed release; no implicit migration')
 
 
-def run(binary, *args, capture=False):
+def run(binary, *args, capture=False, timeout=60):
     result = subprocess.run([str(binary), *map(str, args)], env=NATIVE_ENV,
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, check=True, timeout=60)
+                            stderr=subprocess.PIPE, check=True, timeout=timeout)
     if capture:
         if len(result.stdout) > 65536:
             raise ValueError("unexpected bootstrap output")
@@ -112,7 +112,7 @@ def engine_process(prefix, state, lock):
         finally:
             if child.poll() is None:
                 try:
-                    run(binary, "stop", engine)
+                    run(binary, "stop", engine, timeout=20)
                 except (OSError, subprocess.SubprocessError):
                     child.terminate()
                 try:
@@ -122,7 +122,7 @@ def engine_process(prefix, state, lock):
                     child.wait()
 
 
-def create_state(prefix, state, ship, master, bind, origin, catalog):
+def create_state(prefix, state, ship, master, bind, origin, catalog, *, external_auth=None):
     state = trusted_parent(state)
     if state.exists() or state.is_symlink() or state.is_relative_to(prefix) or prefix.is_relative_to(state):
         raise ValueError("fresh separate state required")
@@ -139,6 +139,8 @@ def create_state(prefix, state, ship, master, bind, origin, catalog):
     registry = private_read(catalog)
     if not isinstance(registry, dict) or set(registry) != {"types", "relations", "tools", "issuers"}:
         raise ValueError("independently qualified catalog document required")
+    if external_auth is not None:
+        validate_external_bootstrap(external_auth, prefix, ship, master)
     state.mkdir(mode=0o700)
     # Any failure after this point preserves the exact state for inspection.
     # Never retry initialization over a visible engine or partially committed fence.
@@ -159,18 +161,23 @@ def create_state(prefix, state, ship, master, bind, origin, catalog):
                              commercial_conn, ship, capture=True)
             if route["scope"]["tenant"] != ship or commercial["scope"]["tenant"] != ship:
                 raise ValueError("unexpected bootstrapped scope")
-            auth = state / "auth"
-            auth.mkdir(mode=0o700)
-            sessions = auth / "sessions.json"
-            with locked_parent(sessions, ".session-lock") as auth_lock:
-                replace_private(sessions, {"sessions": []}, auth_lock)
+            if external_auth is None:
+                auth = state / "auth"
+                auth.mkdir(mode=0o700)
+                sessions = auth / "sessions.json"
+                with locked_parent(sessions, ".session-lock") as auth_lock:
+                    replace_private(sessions, {"sessions": []}, auth_lock)
+                account_mode = {"sessions": str(sessions)}
+            else:
+                account_mode = {"arcum_auth": external_auth}
             cfg = {"bind": bind, "https_origin": origin, "route": route,
-                   "connection": str(conn), "sessions": str(sessions), **registry,
+                   "connection": str(conn), **account_mode, **registry,
                    # Use only the canonical Master created in the native Ship.
                    # Observations still require a current enrolled signature.
                    "observation_master": master,
                    "commercial": {"route": commercial, "connection": str(commercial_conn)}}
             replace_private(state / "bridge.json", cfg, lock)
+            validate_runtime_auth(state / "bridge.json", prefix)
             replace_private(state / "release.json", release_binding(prefix), lock)
     return state
 
@@ -200,10 +207,12 @@ def managed(prefix, state, pacing_dir=None):
         verify_state_release(prefix, state)
         cfg = private_read(state / "bridge.json")
         conn, commercial = connections(state)
-        if (cfg.get("connection") != str(conn) or cfg.get("sessions") != str(state / "auth" / "sessions.json")
+        if (cfg.get("connection") != str(conn)
                 or cfg.get("commercial", {}).get("connection") != str(commercial)):
             raise ValueError("state/route mismatch")
-        session_rows(state / "auth" / "sessions.json", canonical_uuid(cfg["route"]["scope"]["tenant"]))
+        if cfg.get("sessions") is not None and cfg["sessions"] != str(state / "auth" / "sessions.json"):
+            raise ValueError("local session store must belong to this state")
+        validate_runtime_auth(state / "bridge.json", prefix)
         with engine_process(prefix, state, lock) as engine:
             binary = prefix / "bin" / "arcum-operations"
             env = {**NATIVE_ENV, **pacing, "ARCUM_NATIVE_BRIDGE_CONFIG": str(state / "bridge.json")}
@@ -212,9 +221,7 @@ def managed(prefix, state, pacing_dir=None):
             try:
                 while True:
                     if bridge.poll() is not None:
-                        if bridge.returncode:
-                            raise RuntimeError("native Bridge listener exited")
-                        return
+                        raise RuntimeError("native Bridge listener exited unexpectedly")
                     if engine.poll() is not None:
                         raise RuntimeError("dedicated engine exited")
                     time.sleep(0.25)
