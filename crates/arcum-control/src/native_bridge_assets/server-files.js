@@ -131,7 +131,7 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
     const upload=make('input');upload.type='file';upload.hidden=true;
     const pick=button('Upload',()=>upload.click());
     const pauseUpload=button('Pause upload',()=>{if(stagedUpload){stagedUpload.paused=true;update();}});
-    const resumeUpload=button('Resume upload',()=>{if(stagedUpload?.file)sendUpload();else upload.click();});
+    const resumeUpload=button('Resume upload',()=>{if(stagedUpload?.publishing)checkPublication();else if(stagedUpload?.file)sendUpload();else upload.click();});
     const cancelUpload=button('Discard upload',()=>discardUpload());
     upload.addEventListener('change',()=>{
       const f=upload.files[0];upload.value='';
@@ -207,9 +207,9 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
       pauseUpload.hidden=!stagedUpload?.sending||stagedUpload.publishing;
       pauseUpload.disabled=!stagedUpload||stagedUpload.paused;
       cancelUpload.hidden=!stagedUpload||busy;
-      resumeUpload.hidden=!stagedUpload||busy||stagedUpload.publishing;
-      resumeUpload.disabled=!listingReady;
-      resumeUpload.textContent=stagedUpload?.file?'Resume upload':'Reselect file to resume';
+      resumeUpload.hidden=!stagedUpload||busy;
+      resumeUpload.disabled=!listingReady&&!stagedUpload?.publishing;
+      resumeUpload.textContent=stagedUpload?.publishing?'Verify publication':stagedUpload?.file?'Resume upload':'Reselect file to resume';
       move.disabled=busy||!selected||!toolFor(view,'FileMove')||!toolFor(view,'DirectoryList');
       permissions.disabled=busy||!listingReady||!selected||!toolFor(view,'FileStat');
       edit.disabled=busy||!selected||selectedText===null||!toolFor(view,'FileReplace')||!toolFor(view,'DirectoryList');
@@ -251,7 +251,9 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
       const mutating=['DirectoryCreate','DirectoryRemove','FileCreate','FileMove','FileReplace','FileRemove','FileSetMode'].includes(kind);
       if(mutating&&!listingReady)throw Error('Refresh directory before modifying files.');
       try{
-        const result=await post('/v4/ship/files',{resource:view.resource.id,visibility,tool:t.id,grant:t.grants[0],operation,payload:Array.from(payload)});
+        const route=kind==='FileUpload'&&operation.action?.step==='append'&&payload.length>2048
+          ?'/v4/ship/files/upload':'/v4/ship/files';
+        const result=await post(route,{resource:view.resource.id,visibility,tool:t.id,grant:t.grants[0],operation,payload:Array.from(payload)});
         return decode(result.bytes);
       }catch(e){
         if(mutating&&active){invalidateListing();throw Error(e.message+' Refresh directory before modifying files.');}
@@ -376,6 +378,29 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
     const uploadStep=async(state,action,payload)=>json(await request('FileUpload',{
       operation:'file_upload',path:state.path,upload:state.id,action
     },payload));
+    async function checkPublication(){return run(async seq=>{
+      const state=stagedUpload;
+      if(!state?.publishing)return;
+      const status=await uploadStep(state,{step:'status'});
+      if(!active||seq!==serial)return;
+      if(status.staged===true){
+        if(status.received!==state.size)throw Error('Unexpected staged length. Check operation history.');
+        state.publishing=false;
+        if(state.persistent&&!saveUpload(state)){
+          state.publishing=true;
+          throw Error('Unable to save recovery state.');
+        }
+        message.textContent='Staged bytes found. Resume to retry publication.';
+        return;
+      }
+      if(status.staged!==false||status.received!==0)throw Error('Invalid publication status.');
+      const proof=await uploadStep(state,{step:'verify',size:state.size,content_digest:state.digest});
+      if(!active||seq!==serial)return;
+      if(proof.verified!==true||proof.published!==true||proof.size_bytes!==state.size)
+        throw Error('Destination could not be verified. Check operation history.');
+      clearUpload();
+      await mutationDone(seq,'Previously published file verified.');
+    });}
     async function sendUpload(){return run(async seq=>{
       const state=stagedUpload;
       if(!state)return;
@@ -404,10 +429,10 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
         const status=await uploadStep(state,{step:'status'});
         const received=status.received;
         if(!Number.isSafeInteger(received)||received<0||received>size)throw Error('Invalid upload offset');
-        for(let offset=0;offset<size;){
+        for(let offset=received;offset<size;){
           if(!active||seq!==serial)return;
           if(state.paused){message.textContent='Upload paused';return;}
-          const end=Math.min(offset+2048,size);
+          const end=Math.min(offset+FILE_READ_BYTES,size);
           const bytes=new Uint8Array(await state.file.slice(offset,end).arrayBuffer());
           if(!active||seq!==serial)return;
           if(state.paused){message.textContent='Upload paused';return;}
@@ -527,7 +552,7 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
           const result=await post('/v4/ship/files/copy-stream',{
             source:{resource:view.resource.id,visibility,tool:sourceRead.id,grant:sourceRead.grants[0],path:entry.from},
             destination:{...endpoint,tool:upload.id,grant:upload.grants[0],path:entry.to},
-            stat:{tool:sourceStat.id,grant:sourceStat.grants[0]},upload:id
+            stat:{tool:sourceStat.id,grant:sourceStat.grants[0]},upload:id,chunk_bytes:FILE_READ_BYTES
           });
           if(result.upload!==id||!Number.isSafeInteger(result.copied_bytes)||result.copied_bytes<0){
             throw Error('File copy outcome could not be confirmed.');
@@ -565,7 +590,7 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
             source:{resource:view.resource.id,visibility,tool:sourceRead.id,grant:sourceRead.grants[0],path:step.from},
             destination:{...endpoint,tool:upload.id,grant:upload.grants[0],path:step.to},
             stat:{tool:sourceStat.id,grant:sourceStat.grants[0]},remove:{tool:sourceRemove.id,grant:sourceRemove.grants[0]},
-            upload:step.upload,resume,expected_source_identity:step.identity
+            upload:step.upload,resume,chunk_bytes:FILE_READ_BYTES,expected_source_identity:step.identity
           });
           if(result.upload!==step.upload||!Number.isSafeInteger(result.copied_bytes)||result.copied_bytes<0||
             result.source_removal!=='confirmed')throw Error('File move outcome is unconfirmed. The original transfer ID is retained.');
@@ -695,7 +720,7 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
             };
             if(moving||stream)request.stat={tool:stat.id,grant:stat.grants[0]};
             if(moving)request.remove={tool:removeTool.id,grant:removeTool.grants[0]};
-            if(stream)request.upload=uploadId;
+            if(stream){request.upload=uploadId;request.chunk_bytes=FILE_READ_BYTES;}
             if(previous)request.resume=true;
             posted=true;
             const route='/v4/ship/files/'+(moving?'move':'copy')+(stream?'-stream':'');

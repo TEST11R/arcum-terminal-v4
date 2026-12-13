@@ -23,6 +23,10 @@ pub enum UploadStep {
         content_digest: [u8; 32],
     },
     Abort,
+    Verify {
+        size: u64,
+        content_digest: [u8; 32],
+    },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OperationKind {
@@ -455,6 +459,10 @@ impl OperationRequest {
                     UploadStep::Publish {
                         size,
                         content_digest,
+                    }
+                    | UploadStep::Verify {
+                        size,
+                        content_digest,
                     } => {
                         if *size > MAX_UPLOAD_BYTES
                             || *content_digest == [0; 32]
@@ -464,7 +472,11 @@ impl OperationRequest {
                         {
                             return Err(Error::Invalid);
                         }
-                        b.push(3);
+                        b.push(if matches!(action, UploadStep::Verify { .. }) {
+                            5
+                        } else {
+                            3
+                        });
                         b.extend_from_slice(&size.to_be_bytes());
                         b.extend_from_slice(content_digest);
                     }

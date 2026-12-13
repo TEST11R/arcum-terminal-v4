@@ -147,16 +147,29 @@ fn append(
     Ok(existing + tail.len() as u64)
 }
 
-fn publish(
-    stage: (&File, &CString),
-    destination: (&File, &CString),
+// Separate from the stage quota. Only a fixed-size commitment is retained.
+// Slot collisions evict evidence and fail closed, never authorize another upload.
+fn receipt_slot(name: &CString) -> Result<CString, ReadError> {
+    CString::new([b"upload-proof-".as_slice(), &name.as_bytes()[..4]].concat())
+        .map_err(|_| ReadError::Denied)
+}
+
+fn commitment(name: &CString, file: &File, digest: &[u8; 32]) -> Result<[u8; 32], ReadError> {
+    let metadata = file.metadata().map_err(|_| ReadError::Io)?;
+    let mut material = b"arcum/published-upload/v1\0".to_vec();
+    material.extend_from_slice(name.as_bytes());
+    material.extend_from_slice(&super::file_identity(&metadata));
+    material.extend_from_slice(digest);
+    Ok(operation_digest(&material))
+}
+
+fn verify_contents(
+    mut file: &File,
     size: u64,
     expected: &[u8; 32],
     expires: u64,
 ) -> Result<(), ReadError> {
-    let (dir, name) = stage;
-    let (target, destination_name) = destination;
-    let mut file = open_stage(dir, name, libc::O_RDONLY)?.ok_or(ReadError::Stale)?;
+    let initial = super::file_identity(&file.metadata().map_err(|_| ReadError::Io)?);
     if file.metadata().map_err(|_| ReadError::Io)?.len() != size {
         return Err(ReadError::Stale);
     }
@@ -175,6 +188,55 @@ fn publish(
     if digest != *expected {
         return Err(ReadError::Stale);
     }
+    if super::file_identity(&file.metadata().map_err(|_| ReadError::Io)?) != initial {
+        return Err(ReadError::Stale);
+    }
+    Ok(())
+}
+
+fn verify_publication(
+    journal: &File,
+    name: &CString,
+    destination: (&File, &CString),
+    size: u64,
+    digest: &[u8; 32],
+    expires: u64,
+) -> Result<(), ReadError> {
+    let slot = receipt_slot(name)?;
+    let receipt = open_stage(journal, &slot, libc::O_RDONLY)?.ok_or(ReadError::Stale)?;
+    if receipt.metadata().map_err(|_| ReadError::Io)?.len() != 32 {
+        return Err(ReadError::Stale);
+    }
+    let mut proof = [0; 32];
+    receipt
+        .read_exact_at(&mut proof, 0)
+        .map_err(|_| ReadError::Io)?;
+    let current =
+        || open_stage(destination.0, destination.1, libc::O_RDONLY)?.ok_or(ReadError::Stale);
+    let file = current()?;
+    if commitment(name, &file, digest)? != proof {
+        return Err(ReadError::Stale);
+    }
+    verify_contents(&file, size, digest, expires)?;
+    before(expires)?;
+    if commitment(name, &current()?, digest)? != proof {
+        return Err(ReadError::Stale);
+    }
+    Ok(())
+}
+
+fn publish(
+    journal: &File,
+    stage: (&File, &CString),
+    destination: (&File, &CString),
+    size: u64,
+    expected: &[u8; 32],
+    expires: u64,
+) -> Result<(), ReadError> {
+    let (dir, name) = stage;
+    let (target, destination_name) = destination;
+    let file = open_stage(dir, name, libc::O_RDONLY)?.ok_or(ReadError::Stale)?;
+    verify_contents(&file, size, expected, expires)?;
     file.sync_all().map_err(|_| ReadError::Io)?;
     before(expires)?;
     let result = unsafe {
@@ -192,6 +254,17 @@ fn publish(
     }
     target.sync_all().map_err(|_| ReadError::Io)?;
     dir.sync_all().map_err(|_| ReadError::Io)?;
+    let proof = commitment(name, &file, expected)?;
+    let slot = receipt_slot(name)?;
+    // A torn write can never match a new commitment. Serialize under the
+    // staging lock, and sync the receipt before returning publication success.
+    let receipt = open_stage(journal, &slot, libc::O_RDWR | libc::O_CREAT)?.ok_or(ReadError::Io)?;
+    receipt.set_len(0).map_err(|_| ReadError::Io)?;
+    receipt.write_all_at(&proof, 0).map_err(|_| ReadError::Io)?;
+    receipt
+        .sync_all()
+        .and_then(|_| journal.sync_all())
+        .map_err(|_| ReadError::Io)?;
     Ok(())
 }
 
@@ -247,6 +320,7 @@ pub(super) fn execute(
                 return Err(ReadError::Stale);
             }
             publish(
+                journal,
                 (&dir, &name),
                 (&parent, &destination_name),
                 *size,
@@ -254,6 +328,23 @@ pub(super) fn execute(
                 expires,
             )?;
             serde_json::json!({"published":true,"size_bytes":size})
+        }
+        UploadStep::Verify {
+            size,
+            content_digest,
+        } => {
+            if open_stage(&dir, &name, libc::O_RDONLY)?.is_some() {
+                return Err(ReadError::Stale);
+            }
+            verify_publication(
+                journal,
+                &name,
+                (&parent, &destination_name),
+                *size,
+                content_digest,
+                expires,
+            )?;
+            serde_json::json!({"published":true,"size_bytes":size,"verified":true})
         }
         UploadStep::Abort => {
             let exists = open_stage(&dir, &name, libc::O_RDONLY)?.is_some();
@@ -399,12 +490,24 @@ mod tests {
             run(publish(operation_digest(&expected)), &[]).unwrap()["published"],
             true
         );
+        let verify = |digest| UploadStep::Verify {
+            size: complete,
+            content_digest: digest,
+        };
+        assert_eq!(
+            run(verify(operation_digest(&expected)), &[]).unwrap()["verified"],
+            true
+        );
+        assert!(run(verify(operation_digest(b"wrong")), &[]).is_err());
         assert_eq!(fs::read(destination.join("output")).unwrap(), expected);
         assert_eq!(run(UploadStep::Status, &[]).unwrap()["staged"], false);
         assert_eq!(run(append(0, second), second).unwrap()["received"], 4);
         assert_eq!(run(UploadStep::Abort, &[]).unwrap()["discarded"], true);
         assert_eq!(run(UploadStep::Status, &[]).unwrap()["staged"], false);
         assert_eq!(fs::read(destination.join("output")).unwrap(), expected);
+        fs::remove_file(destination.join("output")).unwrap();
+        fs::write(destination.join("output"), &expected).unwrap();
+        assert!(run(verify(operation_digest(&expected)), &[]).is_err());
         fs::remove_file(destination.join("output")).unwrap();
         assert_eq!(run(empty, &[]).unwrap()["published"], true);
         assert_eq!(fs::metadata(destination.join("output")).unwrap().len(), 0);
