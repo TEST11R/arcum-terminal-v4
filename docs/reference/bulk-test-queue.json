@@ -51,8 +51,8 @@
     },
     {
       "id": "T4-SIGNED-BINARY-ROLLBACK",
-      "work": "Verify signed operations handover through the deployment supervisor and stateful database lifecycle",
-      "development": "Local handover with two signed lab operations binaries passed signature refusal, unavailable candidate, healthy candidate, and exact prior executable restart",
+      "work": "Verify signed operations handover through the deployment supervisor and stateful database lifecycle. Check accepted and cancelled journal states against legacy installed records and interrupted backup publication",
+      "development": "Local handover with two signed lab operations binaries passed signature refusal, unavailable candidate, healthy candidate, and exact prior executable restart. Atomic backup publication, overlap, link and overwrite refusals passed locally",
       "status": "pending"
     },
     {

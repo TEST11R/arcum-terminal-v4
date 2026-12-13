@@ -1097,7 +1097,7 @@ pub async fn upgrade(
         if let Some(root) = files_root {
             let dest = root.with_file_name(format!(
                 "arcum-upgrade-{}-{}",
-                std::process::id(),
+                Uuid::new_v4(),
                 version.replace('.', "-")
             ));
             backup_tree(&root, &dest).map_err(|_| unavailable())?;
@@ -1119,14 +1119,14 @@ pub async fn upgrade(
                     CLASS_DEPLOYMENT,
                     deployment,
                     None,
-                    json!({"script": artifact, "revision": 1, "state": "installed", "detail": detail}),
+                    json!({"script": artifact, "revision": 1, "state": "accepted", "detail": detail}),
                 ),
                 audit_record(None, actor.id, "upgrade.accept", &deployment.to_string()),
             ])
             .map_err(store_status)?;
         Ok(json!({
             "id": deployment,
-            "state": "installed",
+            "state": "accepted",
             "applied": false,
             "backup": copied,
         }))
@@ -1160,18 +1160,18 @@ pub async fn rollback(
         else {
             return Err(store_status(StoreError::Missing));
         };
-        if row.body["state"] != "installed" {
+        if !matches!(row.body["state"].as_str(), Some("accepted" | "installed")) {
             return Err(bad("deployment"));
         }
-        row.body["state"] = json!("rolled-back");
-        row.body["detail"] = json!("journal only; bytes were not restored");
+        row.body["state"] = json!("cancelled");
+        row.body["detail"] = json!("release acceptance cancelled without changing installed bytes");
         store
             .put_many(&[
                 row,
                 audit_record(None, actor.id, "upgrade.rollback", &id.to_string()),
             ])
             .map_err(store_status)?;
-        Ok(json!({"id": id, "state": "rolled-back", "restored": false}))
+        Ok(json!({"id": id, "state": "cancelled", "restored": false}))
     })
     .await
 }

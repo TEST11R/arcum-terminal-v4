@@ -73,32 +73,95 @@ pub fn manifest_bytes(version: &str, payload: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Copy a directory tree into a new backup folder. Refuses to write into the source.
-pub fn backup_tree(
-    source: &std::path::Path,
-    destination: &std::path::Path,
-) -> Result<u64, UpgradeError> {
-    if !source.is_dir() || destination.starts_with(source) {
+/// Publish a private, complete backup of a quiescent plain-file tree.
+/// The caller controls both trees exclusively. Existing destinations and
+/// special files are errors. A crash can leave a private staging directory.
+pub fn backup_tree(source: &Path, destination: &Path) -> Result<u64, UpgradeError> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    use std::os::unix::fs::DirBuilderExt;
+    let _guard = UPGRADE_FILES.lock().map_err(|_| UpgradeError::Backup)?;
+    let parent = destination.parent().ok_or(UpgradeError::Backup)?;
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    let parent = parent.canonicalize().map_err(|_| UpgradeError::Backup)?;
+    let dest = parent.join(destination.file_name().ok_or(UpgradeError::Backup)?);
+    if !fs::symlink_metadata(source)
+        .map_err(|_| UpgradeError::Backup)?
+        .is_dir()
+    {
         return Err(UpgradeError::Backup);
     }
-    std::fs::create_dir_all(destination).map_err(|_| UpgradeError::Backup)?;
-    copy_dir(source, destination)
+    let source = source.canonicalize().map_err(|_| UpgradeError::Backup)?;
+    if parent.starts_with(&source) || fs::symlink_metadata(&dest).is_ok() {
+        return Err(UpgradeError::Backup);
+    }
+    let directory = File::open(&parent).map_err(|_| UpgradeError::Backup)?;
+    let id = NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed);
+    let staging = parent.join(format!(".arcum-backup-{}-{id}", std::process::id()));
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&staging)
+        .map_err(|_| UpgradeError::Backup)?;
+    let published = copy_dir(&source, &staging).and_then(|count| {
+        renameat_with(CWD, &staging, CWD, &dest, RenameFlags::NOREPLACE)
+            .map_err(|_| UpgradeError::Backup)?;
+        Ok(count)
+    });
+    if published.is_err() {
+        let _ = fs::remove_dir_all(&staging);
+        return published;
+    }
+    directory
+        .sync_all()
+        .map_err(|_| UpgradeError::CommitUncertain)?;
+    published
 }
 
-fn copy_dir(source: &std::path::Path, destination: &std::path::Path) -> Result<u64, UpgradeError> {
+fn copy_dir(source: &Path, destination: &Path) -> Result<u64, UpgradeError> {
+    use std::os::unix::fs::DirBuilderExt;
     let mut count = 0u64;
-    for entry in std::fs::read_dir(source).map_err(|_| UpgradeError::Backup)? {
+    for entry in fs::read_dir(source).map_err(|_| UpgradeError::Backup)? {
         let entry = entry.map_err(|_| UpgradeError::Backup)?;
         let target = destination.join(entry.file_name());
-        let file_type = entry.file_type().map_err(|_| UpgradeError::Backup)?;
-        if file_type.is_dir() {
-            std::fs::create_dir_all(&target).map_err(|_| UpgradeError::Backup)?;
+        let kind = entry.file_type().map_err(|_| UpgradeError::Backup)?;
+        if kind.is_dir() {
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&target)
+                .map_err(|_| UpgradeError::Backup)?;
             count += copy_dir(&entry.path(), &target)?;
-        } else if file_type.is_file() {
-            std::fs::copy(entry.path(), &target).map_err(|_| UpgradeError::Backup)?;
+        } else if kind.is_file() {
+            let (mut input, mode) = open_regular(&entry.path())?;
+            let before = input.metadata().map_err(|_| UpgradeError::Backup)?;
+            let mut output = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(target)
+                .map_err(|_| UpgradeError::Backup)?;
+            let copied = io::copy(&mut input, &mut output).map_err(|_| UpgradeError::Backup)?;
+            let after = input.metadata().map_err(|_| UpgradeError::Backup)?;
+            if copied != before.len()
+                || after.len() != copied
+                || (before.ctime(), before.ctime_nsec()) != (after.ctime(), after.ctime_nsec())
+            {
+                return Err(UpgradeError::Backup);
+            }
+            output
+                .set_permissions(fs::Permissions::from_mode(mode))
+                .and_then(|()| output.sync_all())
+                .map_err(|_| UpgradeError::Backup)?;
             count += 1;
+        } else {
+            return Err(UpgradeError::Backup);
         }
     }
+    File::open(destination)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|_| UpgradeError::Backup)?;
     Ok(count)
 }
 
@@ -536,6 +599,14 @@ mod tests {
             b"row"
         );
         assert!(backup_tree(&source, &source.join("inside")).is_err());
+        fs::write(source.join("nested/a.txt"), b"later").unwrap();
+        assert!(backup_tree(&source, &dest).is_err());
+        assert_eq!(fs::read(dest.join("nested/a.txt")).unwrap(), b"row");
+        std::os::unix::fs::symlink(&source, root.join("alias")).unwrap();
+        assert!(backup_tree(&source, &root.join("alias/recursive")).is_err());
+        std::os::unix::fs::symlink(&dest, source.join("link")).unwrap();
+        assert!(backup_tree(&source, &root.join("failed")).is_err());
+        assert!(!root.join("failed").exists());
         let _ = std::fs::remove_dir_all(root);
     }
 
