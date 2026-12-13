@@ -4,6 +4,7 @@
 import json
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,6 +57,15 @@ routes = surface.get("routes", [])
 for route in ("/v1/login", "/v1/servers/revoke", "/v1/monitoring/range", "/v1/pages"):
     if route not in routes:
         sys.exit(f"public surface missing {route}")
+product_version = tomllib.loads(cargo)["workspace"]["package"]["version"]
+if surface.get("version") != product_version:
+    sys.exit("product version drift in public surface")
+for member in tomllib.loads(cargo)["workspace"]["members"]:
+    package = tomllib.loads((ROOT / member / "Cargo.toml").read_text())["package"]
+    if package.get("version") != {"workspace": True}:
+        sys.exit("product version must inherit workspace: " + member)
+if not (ROOT / "docs" / "versions" / (product_version + ".md")).is_file():
+    sys.exit("missing product version document")
 if surface.get("production") is not False:
     sys.exit("public surface must keep production false")
 # Canonical builder authority: no competing architecture diagrams or stale

@@ -596,3 +596,7 @@ The local build runner accepts `--build-only` for locked engine and Terminal bui
 
 New development builds pin canonical SSDB-GRID `c79369139058319d808599322df94fa7bd1aa439`.
 Previously signed laboratory bundles can still be verified and staged with their original engine pin and independent signing key. Existing native state requires its exact signed release binding.
+
+### Product version (4.2.3 development candidate)
+
+All Terminal binaries report their Cargo workspace version on an exact standalone `--version`. The compatibility health JSON includes `product_version`; the native Bridge health response retains its body and adds `X-Arcum-Version`. Authenticated Bridge and Administration pages display the compiled version. Use `bundle.py pack --product` with trusted build inputs; the source revision is the clean Terminal checkout HEAD, never the engine revision. No execution authority, schema change or production activation.

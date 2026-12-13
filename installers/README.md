@@ -170,3 +170,7 @@ Use `bundle.py pack --include-enrollment --version VERSION --source-revision REV
 Run a verified format-3 client under its unprivileged agent account with `python3 installers/native_enroll.py BUNDLE PREFIX TRUSTED_PUBLIC_KEY STATE enroll --origin HTTPS_ORIGIN`. Supply the token through standard input. The same launcher supports `status` and `observe` with the existing state directory.
 
 For a focused development build, pass `--build-only` after the laboratory directory and before any fetch or vendor option. This checks the pinned source and builds the engine and workspace executables, including arcum-enroll.
+
+## Checked product packaging
+
+From a clean Terminal checkout, run `python3 -B installers/bundle.py pack BINARY_DIR BUNDLE SIGNING_KEY --product --include-enrollment`. This derives the product version from Cargo.toml and the source revision from the Terminal Git HEAD; it refuses dirty sources and mismatched staged Terminal executable versions before signing. The SSDB version stays independent. The binaries must be trusted outputs of the exact source build; the version check does not independently prove compilation provenance. Historical explicit-version fixture packaging is unchanged.

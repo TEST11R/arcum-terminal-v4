@@ -1,6 +1,6 @@
 {
   "name": "arcum-terminal",
-  "version": "0.1.0",
+  "version": "4.2.3",
   "production": false,
   "staged_file_rollback": {
     "request_fields": ["path", "version", "payload_hex", "signature_hex"],

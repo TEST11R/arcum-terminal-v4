@@ -364,6 +364,8 @@ recursive move or fleet qualification was performed.
 New development builds pin canonical SSDB-GRID `c79369139058319d808599322df94fa7bd1aa439`.
 Previously signed laboratory bundles can still be verified and staged with their original engine pin and independent signing key. Existing native state requires its exact signed release binding.
 
+Version consistency candidate: workspace product version 4.2.3, six standalone executable version probes, UI and health metadata, checked product packing derives the Terminal HEAD and rejects mismatched staged executable versions. No production activation or gate closure; qualification evidence must be recorded separately.
+
 The canonical SSDB candidate at Terminal `4b37187f56a840878ed588db85f9a660106c5a14`
 passed a locked workspace binary build and the signed native release smoke test
 in the Linux sandbox. The test created fresh private SSDB state, denied a

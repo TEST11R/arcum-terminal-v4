@@ -14,6 +14,10 @@ use arcum_domain::{generate_connector_key, parse_token, sign_connector, verify_c
 use arcum_store::Directory;
 
 fn main() -> ExitCode {
+    if std::env::args_os().skip(1).eq([std::ffi::OsString::from("--version")]) {
+        println!("arcum-connector {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

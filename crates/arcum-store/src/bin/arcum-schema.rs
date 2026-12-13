@@ -17,6 +17,10 @@ use uuid::Uuid;
 const USAGE: &str = "usage: arcum-schema describe | invoices ABSOLUTE_SSDB_BINARY ENGINE_DIR | native-ship-init --fresh-exclusive CONNECTION SHIP MASTER MEMBERSHIP GRANT REASON EXPIRES | native-commercial-init --fresh-exclusive CONNECTION SHIP | native-admin-init --fresh-exclusive CONNECTION SCOPE PURPOSE";
 
 fn main() -> ExitCode {
+    if std::env::args_os().skip(1).eq([std::ffi::OsString::from("--version")]) {
+        println!("arcum-schema {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     let mut args = std::env::args_os().skip(1);
     match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
         Some("describe") if args.next().is_none() => {
