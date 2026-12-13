@@ -870,11 +870,24 @@
   "bridge_user_service_install": {
     "command": "bridge-install.sh install",
     "explicit_flag": "--enable-user-service",
-    "requires_interactive_terminal": true,
+    "requires_interactive_terminal": "local session mode only",
     "requires_user_manager": true,
     "refuses_existing_unit": true,
     "starts_user_service": true,
     "replaces_existing_installation": false,
+    "production": false
+  },
+  "bridge_external_auth_install": {
+    "command": "bridge-install.sh install",
+    "flags": [
+      "--arcum-auth-config",
+      "--ship",
+      "--master"
+    ],
+    "scope": "fresh signed laboratory state",
+    "requires_preprovisioned_authority": true,
+    "issues_local_bearer": false,
+    "supervised_restart": true,
     "production": false
   }
 }

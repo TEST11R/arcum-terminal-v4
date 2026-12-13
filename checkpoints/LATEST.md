@@ -382,3 +382,6 @@ Platform staged file restoration now verifies the signed previous payload and co
 
 
 Bridge one-command service candidate: explicit `--enable-user-service` provisions a fresh signed Bridge and requests activation of its dedicated user unit in the same interactive command. Existing units and installations are refused. Unexpected listener exit is a supervisor failure; engine shutdown is bounded. Syntax verification only; native service activation not yet exercised for this change. Production status unchanged.
+
+
+Signed fresh Bridge installation and the existing supervisor now accept explicitly provisioned Arcum Auth with an exact Ship/Master mapping and private external credential references. No local bearer or fallback session store is created for external mode. Existing local state and signed release checks are retained. Python syntax verification passed; native external Auth deployment and restart not yet exercised. Production gates remain unchanged.

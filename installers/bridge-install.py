@@ -14,7 +14,8 @@ import uuid
 import native_lab
 from bundle import verify_bundle
 from install import validate_release
-from native_bridge import issue, private_read, trusted_parent
+from native_bridge import (issue, private_read, trusted_parent, canonical_uuid,
+                           validate_external_bootstrap)
 
 
 def fresh_root(path):
@@ -67,6 +68,10 @@ def main():
             a.add_argument("--origin", required=True)
             a.add_argument("--bind", default="127.0.0.1:8080")
             a.add_argument("--catalog", type=Path)
+            a.add_argument("--arcum-auth-config", type=Path,
+                           help="Private independently provisioned external Auth configuration")
+            a.add_argument("--ship", help="Explicit fresh Ship UUID for external Auth")
+            a.add_argument("--master", help="Explicit fresh Master UUID for external Auth")
             mode = a.add_mutually_exclusive_group()
             mode.add_argument("--prepare-only", action="store_true")
             mode.add_argument("--enable-user-service", action="store_true",
@@ -79,8 +84,22 @@ def main():
         pins = dict(expected_version=args.version, expected_source_revision=args.revision)
         if args.command == "install":
             validate_origin(args.origin, args.bind)
-            if not args.prepare_only and not sys.stdout.isatty():
-                raise ValueError("interactive terminal required for the initial session credential")
+            external_auth = None
+            if args.arcum_auth_config is not None:
+                if args.ship is None or args.master is None:
+                    raise ValueError("external Auth requires explicit --ship and --master")
+                ship, master = canonical_uuid(args.ship), canonical_uuid(args.master)
+                if ship == master:
+                    raise ValueError("distinct Ship and account IDs required")
+                external_auth = private_read(args.arcum_auth_config)
+                validate_external_bootstrap(external_auth, Path(args.root).absolute() / "prefix",
+                                            ship, master)
+            else:
+                if args.ship is not None or args.master is not None:
+                    raise ValueError("explicit Ship and Master require external Auth configuration")
+                ship, master = str(uuid.uuid4()), str(uuid.uuid4())
+                if not args.prepare_only and not sys.stdout.isatty():
+                    raise ValueError("interactive terminal required for the initial session credential")
             # Reject invalid artifacts before creating the install root.
             verify_bundle(args.bundle, args.key, **pins)
             if args.catalog:
@@ -98,9 +117,9 @@ def main():
                     json.dump({"types": [{"id": "server", "version": 1}],
                                "relations": [], "tools": [], "issuers": []}, out)
             (root / "pacing").mkdir(mode=0o700)
-            ship, master = str(uuid.uuid4()), str(uuid.uuid4())
             state = native_lab.create_state(prefix, root / "state", ship, master,
-                                            args.bind, args.origin, catalog)
+                                            args.bind, args.origin, catalog,
+                                            external_auth=external_auth)
             print("Signed Bridge laboratory state initialized:", state, flush=True)
             if args.prepare_only:
                 print("Prepared only; no service started or login credential issued.", flush=True)
@@ -111,8 +130,11 @@ def main():
                 unit = publish(root, args.bundle, args.key, args.version, args.revision)
                 activate(unit)
                 print("Bridge user service start accepted; /health is liveness only.", flush=True)
-            print("Initial short-lived account token:",
-                  issue(state / "auth" / "sessions.json", ship, master, 900), flush=True)
+            if external_auth is None:
+                print("Initial short-lived account token:",
+                      issue(state / "auth" / "sessions.json", ship, master, 900), flush=True)
+            else:
+                print("External Arcum Auth selected; no local session credential issued.", flush=True)
             if args.enable_user_service:
                 return 0
         else:

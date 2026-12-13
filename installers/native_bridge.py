@@ -145,6 +145,71 @@ def revoke(path, ship, user):
     return count
 
 
+def validate_external_bootstrap(external, prefix, ship, master):
+    """Validate an explicitly provisioned Auth binding before fresh native state."""
+    from urllib.parse import urlsplit
+    import re
+
+    required = {"origin", "tenant", "ship", "audience", "scope", "credential_file", "accounts"}
+    if (not isinstance(external, dict) or not required <= external.keys()
+            or external.keys() - required - {"ca_certificate_file"}
+            or external["ship"] != ship):
+        raise ValueError("exact external Auth configuration and Ship required")
+    for field, limit in (("tenant", 128), ("scope", 128), ("audience", 2048)):
+        value = external[field]
+        if (not isinstance(value, str) or not 1 <= len(value) <= limit
+                or any(not 33 <= ord(c) <= 126 for c in value)):
+            raise ValueError("invalid external Auth label")
+    for field in ("origin", "audience"):
+        value = external[field]
+        if not isinstance(value, str):
+            raise ValueError("invalid external Auth HTTPS URL")
+        url = urlsplit(value)
+        if (url.scheme != "https" or not url.hostname or url.username is not None
+                or url.password is not None or url.fragment
+                or (field == "origin" and (url.path not in ("", "/") or url.query))):
+            raise ValueError("invalid external Auth HTTPS URL")
+        if url.port is not None and not 1 <= url.port <= 65535:
+            raise ValueError("invalid external Auth port")
+    accounts = external["accounts"]
+    if not isinstance(accounts, list) or not 1 <= len(accounts) <= 1024:
+        raise ValueError("invalid external Auth account bindings")
+    principals, users = set(), set()
+    for binding in accounts:
+        if not isinstance(binding, dict) or set(binding) != {"principal", "account"}:
+            raise ValueError("invalid external Auth account binding")
+        principal, account = binding["principal"], binding["account"]
+        if (not isinstance(principal, str) or not 1 <= len(principal) <= 128
+                or any(not 33 <= ord(c) <= 126 for c in principal)
+                or not isinstance(account, str) or canonical_uuid(account) != account
+                or principal in principals or account in users):
+            raise ValueError("duplicate or invalid external Auth account binding")
+        principals.add(principal)
+        users.add(account)
+    if master not in users:
+        raise ValueError("the independently provisioned Master binding is required")
+    def external_file(field):
+        value = external[field]
+        if not isinstance(value, str) or not Path(value).is_absolute():
+            raise ValueError("absolute private Auth file required")
+        path = trusted_parent(value)
+        if path.is_relative_to(prefix):
+            raise ValueError("Auth files must remain outside the signed stage")
+        return private_read(path)
+    credential = external_file("credential_file")
+    if (not isinstance(credential, dict) or set(credential) != {"access_token"}
+            or not isinstance(credential["access_token"], str)
+            or not re.fullmatch(r"at_[0-9a-f]{64}", credential["access_token"])):
+        raise ValueError("invalid external Auth service credential")
+    if external.get("ca_certificate_file") is not None:
+        anchor = external_file("ca_certificate_file")
+        if (not isinstance(anchor, dict) or set(anchor) != {"certificate_pem"}
+                or not isinstance(anchor["certificate_pem"], str)
+                or not anchor["certificate_pem"].startswith("-----BEGIN CERTIFICATE-----")):
+            raise ValueError("invalid external Auth trust anchor")
+    return external
+
+
 def validate_runtime_auth(config, prefix):
     cfg = private_read(config)
     if not isinstance(cfg, dict) or config.is_relative_to(prefix):
