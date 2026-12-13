@@ -131,7 +131,7 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
     const upload=make('input');upload.type='file';upload.hidden=true;
     const pick=button('Upload',()=>upload.click());
     const pauseUpload=button('Pause upload',()=>{if(stagedUpload){stagedUpload.paused=true;update();}});
-    const resumeUpload=button('Resume upload',()=>{if(stagedUpload?.file)sendUpload();else upload.click();});
+    const resumeUpload=button('Resume upload',()=>{if(stagedUpload?.publishing)reconcilePublication();else if(stagedUpload?.file)sendUpload();else upload.click();});
     const cancelUpload=button('Discard upload',()=>discardUpload());
     upload.addEventListener('change',()=>{
       const f=upload.files[0];upload.value='';
@@ -207,9 +207,9 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
       pauseUpload.hidden=!stagedUpload?.sending||stagedUpload.publishing;
       pauseUpload.disabled=!stagedUpload||stagedUpload.paused;
       cancelUpload.hidden=!stagedUpload||busy;
-      resumeUpload.hidden=!stagedUpload||busy||stagedUpload.publishing;
+      resumeUpload.hidden=!stagedUpload||busy;
       resumeUpload.disabled=!listingReady;
-      resumeUpload.textContent=stagedUpload?.file?'Resume upload':'Reselect file to resume';
+      resumeUpload.textContent=stagedUpload?.publishing?'Reconcile publication':stagedUpload?.file?'Resume upload':'Reselect file to resume';
       move.disabled=busy||!selected||!toolFor(view,'FileMove')||!toolFor(view,'DirectoryList');
       permissions.disabled=busy||!listingReady||!selected||!toolFor(view,'FileStat');
       edit.disabled=busy||!selected||selectedText===null||!toolFor(view,'FileReplace')||!toolFor(view,'DirectoryList');
@@ -274,7 +274,7 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
       emptyFolderIdentity=path&&!query&&pageIndex===0&&nextCursor===null&&data.omitted_names===false&&
         data.entries.length===0&&Array.isArray(identity)&&identity.length===32&&
         identity.every(n=>Number.isInteger(n)&&n>=0&&n<=255)?identity:null;
-      if(stagedUpload?.publishing){message.textContent='Upload publication may have occurred. Check the destination and operation history.';return;}
+      if(stagedUpload?.publishing){message.textContent='Upload publication may have occurred. Select Reconcile publication to verify the exact prior transfer.';return;}
       message.textContent=data.truncated?'Directory preview limited to 32 entries.':data.omitted_names?'Some unsupported names were omitted.':data.entries.length+' entries';
     }
     const listPage=async(p,cursor,filter=query)=>json(await request('DirectoryList',{
@@ -402,9 +402,13 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
           if(!state.persistent)state.persistent=saveUpload(state);
         }
         const status=await uploadStep(state,{step:'status'});
-        const received=status.received;
+        let received=status.received;
         if(!Number.isSafeInteger(received)||received<0||received>size)throw Error('Invalid upload offset');
-        for(let offset=0;offset<size;){
+        if(status.published_size!=null){
+          if(status.staged!==false||received!==0||status.published_size!==size)throw Error('Publication record mismatch');
+          received=size;
+        }
+        for(let offset=received;offset<size;){
           if(!active||seq!==serial)return;
           if(state.paused){message.textContent='Upload paused';return;}
           const end=Math.min(offset+2048,size);
@@ -441,6 +445,24 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
       }finally{
         state.sending=false;
       }
+    });}
+    async function reconcilePublication(){return run(async seq=>{
+      const state=stagedUpload;
+      if(!state?.publishing||decode(state.digest).length!==32)return;
+      // Never retransmit or infer success from a destination pathname alone.
+      const status=await uploadStep(state,{step:'status'});
+      const completed=status.published_size===state.size&&status.staged===false&&status.received===0;
+      const fullyStaged=status.published_size==null&&status.staged===true&&status.received===state.size;
+      if(!completed&&!fullyStaged)throw Error('Publication remains uncertain. Inspect the destination and operation history.');
+      try{
+        const reply=await uploadStep(state,{step:'publish',size:state.size,content_digest:state.digest});
+        if(reply.published!==true||reply.size_bytes!==state.size)throw Error('Publication unconfirmed');
+      }catch(error){
+        if(active)invalidateListing();
+        throw error;
+      }
+      clearUpload();
+      await mutationDone(seq,'File publication confirmed.');
     });}
     async function discardUpload(){return run(async()=>{
       if(!stagedUpload)return;

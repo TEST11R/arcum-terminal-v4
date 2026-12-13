@@ -967,6 +967,10 @@ struct StreamCopyBody {
 struct StageProgress {
     received: u64,
     staged: bool,
+    // An authenticated hint, not a final publication receipt. The publish
+    // operation must still verify the exact destination and source digest.
+    #[serde(default)]
+    published_size: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -1178,15 +1182,27 @@ async fn transfer_file_stream(
         let stage_reply = run_current(&stage, &destination_before)?;
         let stage_progress: StageProgress = serde_json::from_slice(&stage_reply.bytes)
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        if (!stage_progress.staged && stage_progress.received != 0)
-            || stage_progress.staged != request.resume
-            || stage_progress.received > snapshot.size_bytes
-        {
-            return Err(StatusCode::CONFLICT);
-        }
+        let staged_bytes = if let Some(published_size) = stage_progress.published_size {
+            if !request.resume || stage_progress.staged || stage_progress.received != 0
+                || published_size != snapshot.size_bytes
+            {
+                return Err(StatusCode::CONFLICT);
+            }
+            // Rehash the original pinned source without resending bytes.
+            // Publish must reconcile the exact durable receipt, not overwrite.
+            published_size
+        } else {
+            if (!stage_progress.staged && stage_progress.received != 0)
+                || stage_progress.staged != request.resume
+                || stage_progress.received > snapshot.size_bytes
+            {
+                return Err(StatusCode::CONFLICT);
+            }
+            stage_progress.received
+        };
         let digest = relay_chunks(
             snapshot.size_bytes,
-            stage_progress.received,
+            staged_bytes,
             chunk_bytes,
             |offset, length| {
                 run_current(
@@ -1209,7 +1225,7 @@ async fn transfer_file_stream(
                 let progress: StageProgress = serde_json::from_slice(&result.bytes)
                     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
                 let expected = stage_progress.received.max(offset + u64::from(length));
-                if !progress.staged || progress.received != expected {
+                if !progress.staged || progress.published_size.is_some() || progress.received != expected {
                     return Err(StatusCode::CONFLICT);
                 }
                 Ok(())
@@ -1250,6 +1266,18 @@ async fn transfer_file_stream(
                         let current =
                             authorize_file(&bridge, account, &publish, StatusCode::CONFLICT)?;
                         if !destination_before.matches(&current) {
+                            return Err(StatusCode::CONFLICT);
+                        }
+                        // Reconcile the destination's original publication
+                        // identity under fresh authority immediately before
+                        // removing the exact pinned source. Older workers
+                        // without durable receipts cannot confirm this move.
+                        let reply = run_current(&stage, &destination_before)?;
+                        let confirmed: StageProgress = serde_json::from_slice(&reply.bytes)
+                            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+                        if confirmed.staged || confirmed.received != 0
+                            || confirmed.published_size != Some(snapshot.size_bytes)
+                        {
                             return Err(StatusCode::CONFLICT);
                         }
                         Ok(())

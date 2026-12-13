@@ -889,5 +889,14 @@
     "issues_local_bearer": false,
     "supervised_restart": true,
     "production": false
+  },
+  "file_upload_publication_receipt": {
+    "status_field": "published_size",
+    "max_receipts_per_journal": 4096,
+    "explicit_reconciliation": true,
+    "overwrite": false,
+    "source_removal_requires_current_receipt": true,
+    "automatic_pruning": false,
+    "production": false
   }
 }
