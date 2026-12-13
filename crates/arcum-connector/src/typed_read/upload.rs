@@ -396,6 +396,14 @@ pub(super) fn execute(
             }
             serde_json::json!({"published":true,"size_bytes":size})
         }
+        UploadStep::Verify { size, content_digest } => {
+            let receipt = receipt.as_ref().ok_or(ReadError::Stale)?;
+            if receipt.size != *size || receipt.digest != *content_digest {
+                return Err(ReadError::Stale);
+            }
+            verify_publication(&parent, &destination_name, receipt, expires)?;
+            serde_json::json!({"published":true,"verified":true,"size_bytes":size})
+        }
         UploadStep::Abort => {
             // A publication receipt is not staging and cannot be erased by abort.
             if receipt.is_some() {
