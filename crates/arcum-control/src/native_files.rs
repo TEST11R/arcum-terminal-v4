@@ -316,14 +316,13 @@ pub mod unix_runtime {
         fn pin(&self, r: &InventoryResource) -> Option<&RoutePin> {
             self.routes.get(&r.id).filter(|p| p.resource == *r)
         }
-    }
 
-    impl FileRuntime for ScopedUnixFileRuntime {
-        fn available(&self, resource: &InventoryResource) -> bool {
-            self.pin(resource).is_some()
-        }
-
-        fn open(&self, resource: &InventoryResource) -> Result<Channel, DeliveryError> {
+        // Validate the independently supplied evidence before constructing any
+        // transport. The ANP caller does not need a deferred Unix stream.
+        pub(super) fn verified_material(
+            &self,
+            resource: &InventoryResource,
+        ) -> Result<(&RoutePin, AuthorityMaterial), DeliveryError> {
             let p = self.pin(resource).ok_or(DeliveryError::Transport)?;
             let a = self.trust.fresh(resource)?;
             let observed = &a.observation;
@@ -348,6 +347,17 @@ pub mod unix_runtime {
                 &a.signature,
             )
             .map_err(|_| DeliveryError::Signer)?;
+            Ok((p, a))
+        }
+    }
+
+    impl FileRuntime for ScopedUnixFileRuntime {
+        fn available(&self, resource: &InventoryResource) -> bool {
+            self.pin(resource).is_some()
+        }
+
+        fn open(&self, resource: &InventoryResource) -> Result<Channel, DeliveryError> {
+            let (p, a) = self.verified_material(resource)?;
             Ok(Channel {
                 observation: a.observation,
                 signature: a.signature,

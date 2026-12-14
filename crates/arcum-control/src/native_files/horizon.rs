@@ -121,26 +121,36 @@ impl FileRuntime for LaboratoryFiles {
         if !self.available(r) {
             return Err(DeliveryError::Transport);
         }
-        // The existing authority provider verifies the fresh, signed observation.
-        // Its deferred Unix channel is never opened, even on an ANP failure.
-        let mut c = self.evidence.open(r)?;
-        if c.observation.connector != self.connector || c.observation.generation != self.generation
+        // Reuse the existing exact-resource and signature checks without
+        // constructing a local Unix channel for an ANP-only exchange.
+        let (pin, authority) = self.evidence.verified_material(r)?;
+        if authority.observation.connector != self.connector
+            || authority.observation.generation != self.generation
         {
             return Err(DeliveryError::Signer);
         }
-        c.stream = Box::new(Exchange {
+        let stream = Box::new(Exchange {
             resource: r.clone(),
             connector: self.connector,
             generation: self.generation,
             device_key: self.device_key,
-            expires: c.observation.expires,
+            expires: authority.observation.expires,
             handle: self.handle.clone(),
             session: self.session.clone(),
             reconnect: self.reconnect.clone(),
             outbound: Some(Vec::new()),
             inbound: None,
         });
-        Ok(c)
+        Ok(Channel {
+            observation: authority.observation,
+            signature: authority.signature,
+            independent_host: pin.independent_host,
+            allocation: None,
+            issuer: authority.issuer,
+            dispatch: authority.dispatch,
+            observer: authority.observer,
+            stream,
+        })
     }
 }
 struct Exchange {
