@@ -33,6 +33,13 @@ name = "live"
 path = "tests/live.rs"
 required-features = ["live"]
 
+# This target contains no tests without the live feature. Require the feature
+# explicitly so a filtered, empty test binary cannot be mistaken for evidence.
+[[test]]
+name = "native_file_fast_browser_flow"
+path = "tests/native_file_fast_browser_flow.rs"
+required-features = ["live"]
+
 [dev-dependencies]
 mh-anp = { path = "../../../crates/mh-anp" }
 arcum-control = { path = "../arcum-control" }
