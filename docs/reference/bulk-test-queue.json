@@ -5,6 +5,22 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-HORIZON-RECONNECT-20261214",
+      "work": "Verify replacement of expired or failed pinned sessions, no dispatch replay, fresh authority and expiry fencing.",
+      "status": "pending",
+      "command": [
+        "cargo",
+        "check",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "--features",
+        "horizon-lab"
+      ],
+      "environment": "isolated pinned ANP and SSDB laboratory",
+      "development": "Isolated Bridge feature check passed with the new constructor. A separate SDK loopback test reconnected through the same pinned client after rejection; the actual provider lifecycle and cross-host scenarios remain pending."
+    },
+    {
       "id": "T4-HORIZON-VALIDATE-BEFORE-ACK-20261214",
       "work": "Compile and verify malformed, mismatched and expired Horizon file replies are rejected before transport receipt; retain independent signature and closure checks.",
       "command": [

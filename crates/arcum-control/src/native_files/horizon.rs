@@ -2,21 +2,44 @@
 //! V4 still owns admission, dispatch signatures, independent closure and receipts.
 use super::*;
 use mh_sdk::worker::workflow::application::{
-    exchange_validated, ApplicationClientSession, ApplicationError, OpenRoute,
-    MAX_APPLICATION_BYTES,
+    exchange_validated, ApplicationClient, ApplicationClientSession, ApplicationError, KeyProvider,
+    OpenRoute, MAX_APPLICATION_BYTES,
 };
 use std::{
+    future::Future,
     io::{self, Cursor},
+    pin::Pin,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+type ConnectFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<ApplicationClientSession, ApplicationError>> + Send + 'a>>;
+trait PinnedReconnect: Send + Sync {
+    fn connect(&self) -> ConnectFuture<'_>;
+}
+impl<P: KeyProvider + Send + Sync + 'static> PinnedReconnect for ApplicationClient<P> {
+    fn connect(&self) -> ConnectFuture<'_> {
+        Box::pin(async move {
+            ApplicationClient::connect(self)
+                .await
+                .map_err(|_| ApplicationError::Transport)
+        })
+    }
+}
+struct SessionSlot {
+    session: Option<ApplicationClientSession>,
+    opened: Instant,
+    completed: u32,
+}
 
 pub struct LaboratoryFiles {
     pub(crate) evidence: Arc<super::unix_runtime::ScopedUnixFileRuntime>,
     resource: InventoryResource,
     connector: Uuid,
     generation: u64,
-    session: Arc<Mutex<Option<ApplicationClientSession>>>,
+    session: Arc<Mutex<SessionSlot>>,
+    reconnect: Option<Arc<dyn PinnedReconnect>>,
     handle: tokio::runtime::Handle,
 }
 impl LaboratoryFiles {
@@ -42,14 +65,49 @@ impl LaboratoryFiles {
             resource,
             connector,
             generation,
-            session: Arc::new(Mutex::new(Some(session))),
+            session: Arc::new(Mutex::new(SessionSlot {
+                session: Some(session),
+                opened: Instant::now(),
+                completed: 0,
+            })),
+            reconnect: None,
             handle,
         })
+    }
+
+    /// Connect through one operator-pinned client. Later sessions use the same
+    /// client and never replay an uncertain dispatch after a lost response.
+    pub async fn from_pinned_client<P: KeyProvider + Send + Sync + 'static>(
+        evidence: Arc<super::unix_runtime::ScopedUnixFileRuntime>,
+        resource: InventoryResource,
+        connector: Uuid,
+        generation: u64,
+        client: Arc<ApplicationClient<P>>,
+        handle: tokio::runtime::Handle,
+    ) -> Result<Self, DeliveryError> {
+        if !evidence.available(&resource)
+            || connector.is_nil()
+            || generation == 0
+            || handle.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread
+        {
+            return Err(DeliveryError::Transport);
+        }
+        let session = tokio::time::timeout(Duration::from_secs(10), client.connect())
+            .await
+            .map_err(|_| DeliveryError::Transport)?
+            .map_err(|_| DeliveryError::Transport)?;
+        let mut provider = Self::new(evidence, resource, connector, generation, session, handle)?;
+        provider.reconnect = Some(client);
+        Ok(provider)
     }
 }
 impl FileRuntime for LaboratoryFiles {
     fn available(&self, r: &InventoryResource) -> bool {
-        *r == self.resource && self.session.try_lock().is_ok_and(|s| s.is_some())
+        *r == self.resource
+            && self
+                .session
+                .try_lock()
+                .is_ok_and(|s| s.session.is_some() || self.reconnect.is_some())
     }
     fn open(&self, r: &InventoryResource) -> Result<Channel, DeliveryError> {
         if !self.available(r) {
@@ -69,6 +127,7 @@ impl FileRuntime for LaboratoryFiles {
             expires: c.observation.expires,
             handle: self.handle.clone(),
             session: self.session.clone(),
+            reconnect: self.reconnect.clone(),
             outbound: Some(Vec::new()),
             inbound: None,
         });
@@ -80,7 +139,8 @@ struct Exchange {
     connector: Uuid,
     generation: u64,
     expires: u64,
-    session: Arc<Mutex<Option<ApplicationClientSession>>>,
+    session: Arc<Mutex<SessionSlot>>,
+    reconnect: Option<Arc<dyn PinnedReconnect>>,
     handle: tokio::runtime::Handle,
     outbound: Option<Vec<u8>>,
     inbound: Option<Cursor<Vec<u8>>>,
@@ -129,15 +189,35 @@ impl Write for Exchange {
         .frame(1)
         .map_err(|_| denied())?;
         let mut slot = self.session.try_lock().map_err(|_| denied())?;
-        let mut session = slot.take().ok_or_else(denied)?;
-        // Bridge runs synchronous delivery on a blocking worker. A lost reply
-        // retires the session and leaves the original native job unconfirmed.
-        let response = self
+        // Rotate before the ANP five-minute / 128-exchange limits. The caller
+        // supplied session-only constructor keeps its original fail-closed behavior.
+        if self.reconnect.is_some()
+            && (slot.opened.elapsed() >= Duration::from_secs(240) || slot.completed >= 120)
+        {
+            slot.session.take();
+        }
+        let previous = slot.session.take();
+        let previous_was_empty = previous.is_none();
+        // A new session is established only before a new dispatch. An uncertain
+        // exchange is never replayed, and a failed session stays retired.
+        let (session, response) = self
             .handle
             .block_on(async {
-                tokio::time::timeout(
-                    Duration::from_secs(remaining),
-                    exchange_validated(&mut session, &open, &bytes, |response| {
+                tokio::time::timeout(Duration::from_secs(remaining), async {
+                    let mut session = match previous {
+                        Some(session) => session,
+                        None => {
+                            self.reconnect
+                                .as_ref()
+                                .ok_or(ApplicationError::Transport)?
+                                .connect()
+                                .await?
+                        }
+                    };
+                    if now().map_err(|_| ApplicationError::Denied)? >= expires {
+                        return Err(ApplicationError::Denied);
+                    }
+                    let response = exchange_validated(&mut session, &open, &bytes, |response| {
                         let mut raw = response;
                         let reply = arcum_domain::read_wire::receive_reply(&mut raw)
                             .map_err(|_| ApplicationError::Denied)?;
@@ -149,8 +229,10 @@ impl Write for Exchange {
                             .receipt
                             .matches(d, &reply.output, checked)
                             .map_err(|_| ApplicationError::Denied)
-                    }),
-                )
+                    })
+                    .await?;
+                    Ok::<_, ApplicationError>((session, response))
+                })
                 .await
             })
             .map_err(|_| denied())?
@@ -162,7 +244,12 @@ impl Write for Exchange {
             return Err(denied());
         }
         reply.receipt.matches(d, &reply.output, checked)?;
-        *slot = Some(session);
+        if previous_was_empty {
+            slot.opened = Instant::now();
+            slot.completed = 0;
+        }
+        slot.completed = slot.completed.saturating_add(1);
+        slot.session = Some(session);
         self.inbound = Some(Cursor::new(response));
         Ok(())
     }

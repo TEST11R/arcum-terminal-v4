@@ -905,6 +905,12 @@
     "configured_at_binary_startup": false,
     "production_qualified": false,
     "response_binding_checked_before_ack": true,
-    "device_signatures_verified_before_ack": false
+    "device_signatures_verified_before_ack": false,
+    "pinned_client_reconnect": {
+      "constructor": "LaboratoryFiles::from_pinned_client",
+      "retries_uncertain_dispatch": false,
+      "availability": "configured reconnect, not proof of current reachability",
+      "production_qualified": false
+    }
   }
 }

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Allow the laboratory Horizon provider to reconnect through the same operator-pinned client before a new dispatch, without replaying uncertain work.
+
 - Validate Horizon file reply framing, expiry and dispatch binding before ANP receipt acknowledgement.
 
 - Recover the explicitly provisioned Horizon laboratory file provider; normal startup does not activate it.
