@@ -358,16 +358,27 @@ fn enroll(path: &Path, url: &str, k: &SigningKey) -> io::Result<()> {
     );
     Ok(())
 }
+fn observation_time(
+    expires: Option<u64>,
+    clock: impl FnOnce() -> io::Result<u64>,
+) -> io::Result<u64> {
+    let time = clock()?;
+    if expires.is_some_and(|expiry| time >= expiry) {
+        return Err(bad());
+    }
+    Ok(time)
+}
+
 fn observe(path: &Path, k: &SigningKey) -> io::Result<()> {
     use arcum_domain::server::{Observation, ServerMetrics};
     let e: Enrollment =
         serde_json::from_slice(&read(&path.join("enrolled.json"), 4096)?).map_err(|_| bad())?;
-    if e.expires_at.is_some_and(|t| now().is_ok_and(|n| n >= t))
-        || !e
-            .receipt
-            .ceiling
-            .capabilities
-            .contains(&arcum_domain::execution_authority::Capability::InventoryRead)
+    observation_time(e.expires_at, now)?;
+    if !e
+        .receipt
+        .ceiling
+        .capabilities
+        .contains(&arcum_domain::execution_authority::Capability::InventoryRead)
         || e.receipt.public_key != k.verifying_key().to_bytes()
     {
         return Err(bad());
@@ -388,12 +399,14 @@ fn observe(path: &Path, k: &SigningKey) -> io::Result<()> {
     let metrics: ServerMetrics =
         serde_json::from_slice(&arcum_connector::server::metrics().map_err(|_| bad())?)
             .map_err(|_| bad())?;
+    // Collection may cross the expiry boundary; never sign a stale observation.
+    let observed_at = observation_time(e.expires_at, now)?;
     let mut o = Observation {
         ship: e.ship,
         resource: e.resource,
         connector: e.receipt.connector,
         generation: e.receipt.generation,
-        observed_at: now()?,
+        observed_at,
         kernel: format!("{} {}", str_of(&u.sysname)?, str_of(&u.release)?),
         architecture: str_of(&u.machine)?,
         metrics,
@@ -454,7 +467,10 @@ fn run() -> io::Result<()> {
     }
 }
 fn main() -> std::process::ExitCode {
-    if std::env::args_os().skip(1).eq([std::ffi::OsString::from("--version")]) {
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--version")])
+    {
         println!("arcum-enroll {}", env!("CARGO_PKG_VERSION"));
         return std::process::ExitCode::SUCCESS;
     }
@@ -470,6 +486,14 @@ fn main() -> std::process::ExitCode {
 #[cfg(test)]
 mod response_tests {
     use super::*;
+
+    #[test]
+    fn observation_clock_rechecks_expiry_and_fails_closed() {
+        assert_eq!(observation_time(Some(10), || Ok(9)).unwrap(), 9);
+        assert!(observation_time(Some(10), || Ok(10)).is_err());
+        assert!(observation_time(Some(10), || Err(bad())).is_err());
+        assert_eq!(observation_time(None, || Ok(10)).unwrap(), 10);
+    }
 
     #[test]
     fn exact_success_status_and_body() {

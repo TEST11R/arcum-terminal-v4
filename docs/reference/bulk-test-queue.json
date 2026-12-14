@@ -5,6 +5,23 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-ENROLL-OBSERVATION-EXPIRY-20261214",
+      "work": "Verify inventory observation refusal if the clock fails or enrollment expires during metrics collection before signing.",
+      "status": "pending",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-connector",
+        "--bin",
+        "arcum-enroll",
+        "observation_clock_rechecks_expiry_and_fails_closed"
+      ],
+      "environment": "isolated laboratory",
+      "development": "Candidate checks time before collection and again immediately before signing. Focused test queued; production enrollment and cross-host rotation remain separate."
+    },
+    {
       "id": "T4-HORIZON-PREACK-SIGNATURE-20261214",
       "work": "Verify both device signatures before the laboratory ANP acknowledgement using a trusted provisioned device key; separately verify native registry binding and independent closure.",
       "status": "pending",
