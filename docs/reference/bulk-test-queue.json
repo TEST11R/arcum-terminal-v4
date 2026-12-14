@@ -5,6 +5,17 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-ENROLLMENT-RESULT-TRUTH-20261214",
+      "work": "Verify enrollment wrapper forwards native claim results and failures without inferring prior-token revocation from local status.",
+      "status": "pending",
+      "command": [
+        "python3",
+        "tests/test_enrollment_wrapper.py"
+      ],
+      "environment": "isolated unprivileged Linux laboratory",
+      "development": "Three unprivileged wrapper tests passed on srv22075 for generic success, native idempotence and rotation messages, and failure status. Actual token revocation and cross-host enrollment remain separate qualification checks."
+    },
+    {
       "id": "T4-HORIZON-RECONNECT-20261214",
       "work": "Verify replacement of expired or failed pinned sessions, no dispatch replay, fresh authority and expiry fencing.",
       "status": "pending",

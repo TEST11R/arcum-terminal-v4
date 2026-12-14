@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report enrollment outcomes from the native claim client without inferring revocation from status text.
+
 - Allow the laboratory Horizon provider to reconnect through the same operator-pinned client before a new dispatch, without replaying uncertain work.
 
 - Validate Horizon file reply framing, expiry and dispatch binding before ANP receipt acknowledgement.
