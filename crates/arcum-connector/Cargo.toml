@@ -11,6 +11,8 @@ name = "arcum-connector"
 path = "src/main.rs"
 
 [dependencies]
+mh-sdk = { path = "../../../crates/mh-sdk", optional = true }
+tokio = { workspace = true, optional = true }
 serde = { workspace = true }
 ed25519-dalek = { workspace = true }
 arcum-domain = { path = "../arcum-domain" }
@@ -24,6 +26,7 @@ uuid = { workspace = true }
 
 [features]
 live = []
+horizon-lab = ["dep:mh-sdk", "dep:tokio"]
 
 [[test]]
 name = "live"

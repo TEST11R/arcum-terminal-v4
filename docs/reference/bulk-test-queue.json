@@ -5,6 +5,21 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-HORIZON-FILE-DESTINATION-20261214",
+      "work": "Verify preauthorized ANP file stream dispatches through native worker, rejects mismatched nonce and expiry, and does not replay uncertain operations.",
+      "status": "pending",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-connector",
+        "--features",
+        "horizon-lab"
+      ],
+      "environment": "isolated Linux laboratory with independently provisioned file authority"
+    },
+    {
       "id": "T4-ENROLL-OBSERVATION-EXPIRY-20261214",
       "work": "Verify inventory observation refusal if the clock fails or enrollment expires during metrics collection before signing.",
       "status": "pending",

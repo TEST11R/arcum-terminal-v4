@@ -915,5 +915,13 @@
       "availability": "configured reconnect, not proof of current reachability",
       "production_qualified": false
     }
+  },
+  "horizon_file_destination_candidate": {
+    "feature": "horizon-lab",
+    "scope": "one preauthorized ANP file exchange into existing native worker",
+    "production": false,
+    "normal_startup": false,
+    "independent_authority_required": true,
+    "cross_host_qualified": false
   }
 }

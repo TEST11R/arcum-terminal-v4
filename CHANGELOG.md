@@ -307,3 +307,5 @@ Real native SSDB persistent-storage integration regression `native_enrollment_ob
 ## 4.2.3 development candidate — version consistency
 
 Unify Terminal product metadata, version reporting and checked product packaging. Keep engine pin and independent engine/library versions. Not a production release.
+
+The optional `horizon-lab` connector feature provides a one-shot Horizon file-stream handoff to the existing native worker. The embedding must independently provision an exact nonce, expiry, device pins, current authority loader, and device signer. It is not wired into normal startup or production qualified; a lost response is uncertain and is not automatically replayed.
