@@ -903,6 +903,8 @@
     "feature": "horizon-lab",
     "scope": "explicit composition with operator-pinned application session",
     "configured_at_binary_startup": false,
-    "production_qualified": false
+    "production_qualified": false,
+    "response_binding_checked_before_ack": true,
+    "device_signatures_verified_before_ack": false
   }
 }

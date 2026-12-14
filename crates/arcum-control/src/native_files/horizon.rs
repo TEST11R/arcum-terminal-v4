@@ -2,7 +2,7 @@
 //! V4 still owns admission, dispatch signatures, independent closure and receipts.
 use super::*;
 use mh_sdk::worker::workflow::application::{
-    exchange, ApplicationClientSession, OpenRoute, MAX_APPLICATION_BYTES,
+    exchange_validated, ApplicationClientSession, ApplicationError, OpenRoute, MAX_APPLICATION_BYTES,
 };
 use std::{
     io::{self, Cursor},
@@ -136,7 +136,17 @@ impl Write for Exchange {
             .block_on(async {
                 tokio::time::timeout(
                     Duration::from_secs(remaining),
-                    exchange(&mut session, &open, &bytes),
+                    exchange_validated(&mut session, &open, &bytes, |response| {
+                        let mut raw = response;
+                        let reply = arcum_domain::read_wire::receive_reply(&mut raw)
+                            .map_err(|_| ApplicationError::Denied)?;
+                        let checked = now().map_err(|_| ApplicationError::Denied)?;
+                        if !raw.is_empty() || checked >= expires {
+                            return Err(ApplicationError::Denied);
+                        }
+                        reply.receipt.matches(d, &reply.output, checked)
+                            .map_err(|_| ApplicationError::Denied)
+                    }),
                 )
                 .await
             })

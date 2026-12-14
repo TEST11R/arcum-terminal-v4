@@ -1,5 +1,7 @@
 # Current continuation — V4-011
 
+The Horizon laboratory file adapter checks reply framing, expiry and dispatch binding before acknowledging ANP receipt. Device signature verification and independent closure remain in the existing delivery path after transport receipt.
+
 The `horizon-lab` feature exposes an explicitly provisioned, pinned laboratory FileRuntime provider. The ordinary Bridge binary does not activate it. This recovery branch requires the sibling Mini Horizon and local dependency layout documented in `recovery/vps-20261214.md`; it is not a production-ready or portable build.
 
 **Only active continuation:** [V4-011 native authority fence](V4-011-native-authority-fence.md).

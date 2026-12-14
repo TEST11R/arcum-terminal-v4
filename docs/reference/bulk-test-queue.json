@@ -5,6 +5,21 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-HORIZON-VALIDATE-BEFORE-ACK-20261214",
+      "work": "Compile and verify malformed, mismatched and expired Horizon file replies are rejected before transport receipt; retain independent signature and closure checks.",
+      "command": [
+        "cargo",
+        "check",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "--features",
+        "horizon-lab"
+      ],
+      "environment": "isolated pinned ANP and SSDB laboratory",
+      "status": "pending"
+    },
+    {
       "id": "T4-VPS-HORIZON-SDK-RECOVERY-20261214",
       "work": "Reconcile the recovered Horizon laboratory file provider with pinned source dependencies and activate the provider through trusted Bridge startup; verify authenticated cross-host operations, expiry, revocation, receipts, and failure closure before deployment.",
       "status": "pending",
