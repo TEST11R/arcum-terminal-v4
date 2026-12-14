@@ -259,3 +259,6 @@ impl Read for Exchange {
         self.inbound.as_mut().ok_or_else(denied)?.read(b)
     }
 }
+
+#[cfg(test)]
+mod tests;

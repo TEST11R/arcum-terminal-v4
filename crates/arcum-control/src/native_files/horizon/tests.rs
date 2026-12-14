@@ -1,0 +1,186 @@
+use super::*;
+use arcum_domain::{
+    execution_authority::{Actor, Binding, Capability, Lease},
+    inventory::ResourceType,
+    read_wire::{self, Receipt, ResultState, SignedDispatch, SignedReply},
+    typed_read::{ReadDispatch, ReadRequest},
+};
+use mh_anp::{
+    pinned::{DraftIdentity, TlsCredentials},
+    ApplicationClient, ApplicationGrant, ApplicationRoute, ApplicationServer,
+};
+use std::io::Write;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires isolated laboratory ANP identities"]
+async fn pinned_session_reconnects_without_replaying() {
+    let dir = std::path::PathBuf::from(std::env::var_os("MH_ANP_FIXTURE").unwrap());
+    let identity = |role: &str| {
+        Arc::new(
+            DraftIdentity::open_local(
+                &dir.join(role),
+                std::fs::File::open(dir.join(format!("{role}.pass"))).unwrap(),
+            )
+            .unwrap(),
+        )
+    };
+    let tls =
+        |role: &str| TlsCredentials::from_private_directory(&dir.join(role).join("tls")).unwrap();
+    let client_id = identity("client");
+    let server_id = identity("server");
+    let client_pin = client_id.pin();
+    let server_pin = server_id.pin();
+    let server = ApplicationServer::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        tls("server"),
+        server_id,
+        client_pin,
+    )
+    .unwrap();
+    let client = Arc::new(
+        ApplicationClient::new(
+            "127.0.0.1:0".parse().unwrap(),
+            server.local_addr().unwrap(),
+            "localhost".into(),
+            tls("client"),
+            client_id,
+            server_pin,
+        )
+        .unwrap(),
+    );
+    let (incoming, initial) = tokio::join!(server.accept(), client.connect());
+    let mut initial_incoming = Some(incoming.unwrap());
+    let slot = Arc::new(Mutex::new(SessionSlot {
+        session: Some(initial.unwrap()),
+        opened: Instant::now(),
+        completed: 0,
+    }));
+    let reconnect: Arc<dyn PinnedReconnect> = client;
+    let resource = InventoryResource {
+        id: Uuid::new_v4(),
+        ship_id: Uuid::new_v4(),
+        resource_type: ResourceType {
+            id: "server".into(),
+            version: 1,
+        },
+        name: "lab".into(),
+        revision: 1,
+    };
+    let connector = Uuid::new_v4();
+    let generation = 1;
+    for index in 0..3 {
+        if index == 2 {
+            slot.lock().unwrap().opened = Instant::now() - Duration::from_secs(241);
+        }
+        let time = now().unwrap();
+        let id = Uuid::new_v4;
+        let operation = ReadRequest::DirectoryList {
+            path: None,
+            max_entries: 1,
+        };
+        let lease = Lease {
+            binding: Binding {
+                ship: resource.ship_id,
+                actor_kind: Actor::Member,
+                actor: id(),
+                membership_or_delegation: id(),
+                authority_revision: 1,
+                grant: id(),
+                grant_revision: 1,
+                policy_revision: 1,
+                resource: resource.id,
+                resource_revision: resource.revision,
+                connector,
+                connector_generation: generation,
+                issuer: id(),
+                issuer_generation: 1,
+                tool: id(),
+                tool_version: 1,
+                adapter: id(),
+                adapter_version: 1,
+                capability: Capability::FilesRead,
+                operation_digest: arcum_domain::execution_authority::operation_digest(
+                    &operation.canonical_bytes().unwrap(),
+                ),
+                job: id(),
+            },
+            nonce: id(),
+            issued_at: time,
+            expires_at: time + 60,
+        };
+        let d = ReadDispatch {
+            lease,
+            operation,
+            request: id(),
+            job_revision: 2,
+            claimed_at: time,
+        };
+        // Synthetic signatures test transport only; the delivery layer separately verifies real signatures.
+        let signed = SignedDispatch {
+            dispatch: d.clone(),
+            lease_signature: vec![1; 64],
+            dispatch_signature: vec![2; 64],
+            payload: Vec::new(),
+        };
+        let mut request = Vec::new();
+        read_wire::send_dispatch(&mut request, &signed).unwrap();
+        let output = b"{}".to_vec();
+        let mut receipt = Receipt::new(&d, ResultState::Succeeded, &output, time).unwrap();
+        if index == 0 {
+            receipt.nonce = id();
+        }
+        let reply = SignedReply {
+            receipt,
+            output,
+            receipt_signature: vec![3; 64],
+            outcome_signature: vec![4; 64],
+        };
+        let mut response = Vec::new();
+        read_wire::send_reply(&mut response, &reply).unwrap();
+        let route = ApplicationRoute::new(
+            "terminal".into(),
+            "file".into(),
+            connector.simple().to_string(),
+            *d.lease.nonce.as_bytes(),
+        )
+        .unwrap();
+        let grant =
+            ApplicationGrant::new(route, request.clone(), response, Duration::from_secs(30))
+                .unwrap();
+        let mut exchange = Exchange {
+            resource: resource.clone(),
+            connector,
+            generation,
+            expires: time + 60,
+            session: slot.clone(),
+            reconnect: Some(reconnect.clone()),
+            handle: tokio::runtime::Handle::current(),
+            outbound: Some(request),
+            inbound: None,
+        };
+        let receive = async {
+            let mut incoming = match initial_incoming.take() {
+                Some(s) => s,
+                None => server.accept().await.unwrap(),
+            };
+            let result = incoming.serve_next(grant).await;
+            (result, incoming)
+        };
+        let send = tokio::task::spawn_blocking(move || exchange.flush());
+        let ((served, _incoming), delivered) = tokio::join!(receive, send);
+        if index == 0 {
+            assert!(served.is_err(), "invalid receipt must not be acknowledged");
+            assert!(delivered.unwrap().is_err());
+            assert!(slot.lock().unwrap().session.is_none());
+        } else {
+            assert!(served.is_ok());
+            delivered.unwrap().expect("valid reply must be delivered");
+            let current = slot.lock().unwrap();
+            assert!(current.session.is_some());
+            assert_eq!(
+                current.completed, 1,
+                "a new session must be established for this request"
+            );
+        }
+    }
+}

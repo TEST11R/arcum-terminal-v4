@@ -29,7 +29,7 @@
         "horizon-lab"
       ],
       "environment": "isolated pinned ANP and SSDB laboratory",
-      "development": "Isolated Bridge feature check passed with the new constructor. A separate SDK loopback test reconnected through the same pinned client after rejection; the actual provider lifecycle and cross-host scenarios remain pending."
+      "development": "Bridge feature check and isolated real ANP loopback provider regression passed on srv22075: mismatched reply rejected without acknowledgement, subsequent dispatch reconnects, and aged session rotates. Synthetic signatures test transport only; independent authority, production and cross-host qualification remain pending."
     },
     {
       "id": "T4-HORIZON-VALIDATE-BEFORE-ACK-20261214",
