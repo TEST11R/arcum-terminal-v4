@@ -930,5 +930,11 @@
     "generated_command_contains_token": false,
     "compatible_installer_release": "required before deployment",
     "production": false
+  },
+  "file_read_attestation_worker_binding": {
+    "snapshot": "claimed_file_read_snapshot_for_worker",
+    "source": "independently provisioned worker key",
+    "binding": "exact native claimed job connector key",
+    "production": false
   }
 }

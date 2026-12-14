@@ -5,6 +5,21 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-FILE-READ-WORKER-PIN-20261214",
+      "work": "Verify exact enrolled key accepts and wrong or zero worker keys refuse under a live native claim and changed generation.",
+      "status": "pending",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "arcum-connector",
+        "--test",
+        "native_file_fast_browser_flow",
+        "native_disposable_file_flow"
+      ],
+      "environment": "isolated non-root Linux with disposable pinned SSDB"
+    },
+    {
       "id": "T4-ENROLL-PRIVATE-INPUT-20261214",
       "work": "Verify coordinated release, browser command/token display, real claim and rotation using private stdin; retain terminal state on signals.",
       "status": "pending",

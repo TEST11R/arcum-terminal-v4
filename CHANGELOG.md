@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bind file-read attestation to the claimed enrolled worker key.
+
 - Stage private stdin enrollment and separate command/token display; coordinated installer release remains pending.
 
 - Report enrollment outcomes from the native claim client without inferring revocation from status text.

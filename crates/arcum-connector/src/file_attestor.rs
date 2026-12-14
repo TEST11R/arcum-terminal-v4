@@ -226,7 +226,9 @@ fn issue_file_authority(
         AttestationScope::Write => {
             resolved.claimed_file_write_snapshot(actor, dispatch, lease_signature, &pins.worker_key)
         }
-        AttestationScope::Read => resolved.claimed_file_snapshot(actor, dispatch, lease_signature),
+        AttestationScope::Read => resolved.claimed_file_read_snapshot_for_worker(
+            actor, dispatch, lease_signature, &pins.worker_key,
+        ),
         AttestationScope::Terminal => {
             resolved.claimed_terminal_snapshot(actor, dispatch, lease_signature, &pins.worker_key)
         }

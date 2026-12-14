@@ -756,6 +756,17 @@ fn disposable_file_flow_with_tool(
     };
     let dispatch_signature =
         arcum_domain::sign_connector(&dispatcher, &dispatch.signing_bytes().unwrap());
+    let wrong_worker = FileAttestorPins {
+        dispatcher_key: pins.dispatcher_key,
+        dispatcher_expires_at: pins.dispatcher_expires_at,
+        worker_key: arcum_domain::generate_connector_key().verifying_key().to_bytes(),
+    };
+    assert!(matches!(
+        issue_claimed_file_authority(
+            &resolve(), &ctx, &dispatch, &sig, &dispatch_signature, &wrong_worker, &mut attestor
+        ),
+        Err(WorkerError::Authority)
+    ));
     let mut wrong = dispatch_signature;
     wrong[0] ^= 1;
     assert!(matches!(

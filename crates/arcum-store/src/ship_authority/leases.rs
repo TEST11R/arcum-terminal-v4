@@ -713,12 +713,13 @@ impl ShipLeaseStore {
         input: &ExecutionInput<'_>,
         dispatch: &ReadDispatch,
         lease_signature: &[u8; 64],
+        worker_key: Option<&[u8; 32]>,
     ) -> Result<CurrentAuthority, StoreError> {
         let capability = dispatch.operation.capability();
-        if !capability.read_only() {
+        if !capability.read_only() || worker_key.is_some_and(|key| key == &[0; 32]) {
             return Err(StoreError::Denied);
         }
-        self.claimed_member_authority(ctx, input, dispatch, lease_signature, capability, None)
+        self.claimed_member_authority(ctx, input, dispatch, lease_signature, capability, worker_key)
     }
 
     /// Separate write-only attestation entry point. Native grant, generation,

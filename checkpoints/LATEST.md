@@ -1,5 +1,7 @@
 # Current continuation — V4-011
 
+The file-read attestor now requires its independently provisioned worker key to match the native claimed job connector key before signing authority evidence. The existing unpinned read-snapshot inspection API remains available; it is not sufficient to provision a worker. Full native and cross-host qualification remains pending.
+
 Staged enrollment now displays the bearer separately from the generated command. The installer prompts with terminal echo disabled when interactive and reads from stdin otherwise; the runner refuses token arguments. These source changes require the matching installer release before use and are not deployed or production-qualified.
 
 The enrollment shell forwards the native claim result and exit status. It does not infer idempotence or revocation from local status text; a native client that omits those details will not have them invented by the wrapper.

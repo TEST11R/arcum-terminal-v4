@@ -1124,7 +1124,7 @@ impl ResolvedRead {
             return Err(StoreError::Denied);
         }
         self.store
-            .claimed_read_member_authority(ctx, &self.input()?, dispatch, lease_signature)
+            .claimed_read_member_authority(ctx, &self.input()?, dispatch, lease_signature, None)
     }
 
     /// Revalidate an exact already-claimed terminal operation, including its
@@ -1190,7 +1190,19 @@ impl ResolvedRead {
         dispatch: &ReadDispatch,
         lease_signature: &[u8; 64],
     ) -> Result<ClaimedFileSnapshot, StoreError> {
-        self.claimed_file_snapshot_for(ctx, dispatch, lease_signature, None)
+        self.claimed_file_snapshot_for(ctx, dispatch, lease_signature, false, None)
+    }
+
+    /// Read attestation bound to the exact enrolled worker key on the claimed job.
+    /// The key is supplied by trusted deployment custody, never by the request.
+    pub fn claimed_file_read_snapshot_for_worker(
+        &self,
+        ctx: &ShipContext,
+        dispatch: &ReadDispatch,
+        lease_signature: &[u8; 64],
+        worker_key: &[u8; 32],
+    ) -> Result<ClaimedFileSnapshot, StoreError> {
+        self.claimed_file_snapshot_for(ctx, dispatch, lease_signature, false, Some(worker_key))
     }
 
     /// Separate opt-in write attestation. Only bounded member filesystem
@@ -1203,7 +1215,7 @@ impl ResolvedRead {
         lease_signature: &[u8; 64],
         worker_key: &[u8; 32],
     ) -> Result<ClaimedFileSnapshot, StoreError> {
-        self.claimed_file_snapshot_for(ctx, dispatch, lease_signature, Some(worker_key))
+        self.claimed_file_snapshot_for(ctx, dispatch, lease_signature, true, Some(worker_key))
     }
 
     fn claimed_file_snapshot_for(
@@ -1211,15 +1223,16 @@ impl ResolvedRead {
         ctx: &ShipContext,
         dispatch: &ReadDispatch,
         lease_signature: &[u8; 64],
-        write_worker_key: Option<&[u8; 32]>,
+        write: bool,
+        worker_key: Option<&[u8; 32]>,
     ) -> Result<ClaimedFileSnapshot, StoreError> {
         use arcum_domain::typed_read::OperationKind;
-        let allowed = match write_worker_key {
-            None => matches!(
+        let allowed = match write {
+            false => matches!(
                 self.operation.kind(),
                 OperationKind::DirectoryList | OperationKind::FileRead | OperationKind::FileStat
             ),
-            Some(_) => matches!(
+            true => matches!(
                 self.operation.kind(),
                 OperationKind::FileUpload
                     | OperationKind::FileCreate
@@ -1239,18 +1252,14 @@ impl ResolvedRead {
             return Err(StoreError::Denied);
         }
         let input = self.input()?;
-        let current = match write_worker_key {
-            None => {
-                self.store
-                    .claimed_read_member_authority(ctx, &input, dispatch, lease_signature)?
-            }
-            Some(key) => self.store.claimed_file_write_member_authority(
-                ctx,
-                &input,
-                dispatch,
-                lease_signature,
-                key,
-            )?,
+        let current = if write {
+            self.store.claimed_file_write_member_authority(
+                ctx, &input, dispatch, lease_signature, worker_key.ok_or(StoreError::Denied)?,
+            )?
+        } else {
+            self.store.claimed_read_member_authority(
+                ctx, &input, dispatch, lease_signature, worker_key,
+            )?
         };
         let checked_at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
