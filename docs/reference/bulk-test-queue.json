@@ -1419,6 +1419,14 @@
   "executed_checks": [
     {
       "ids": [
+        "T4-HORIZON-CROSSHOST-ANP-20261214"
+      ],
+      "scope": "Explicit isolated ANP draft application exchange between srv22073 and srv22075: independently generated pinned identities, mutual TLS, one-use grant, exact request and reply, and consumed markers verified on both hosts. Scoped UDP firewall rule removed afterward. This does not exercise Bridge-to-Horizon file operations, persistent service lifecycle or production qualification.",
+      "exit": 0,
+      "log": "/data/arcum-lab/codex-crosshost-20261214/server/result2.log"
+    },
+    {
+      "ids": [
         "T4-TAT01"
       ],
       "scope": "Partial actual VPS direct build and local component regressions only: 13 connector tests passed, including actual PTY and independent signed fixture proof outage; native terminal claim 1 passed. Not a mounted independent-process or cross-host qualification.",
