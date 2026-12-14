@@ -17,7 +17,8 @@
         "horizon-lab"
       ],
       "environment": "isolated pinned ANP and SSDB laboratory",
-      "status": "pending"
+      "status": "pending",
+      "development": "Isolated composition: `cargo check --locked --offline -p arcum-control --features horizon-lab` passed and `sh scripts/verify-docs.sh` passed. The Mini Horizon ANP loopback regression accepted a valid reply and denied a rejected reply before acknowledgement. Malformed Bridge replies, independent signature closure, and cross-host checks remain pending."
     },
     {
       "id": "T4-VPS-HORIZON-SDK-RECOVERY-20261214",
