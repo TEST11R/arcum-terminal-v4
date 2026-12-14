@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Stage private stdin enrollment and separate command/token display; coordinated installer release remains pending.
+
 - Report enrollment outcomes from the native claim client without inferring revocation from status text.
 
 - Allow the laboratory Horizon provider to reconnect through the same operator-pinned client before a new dispatch, without replaying uncertain work.

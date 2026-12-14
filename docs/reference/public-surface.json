@@ -923,5 +923,12 @@
     "normal_startup": false,
     "independent_authority_required": true,
     "cross_host_qualified": false
+  },
+  "staged_enrollment_private_input": {
+    "token_input": "stdin or hidden interactive prompt",
+    "token_argument": "refused",
+    "generated_command_contains_token": false,
+    "compatible_installer_release": "required before deployment",
+    "production": false
   }
 }

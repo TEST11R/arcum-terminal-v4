@@ -5,6 +5,16 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-ENROLL-PRIVATE-INPUT-20261214",
+      "work": "Verify coordinated release, browser command/token display, real claim and rotation using private stdin; retain terminal state on signals.",
+      "status": "pending",
+      "command": [
+        "python3",
+        "tests/test_enrollment_wrapper.py"
+      ],
+      "environment": "isolated Linux account, browser, and authorized enrollment gateway"
+    },
+    {
       "id": "T4-HORIZON-FILE-DESTINATION-20261214",
       "work": "Verify preauthorized ANP file stream dispatches through native worker, rejects mismatched nonce and expiry, and does not replay uncertain operations.",
       "status": "pending",

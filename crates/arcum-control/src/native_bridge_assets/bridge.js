@@ -16,7 +16,7 @@ function freshObservation(view,now=Date.now()/1000){
 const el=id=>document.getElementById(id);
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=String(text);if(cls)e.className=cls;return e;};
 let gen=0, invGen=0, workGen=0, shipId=null, inventoryData=null, jobData=[], selected=null, selectedType='all';
-let generatedCommand='',generatedTokenId=null,enrollmentEpoch=0;
+let generatedCommand='',generatedToken='',generatedTokenId=null,enrollmentEpoch=0;
 let disposeFileManager=null;
 let consoleDispose=null,consoleEpoch=0,consoleAbort=null;
 function clearConsole(){consoleEpoch++;consoleAbort?.abort();consoleAbort=null;consoleDispose?.();consoleDispose=null;const h=el('native-console');if(h){h.hidden=true;h.replaceChildren();}}
@@ -167,8 +167,8 @@ document.addEventListener('visibilitychange',()=>{if(workspaceData)renderObserva
 document.querySelectorAll('[data-page]').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.page)));document.addEventListener('click',e=>{if(menu&&!menu.contains(e.target))closeMenu();});document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu();});el('board-toggle').addEventListener('click',()=>el('resources').classList.toggle('list-mode'));navigate('bridge');el('reload').addEventListener('click',refresh);el('resource-jobs-refresh').addEventListener('click',()=>refreshJobs(true));el('grant').addEventListener('change',inventory);el('search').addEventListener('input',renderResources);el('collection-filter').addEventListener('change',renderResources);refresh();
 
 function clearEnrollmentCommand(){
- generatedCommand='';generatedTokenId=null;el('enroll-command').textContent='';
- el('enroll-command').hidden=true;el('enroll-copy').hidden=true;el('enroll-result').textContent='';
+ generatedCommand='';generatedToken='';generatedTokenId=null;el('enroll-command').textContent='';el('enroll-token').textContent='';
+ el('enroll-command').hidden=true;el('enroll-copy').hidden=true;el('enroll-token').hidden=true;el('enroll-token-label').hidden=true;el('enroll-token-copy').hidden=true;el('enroll-result').textContent='';
 }
 function clearEnrollment(){
  enrollmentEpoch++;clearEnrollmentCommand();el('enroll-revoke-id').value='';
@@ -177,6 +177,7 @@ function clearEnrollment(){
 el('enroll-open').addEventListener('click',()=>{clearEnrollment();const t=el('enroll-target');t.replaceChildren();const fresh=node('option','New server · automatic registration');fresh.value='';t.append(fresh);for(const r of inventoryData?.resources.filter(isServer)||[]){const o=node('option','Renew / replace '+r.name);o.value=r.id;t.append(o);}const d=new Date(Date.now()+86400000);d.setMinutes(d.getMinutes()-d.getTimezoneOffset());el('enroll-expiry').value=d.toISOString().slice(0,16);el('enroll-panel').hidden=false;el('enroll-panel').scrollIntoView({block:'start'});});
 el('enroll-close').addEventListener('click',()=>{clearEnrollment();el('enroll-panel').hidden=true;});
 el('enroll-copy').addEventListener('click',async()=>{if(!generatedCommand)return;try{await navigator.clipboard.writeText(generatedCommand);el('enroll-result').textContent='Copied. Keep the token private.';}catch{el('enroll-result').textContent='Select and copy the command manually.';}});
+el('enroll-token-copy').addEventListener('click',async()=>{if(!generatedToken)return;try{await navigator.clipboard.writeText(generatedToken);el('enroll-result').textContent='Token copied. Paste it into the installer prompt.';}catch{el('enroll-result').textContent='Select and copy the token manually.';}});
 const installTokenId=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 el('enroll-form').addEventListener('submit',async e=>{
  e.preventDefault();
@@ -200,8 +201,8 @@ el('enroll-form').addEventListener('submit',async e=>{
   if(seq!==enrollmentEpoch)return;
   generatedTokenId=tokenId;
   el('enroll-revoke-id').value=tokenId;
-  generatedCommand='curl -fsSL https://raw.githubusercontent.com/TEST11R/arc-installers/main/arcum-terminal-v4/enrollment-v3/pull.sh | sh -s -- '+location.origin+' '+token;
-  el('enroll-command').textContent=generatedCommand;el('enroll-command').hidden=false;el('enroll-copy').hidden=false;
+  generatedToken=token;generatedCommand='( f=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/TEST11R/arc-installers/main/arcum-terminal-v4/enrollment-v3/pull.sh -o "$f" && sh "$f" '+location.origin+'; rc=$?; rm -f "$f"; exit $rc )';
+  el('enroll-command').textContent=generatedCommand;el('enroll-command').hidden=false;el('enroll-copy').hidden=false;el('enroll-token').textContent=generatedToken;el('enroll-token').hidden=false;el('enroll-token-label').hidden=false;el('enroll-token-copy').hidden=false;
   el('enroll-result').textContent='One-time installer token. Device access ends '+date(expiry)+'.';
  }catch(err){if(seq===enrollmentEpoch)el('enroll-result').textContent=err.message;}
  finally{button.disabled=false;}

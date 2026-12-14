@@ -1,5 +1,7 @@
 # Current continuation — V4-011
 
+Staged enrollment now displays the bearer separately from the generated command. The installer prompts with terminal echo disabled when interactive and reads from stdin otherwise; the runner refuses token arguments. These source changes require the matching installer release before use and are not deployed or production-qualified.
+
 The enrollment shell forwards the native claim result and exit status. It does not infer idempotence or revocation from local status text; a native client that omits those details will not have them invented by the wrapper.
 
 The `horizon-lab` provider can be constructed with an operator-pinned ANP client and opens a replacement session before a later dispatch after a failure, or before reaching the current session age and exchange limits. It never retries an uncertain dispatch. Availability in this mode means a configured reconnect can be attempted, not that the peer is currently reachable. Ordinary startup still does not activate this provider.
