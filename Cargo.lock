@@ -87,6 +87,7 @@ dependencies = [
  "hex",
  "libc",
  "libssdb",
+ "mh-anp",
  "mh-sdk",
  "serde",
  "serde_json",

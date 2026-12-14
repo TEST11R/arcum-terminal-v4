@@ -449,6 +449,234 @@ mod signed_file_fixture {
         );
         assert!(run(&signed, &mut keyed, false).is_err());
     }
+    #[cfg(feature = "horizon-lab")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "requires unprivileged account and isolated laboratory ANP identities"]
+    async fn horizon_stream_lists_real_private_directory_with_signed_authority() {
+        assert_ne!(unsafe { libc::geteuid() }, 0);
+        use mh_anp::{pinned::{DraftIdentity, TlsCredentials}, ApplicationClient, ApplicationRoute, ApplicationServer};
+        use std::sync::Arc;
+        let dir = std::path::PathBuf::from(std::env::var_os("MH_ANP_FIXTURE").unwrap());
+        let identity = |role: &str| Arc::new(DraftIdentity::open_local(
+            &dir.join(role), std::fs::File::open(dir.join(format!("{role}.pass"))).unwrap()
+        ).unwrap());
+        let tls = |role: &str| TlsCredentials::from_private_directory(&dir.join(role).join("tls")).unwrap();
+        let client_id = identity("client");
+        let server_id = identity("server");
+        let client_pin = client_id.pin();
+        let server_pin = server_id.pin();
+        let server = ApplicationServer::bind("127.0.0.1:0".parse().unwrap(), tls("server"), server_id, client_pin).unwrap();
+        let client = ApplicationClient::new("127.0.0.1:0".parse().unwrap(),
+            server.local_addr().unwrap(), "localhost".into(), tls("client"), client_id, server_pin).unwrap();
+        let (incoming, outgoing) = tokio::join!(server.accept(), client.connect());
+        let (mut incoming, mut outgoing) = (incoming.unwrap(), outgoing.unwrap());
+        let path = std::env::temp_dir().join(format!("arcum-read-worker-{}", Uuid::new_v4()));
+        fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(path.clone());
+        let root = path.join("files");
+        let journal = path.join("journal");
+        for d in [&root, &journal] {
+            fs::DirBuilder::new().mode(0o700).create(d).unwrap();
+        }
+        fs::write(root.join("sample.txt"), b"actual lab file").unwrap();
+        let id = Uuid::new_v4;
+        let ship = id();
+        let connector = id();
+        let resource = InventoryResource {
+            id: id(),
+            ship_id: ship,
+            revision: 2,
+            name: "lab connector".into(),
+            resource_type: ResourceType {
+                id: "server".into(),
+                version: 1,
+            },
+        };
+        let host = [18; 32];
+        let tool = Tool {
+            id: id(),
+            resource_type: resource.resource_type.clone(),
+            version: 1,
+            adapter: id(),
+            adapter_version: 1,
+            capability: Capability::FilesRead,
+            active: true,
+        };
+        let qualified_tool = ReadTool {
+            id: tool.id,
+            resource_type: tool.resource_type.clone(),
+            version: tool.version,
+            adapter: tool.adapter,
+            adapter_version: tool.adapter_version,
+            kind: OperationKind::DirectoryList,
+            active: true,
+        };
+        let connection = Connection {
+            id: id(),
+            ship,
+            resource: resource.id,
+            connector,
+            generation: 1,
+            host_identity: host,
+            observed_host_identity: host,
+            allocation: None,
+            revision: 1,
+            active: true,
+        };
+        let policy = ExecutionPolicy {
+            ship,
+            resource: resource.id,
+            capability: Capability::FilesRead,
+            revision: 1,
+            policy_revision: 1,
+            max_lease_seconds: 20,
+            concurrency_limit: 1,
+            maintenance_allowed: false,
+            active: true,
+        };
+        let issuer = arcum_domain::generate_connector_key();
+        let dispatcher = arcum_domain::generate_connector_key();
+        let attestor = arcum_domain::generate_connector_key();
+        let keyed = DeviceKey(arcum_domain::generate_connector_key());
+        let t = now().unwrap();
+        let operation = ReadRequest::DirectoryList {
+            path: None,
+            max_entries: 8,
+        };
+        let (grant, job) = (id(), id());
+        let binding = Binding {
+            ship,
+            actor_kind: Actor::Member,
+            actor: id(),
+            membership_or_delegation: id(),
+            authority_revision: 1,
+            grant,
+            grant_revision: 1,
+            policy_revision: 1,
+            resource: resource.id,
+            resource_revision: resource.revision,
+            connector,
+            connector_generation: 1,
+            issuer: id(),
+            issuer_generation: 1,
+            tool: tool.id,
+            tool_version: 1,
+            adapter: tool.adapter,
+            adapter_version: 1,
+            capability: Capability::FilesRead,
+            operation_digest: request_digest(
+                &resource,
+                &tool,
+                &connection,
+                &policy,
+                grant,
+                job,
+                &operation.canonical_bytes().unwrap(),
+            ),
+            job,
+        };
+        let lease = Lease {
+            binding: binding.clone(),
+            nonce: id(),
+            issued_at: t,
+            expires_at: t + 15,
+        };
+        let dispatch = ReadDispatch {
+            lease,
+            operation,
+            request: id(),
+            job_revision: 2,
+            claimed_at: t,
+        };
+        let signed = read_wire::SignedDispatch {
+            lease_signature: issuer
+                .sign(&dispatch.lease.signing_bytes())
+                .to_bytes()
+                .to_vec(),
+            dispatch_signature: dispatcher
+                .sign(&dispatch.signing_bytes().unwrap())
+                .to_bytes()
+                .to_vec(),
+            dispatch: dispatch.clone(),
+            payload: Vec::new(),
+        };
+        let device = crate::horizon_file::FileDevice {
+            ship,
+            resource: resource.id,
+            connector,
+            generation: 1,
+            host_identity: host,
+            public_key: keyed.0.verifying_key().to_bytes(),
+            journal: journal.clone(),
+            file_root: Some(root.clone()),
+            write_root: None,
+        };
+        let mk_authority = || LocalAuthority {
+            authority: CurrentAuthority {
+                binding: binding.clone(),
+                issuer_public_key: issuer.verifying_key().to_bytes(),
+                active: true,
+                mode: Mode::Ready,
+                read_only: true,
+                maintenance_allowed: false,
+                valid_until: t + 20,
+                max_lease_seconds: 20,
+            },
+            resource: resource.clone(),
+            tool: tool.clone(),
+            qualified_tool: qualified_tool.clone(),
+            connection: connection.clone(),
+            policy: policy.clone(),
+            dispatch_public_key: dispatcher.verifying_key().to_bytes(),
+            dispatch_key_expires: t + 20,
+            checked_at: now().unwrap(),
+        };
+
+        let mut proof = AttestedLocalAuthority {
+            material: mk_authority(),
+            expires_at: now().unwrap() + 4,
+            signature: [0; 64],
+        };
+        proof.signature = attestor.sign(&proof.signing_bytes(&dispatch).unwrap()).to_bytes();
+        let loader = AttestedAuthorityLoader::new(Fixed(Some(proof)),
+            attestor.verifying_key().to_bytes(), device.public_key).unwrap();
+        let device_key = device.public_key;
+        let nonce = dispatch.lease.nonce;
+        let expires = dispatch.lease.expires_at;
+        let route = ApplicationRoute::new("terminal".into(), "file".into(),
+            connector.simple().to_string(), *nonce.as_bytes()).unwrap();
+        let mut bytes = Vec::new();
+        read_wire::send_dispatch(&mut bytes, &signed).unwrap();
+        let send = async {
+            let mut stream = outgoing.open_stream(&route, bytes.len(), 262144).await.unwrap();
+            stream.split().0.write(&bytes).await.unwrap();
+            stream.split().0.finish().unwrap();
+            let mut response = Vec::new();
+            let mut chunk = [0; 8192];
+            while let Some(n) = stream.split().1.read(&mut chunk).await.unwrap() {
+                response.extend_from_slice(&chunk[..n]);
+            }
+            let mut input = response.as_slice();
+            let reply = read_wire::receive_reply(&mut input).unwrap();
+            assert!(input.is_empty());
+            reply.verify(&dispatch, &device_key, now().unwrap()).unwrap();
+            stream.complete().await.unwrap();
+            reply
+        };
+        let receive = crate::horizon_file::serve_once(&mut incoming, device, nonce, expires, loader, keyed);
+        let (served, reply) = tokio::join!(receive, send);
+        served.expect("authorized worker must finish");
+        let listing: serde_json::Value = serde_json::from_slice(&reply.output).unwrap();
+        assert_eq!(listing["entries"], serde_json::json!([{"name":"sample.txt","kind":"file"}]));
+    }
+
+
 }
 
 /// Short-lived current-authority evidence received through a provisioned

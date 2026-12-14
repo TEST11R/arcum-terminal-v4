@@ -34,6 +34,7 @@ path = "tests/live.rs"
 required-features = ["live"]
 
 [dev-dependencies]
+mh-anp = { path = "../../../crates/mh-anp" }
 arcum-control = { path = "../arcum-control" }
 tokio = { workspace = true }
 libssdb = { workspace = true }
