@@ -41,6 +41,27 @@ fn unix_time() -> Result<u64, HorizonFileError> {
         .map_err(|_| HorizonFileError::Denied)
 }
 
+fn validate_request(
+    request: &[u8],
+    nonce: Uuid,
+    expires: u64,
+    start: u64,
+    checked: u64,
+) -> Result<(), HorizonFileError> {
+    let mut input = request;
+    let signed = read_wire::receive_dispatch(&mut input).map_err(|_| HorizonFileError::Denied)?;
+    if !input.is_empty()
+        || checked < start
+        || checked >= expires
+        || signed.dispatch.lease.nonce != nonce
+        || signed.dispatch.lease.expires_at <= checked
+        || signed.dispatch.lease.expires_at > expires
+    {
+        return Err(HorizonFileError::Denied);
+    }
+    Ok(())
+}
+
 /// Serve exactly one locally granted route. The grant nonce and deadline must
 /// come from the independently authorized destination, not the peer request.
 /// The existing worker rechecks fresh authority, consumes its durable journal
@@ -95,17 +116,8 @@ where
     {
         request.extend_from_slice(&chunk[..n]);
     }
-    let mut input = request.as_slice();
-    let signed = read_wire::receive_dispatch(&mut input).map_err(|_| HorizonFileError::Denied)?;
     let checked = unix_time()?;
-    if !input.is_empty()
-        || checked < start
-        || signed.dispatch.lease.nonce != nonce
-        || signed.dispatch.lease.expires_at > expires
-        || checked >= expires
-    {
-        return Err(HorizonFileError::Denied);
-    }
+    validate_request(&request, nonce, expires, start, checked)?;
     let (receipt, response) = tokio::task::spawn_blocking(move || {
         let request_len = request.len();
         let d = Device {
@@ -152,4 +164,82 @@ where
         .await
         .map_err(|_| HorizonFileError::Transport)?;
     Ok(receipt)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arcum_domain::{
+        execution_authority::{Actor, Binding, Capability, Lease},
+        read_wire::SignedDispatch,
+        typed_read::{ReadDispatch, ReadRequest},
+    };
+
+    fn request(nonce: Uuid, expires: u64) -> Vec<u8> {
+        let id = Uuid::new_v4;
+        let operation = ReadRequest::DirectoryList {
+            path: None,
+            max_entries: 1,
+        };
+        let lease = Lease {
+            binding: Binding {
+                ship: id(),
+                actor_kind: Actor::Member,
+                actor: id(),
+                membership_or_delegation: id(),
+                authority_revision: 1,
+                grant: id(),
+                grant_revision: 1,
+                policy_revision: 1,
+                resource: id(),
+                resource_revision: 1,
+                connector: id(),
+                connector_generation: 1,
+                issuer: id(),
+                issuer_generation: 1,
+                tool: id(),
+                tool_version: 1,
+                adapter: id(),
+                adapter_version: 1,
+                capability: Capability::FilesRead,
+                operation_digest: arcum_domain::execution_authority::operation_digest(
+                    &operation.canonical_bytes().unwrap(),
+                ),
+                job: id(),
+            },
+            nonce,
+            issued_at: 10,
+            expires_at: expires,
+        };
+        let signed = SignedDispatch {
+            dispatch: ReadDispatch {
+                lease,
+                operation,
+                request: id(),
+                job_revision: 2,
+                claimed_at: 10,
+            },
+            lease_signature: vec![1; 64],
+            dispatch_signature: vec![2; 64],
+            payload: Vec::new(),
+        };
+        let mut bytes = Vec::new();
+        read_wire::send_dispatch(&mut bytes, &signed).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn route_binding_refuses_untrusted_or_stale_dispatch_before_worker() {
+        let nonce = Uuid::new_v4();
+        let bytes = request(nonce, 20);
+        assert!(validate_request(&bytes, nonce, 20, 10, 11).is_ok());
+        assert!(validate_request(&bytes, Uuid::new_v4(), 20, 10, 11).is_err());
+        assert!(validate_request(&bytes, nonce, 19, 10, 11).is_err());
+        assert!(validate_request(&bytes, nonce, 20, 10, 20).is_err());
+        assert!(validate_request(&bytes, nonce, 30, 10, 20).is_err());
+        assert!(validate_request(&bytes, nonce, 20, 10, 9).is_err());
+        let mut extra = bytes;
+        extra.push(0);
+        assert!(validate_request(&extra, nonce, 20, 10, 11).is_err());
+    }
 }
