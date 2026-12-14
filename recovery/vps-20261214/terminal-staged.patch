@@ -1,0 +1,1042 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 91080d6..e9348a6 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,12 @@
+ 
+ ## Unreleased
+ 
++- Reconcile durably recorded upload publication, including explicit browser and streamed transfer recovery; require current receipt before source removal.
++
++- Wire preprovisioned external Arcum Auth into fresh signed Bridge installation and supervised restart with exact Ship/Master binding, without issuing local credentials.
++
++- Enable explicit single-command signed Bridge user service installation and restart on unexpected listener exit; bound engine stop during supervised shutdown.
++
+ - Resume an interrupted streaming resource transfer with its previous transfer ID.
+ 
+ - Require the signed previous release when restoring a staged binary.
+diff --git a/checkpoints/LATEST.md b/checkpoints/LATEST.md
+index 94e5756..d6b2651 100644
+--- a/checkpoints/LATEST.md
++++ b/checkpoints/LATEST.md
+@@ -379,3 +379,12 @@ The optimized SentinelX candidate and cross-host qualification remain pending.
+ Bridge accepts a previous transfer ID when resuming a streaming resource copy or move. Resume requires an existing destination stage and current grants.
+ 
+ Platform staged file restoration now verifies the signed previous payload and configured installed version before atomically restoring retained bytes.
++
++
++Bridge one-command service candidate: explicit `--enable-user-service` provisions a fresh signed Bridge and requests activation of its dedicated user unit in the same interactive command. Existing units and installations are refused. Unexpected listener exit is a supervisor failure; engine shutdown is bounded. Syntax verification only; native service activation not yet exercised for this change. Production status unchanged.
++
++
++Signed fresh Bridge installation and the existing supervisor now accept explicitly provisioned Arcum Auth with an exact Ship/Master mapping and private external credential references. No local bearer or fallback session store is created for external mode. Existing local state and signed release checks are retained. Python syntax verification passed; native external Auth deployment and restart not yet exercised. Production gates remain unchanged.
++
++
++Native upload publication reconciliation candidate: FileUpload Status now optionally returns published_size (null or unsigned byte count). A private connector receipt binds the existing upload identity, exact size, content digest and post-rename file identity. The receipt is durably written after no-replace publication. A fresh authorized Publish for the same upload verifies the exact current destination and digest before returning success; it never overwrites. Stream transfer resume uses the published size only as a hint and rehashes the pinned source before reconciliation. Cross-resource move also requires a current matching publication status before source removal; old workers without receipts cannot confirm removal. Browser publication recovery is explicit, with no retransmission after a recorded publication. Receipts are bounded to 4096 per journal, not automatically pruned, and cannot be removed with Abort. Failure between rename and receipt creation remains uncertain and requires inspection. Source disappearance, changed identity or missing receipt never implies success. No direct peer transfer, atomic cross-host move, production activation or new grant is claimed. Implementation only; full native compilation and integration pending.
+diff --git a/crates/arcum-connector/src/typed_read/upload.rs b/crates/arcum-connector/src/typed_read/upload.rs
+index f8cde7f..438916d 100644
+--- a/crates/arcum-connector/src/typed_read/upload.rs
++++ b/crates/arcum-connector/src/typed_read/upload.rs
+@@ -1,5 +1,5 @@
+ //! Private connector staging for signed, create-only uploads.
+-use super::{lock_write_root, move_parent, unix_now, ReadError};
++use super::{file_identity, lock_write_root, move_parent, unix_now, ReadError};
+ use arcum_domain::{
+     execution_authority::{operation_digest, operation_hasher, Actor, Binding},
+     typed_read::{ReadDispatch, ReadRequest, UploadStep, MAX_UPLOAD_BYTES},
+@@ -8,7 +8,7 @@ use sha2::Digest;
+ use std::{
+     ffi::CString,
+     fs::File,
+-    io::{ErrorKind, Read},
++    io::{ErrorKind, Read, Write},
+     os::{
+         fd::{AsRawFd, FromRawFd},
+         unix::fs::{FileExt, MetadataExt},
+@@ -16,6 +16,8 @@ use std::{
+ };
+ 
+ const MAX_STAGED: usize = 32;
++const MAX_RECEIPTS: usize = 4096;
++const RECEIPT_BYTES: usize = 72;
+ 
+ fn before(expires: u64) -> Result<(), ReadError> {
+     if unix_now()? >= expires {
+@@ -37,6 +39,110 @@ fn staging(journal: &File) -> Result<File, ReadError> {
+     Ok(dir)
+ }
+ 
++// The staging lock is held across every operation, including receipt access.
++// Keep completed receipts outside the bounded active staging directory.
++fn receipts(journal: &File) -> Result<File, ReadError> {
++    let result = unsafe { libc::mkdirat(journal.as_raw_fd(), c"upload-receipts".as_ptr(), 0o700) };
++    if result == 0 {
++        journal.sync_all().map_err(|_| ReadError::Io)?;
++    } else if std::io::Error::last_os_error().kind() != ErrorKind::AlreadyExists {
++        return Err(ReadError::Io);
++    }
++    let (dir, _) = move_parent(journal, "upload-receipts/item")?;
++    Ok(dir)
++}
++
++struct Publication {
++    size: u64,
++    digest: [u8; 32],
++    identity: [u8; 32],
++}
++
++fn load_receipt(dir: &File, name: &CString) -> Result<Option<Publication>, ReadError> {
++    let Some(mut file) = open_stage(dir, name, libc::O_RDONLY)? else {
++        return Ok(None);
++    };
++    if file.metadata().map_err(|_| ReadError::Io)?.len() != RECEIPT_BYTES as u64 {
++        return Err(ReadError::Stale);
++    }
++    let mut bytes = [0; RECEIPT_BYTES];
++    file.read_exact(&mut bytes).map_err(|_| ReadError::Io)?;
++    let mut size = [0; 8];
++    let mut digest = [0; 32];
++    let mut identity = [0; 32];
++    size.copy_from_slice(&bytes[..8]);
++    digest.copy_from_slice(&bytes[8..40]);
++    identity.copy_from_slice(&bytes[40..]);
++    let size = u64::from_be_bytes(size);
++    if size > MAX_UPLOAD_BYTES || identity == [0; 32] {
++        return Err(ReadError::Stale);
++    }
++    Ok(Some(Publication { size, digest, identity }))
++}
++
++fn reserve_receipt(dir: &File) -> Result<(), ReadError> {
++    let entries = std::fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))
++        .map_err(|_| ReadError::Io)?;
++    if entries.take(MAX_RECEIPTS).count() >= MAX_RECEIPTS {
++        return Err(ReadError::Denied);
++    }
++    Ok(())
++}
++
++fn save_receipt(dir: &File, name: &CString, receipt: &Publication) -> Result<(), ReadError> {
++    let mut file = open_stage(dir, name, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?
++        .ok_or(ReadError::Io)?;
++    file.write_all(&receipt.size.to_be_bytes())
++        .and_then(|()| file.write_all(&receipt.digest))
++        .and_then(|()| file.write_all(&receipt.identity))
++        .and_then(|()| file.sync_all())
++        .map_err(|_| ReadError::Io)?;
++    dir.sync_all().map_err(|_| ReadError::Io)
++}
++
++fn current_publication(
++    parent: &File,
++    name: &CString,
++    receipt: &Publication,
++    expires: u64,
++) -> Result<File, ReadError> {
++    before(expires)?;
++    let file = open_stage(parent, name, libc::O_RDONLY)?.ok_or(ReadError::Stale)?;
++    let metadata = file.metadata().map_err(|_| ReadError::Io)?;
++    if metadata.len() != receipt.size || file_identity(&metadata) != receipt.identity {
++        return Err(ReadError::Stale);
++    }
++    Ok(file)
++}
++
++fn verify_publication(
++    parent: &File,
++    name: &CString,
++    receipt: &Publication,
++    expires: u64,
++) -> Result<(), ReadError> {
++    let mut file = current_publication(parent, name, receipt, expires)?;
++    let mut hash = operation_hasher();
++    let mut remaining = receipt.size;
++    let mut buffer = [0; 32768];
++    while remaining != 0 {
++        before(expires)?;
++        let count = remaining.min(buffer.len() as u64) as usize;
++        file.read_exact(&mut buffer[..count]).map_err(|_| ReadError::Io)?;
++        hash.update(&buffer[..count]);
++        remaining -= count as u64;
++    }
++    if <[u8; 32]>::from(hash.finalize()) != receipt.digest
++        || file_identity(&file.metadata().map_err(|_| ReadError::Io)?) != receipt.identity
++    {
++        return Err(ReadError::Stale);
++    }
++    // Reopen the name: the original file handle alone is not evidence that
++    // the destination still refers to that file.
++    current_publication(parent, name, receipt, expires)?;
++    Ok(())
++}
++
+ fn entry_name(
+     binding: &Binding,
+     parent: &File,
+@@ -153,7 +259,7 @@ fn publish(
+     size: u64,
+     expected: &[u8; 32],
+     expires: u64,
+-) -> Result<(), ReadError> {
++) -> Result<Publication, ReadError> {
+     let (dir, name) = stage;
+     let (target, destination_name) = destination;
+     let mut file = open_stage(dir, name, libc::O_RDONLY)?.ok_or(ReadError::Stale)?;
+@@ -192,7 +298,13 @@ fn publish(
+     }
+     target.sync_all().map_err(|_| ReadError::Io)?;
+     dir.sync_all().map_err(|_| ReadError::Io)?;
+-    Ok(())
++    let receipt = Publication {
++        size,
++        digest,
++        identity: file_identity(&file.metadata().map_err(|_| ReadError::Io)?),
++    };
++    current_publication(target, destination_name, &receipt, expires)?;
++    Ok(receipt)
+ }
+ 
+ pub(super) fn execute(
+@@ -223,7 +335,9 @@ pub(super) fn execute(
+     {
+         return Err(ReadError::Denied);
+     }
++    let receipt_dir = receipts(journal)?;
+     before(expires)?;
++    let receipt = load_receipt(&receipt_dir, &name)?;
+     let status = match action {
+         UploadStep::Status => {
+             let file = open_stage(&dir, &name, libc::O_RDONLY)?;
+@@ -233,9 +347,21 @@ pub(super) fn execute(
+                 .transpose()
+                 .map_err(|_| ReadError::Io)?
+                 .map_or(0, |m| m.len());
+-            serde_json::json!({"received":received,"staged":file.is_some()})
++            let published_size = if let Some(receipt) = &receipt {
++                if file.is_some() {
++                    return Err(ReadError::Stale);
++                }
++                current_publication(&parent, &destination_name, receipt, expires)?;
++                Some(receipt.size)
++            } else {
++                None
++            };
++            serde_json::json!({"received":received,"staged":file.is_some(),"published_size":published_size})
+         }
+         UploadStep::Append { offset, .. } => {
++            if receipt.is_some() {
++                return Err(ReadError::Stale);
++            }
+             let received = append(&dir, &name, *offset, bytes, expires)?;
+             serde_json::json!({"received":received,"staged":true})
+         }
+@@ -243,19 +369,47 @@ pub(super) fn execute(
+             size,
+             content_digest,
+         } => {
+-            if *size == 0 && append(&dir, &name, 0, &[], expires)? != 0 {
+-                return Err(ReadError::Stale);
++            if let Some(receipt) = &receipt {
++                if receipt.size != *size || receipt.digest != *content_digest
++                    || open_stage(&dir, &name, libc::O_RDONLY)?.is_some()
++                {
++                    return Err(ReadError::Stale);
++                }
++                verify_publication(&parent, &destination_name, receipt, expires)?;
++                receipt_dir.sync_all().map_err(|_| ReadError::Io)?;
++            } else {
++                // Reserve bounded journal capacity before an irreversible rename.
++                reserve_receipt(&receipt_dir)?;
++                if *size == 0 && append(&dir, &name, 0, &[], expires)? != 0 {
++                    return Err(ReadError::Stale);
++                }
++                let completed = publish(
++                    (&dir, &name),
++                    (&parent, &destination_name),
++                    *size,
++                    content_digest,
++                    expires,
++                )?;
++                // A failure between rename and this durable receipt remains
++                // uncertain. Never infer publication from equal destination bytes.
++                save_receipt(&receipt_dir, &name, &completed)?;
+             }
+-            publish(
+-                (&dir, &name),
+-                (&parent, &destination_name),
+-                *size,
+-                content_digest,
+-                expires,
+-            )?;
+             serde_json::json!({"published":true,"size_bytes":size})
+         }
++        UploadStep::Verify { size, content_digest } => {
++            let receipt = receipt.as_ref().ok_or(ReadError::Stale)?;
++            if receipt.size != *size || receipt.digest != *content_digest {
++                return Err(ReadError::Stale);
++            }
++            verify_publication(&parent, &destination_name, receipt, expires)?;
++            serde_json::json!({"published":true,"verified":true,"size_bytes":size})
++        }
+         UploadStep::Abort => {
++            // A publication receipt is not staging and cannot be erased by abort.
++            if receipt.is_some() {
++                return serde_json::to_vec(&serde_json::json!({"discarded":false}))
++                    .map_err(|_| ReadError::Io);
++            }
+             let exists = open_stage(&dir, &name, libc::O_RDONLY)?.is_some();
+             if exists {
+                 before(expires)?;
+@@ -401,12 +555,17 @@ mod tests {
+         );
+         assert_eq!(fs::read(destination.join("output")).unwrap(), expected);
+         assert_eq!(run(UploadStep::Status, &[]).unwrap()["staged"], false);
+-        assert_eq!(run(append(0, second), second).unwrap()["received"], 4);
+-        assert_eq!(run(UploadStep::Abort, &[]).unwrap()["discarded"], true);
+-        assert_eq!(run(UploadStep::Status, &[]).unwrap()["staged"], false);
++        assert_eq!(run(UploadStep::Status, &[]).unwrap()["published_size"], complete);
++        assert_eq!(
++            run(publish(operation_digest(&expected)), &[]).unwrap()["published"],
++            true
++        );
++        assert!(matches!(run(append(0, second), second), Err(ReadError::Stale)));
++        assert_eq!(run(UploadStep::Abort, &[]).unwrap()["discarded"], false);
+         assert_eq!(fs::read(destination.join("output")).unwrap(), expected);
+-        fs::remove_file(destination.join("output")).unwrap();
+-        assert_eq!(run(empty, &[]).unwrap()["published"], true);
+-        assert_eq!(fs::metadata(destination.join("output")).unwrap().len(), 0);
++        fs::rename(destination.join("output"), destination.join("old-output")).unwrap();
++        fs::write(destination.join("output"), &expected).unwrap();
++        assert!(run(publish(operation_digest(&expected)), &[]).is_err());
++        assert!(run(UploadStep::Status, &[]).is_err());
+     }
+ }
+diff --git a/crates/arcum-control/src/native_bridge.rs b/crates/arcum-control/src/native_bridge.rs
+index 35ee3e8..12f1bac 100644
+--- a/crates/arcum-control/src/native_bridge.rs
++++ b/crates/arcum-control/src/native_bridge.rs
+@@ -967,6 +967,10 @@ struct StreamCopyBody {
+ struct StageProgress {
+     received: u64,
+     staged: bool,
++    // An authenticated hint, not a final publication receipt. The publish
++    // operation must still verify the exact destination and source digest.
++    #[serde(default)]
++    published_size: Option<u64>,
+ }
+ 
+ #[derive(Deserialize)]
+@@ -1178,15 +1182,27 @@ async fn transfer_file_stream(
+         let stage_reply = run_current(&stage, &destination_before)?;
+         let stage_progress: StageProgress = serde_json::from_slice(&stage_reply.bytes)
+             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+-        if (!stage_progress.staged && stage_progress.received != 0)
+-            || stage_progress.staged != request.resume
+-            || stage_progress.received > snapshot.size_bytes
+-        {
+-            return Err(StatusCode::CONFLICT);
+-        }
++        let staged_bytes = if let Some(published_size) = stage_progress.published_size {
++            if !request.resume || stage_progress.staged || stage_progress.received != 0
++                || published_size != snapshot.size_bytes
++            {
++                return Err(StatusCode::CONFLICT);
++            }
++            // Rehash the original pinned source without resending bytes.
++            // Publish must reconcile the exact durable receipt, not overwrite.
++            published_size
++        } else {
++            if (!stage_progress.staged && stage_progress.received != 0)
++                || stage_progress.staged != request.resume
++                || stage_progress.received > snapshot.size_bytes
++            {
++                return Err(StatusCode::CONFLICT);
++            }
++            stage_progress.received
++        };
+         let digest = relay_chunks(
+             snapshot.size_bytes,
+-            stage_progress.received,
++            staged_bytes,
+             chunk_bytes,
+             |offset, length| {
+                 run_current(
+@@ -1209,7 +1225,7 @@ async fn transfer_file_stream(
+                 let progress: StageProgress = serde_json::from_slice(&result.bytes)
+                     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+                 let expected = stage_progress.received.max(offset + u64::from(length));
+-                if !progress.staged || progress.received != expected {
++                if !progress.staged || progress.published_size.is_some() || progress.received != expected {
+                     return Err(StatusCode::CONFLICT);
+                 }
+                 Ok(())
+@@ -1252,6 +1268,18 @@ async fn transfer_file_stream(
+                         if !destination_before.matches(&current) {
+                             return Err(StatusCode::CONFLICT);
+                         }
++                        // Reconcile the destination's original publication
++                        // identity under fresh authority immediately before
++                        // removing the exact pinned source. Older workers
++                        // without durable receipts cannot confirm this move.
++                        let reply = run_current(&stage, &destination_before)?;
++                        let confirmed: StageProgress = serde_json::from_slice(&reply.bytes)
++                            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
++                        if confirmed.staged || confirmed.received != 0
++                            || confirmed.published_size != Some(snapshot.size_bytes)
++                        {
++                            return Err(StatusCode::CONFLICT);
++                        }
+                         Ok(())
+                     },
+                     || run_file(&bridge, account, &remove, &current).ok(),
+diff --git a/crates/arcum-control/src/native_bridge_assets/server-files.js b/crates/arcum-control/src/native_bridge_assets/server-files.js
+index 6222bc5..d727d63 100644
+--- a/crates/arcum-control/src/native_bridge_assets/server-files.js
++++ b/crates/arcum-control/src/native_bridge_assets/server-files.js
+@@ -131,7 +131,7 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
+     const upload=make('input');upload.type='file';upload.hidden=true;
+     const pick=button('Upload',()=>upload.click());
+     const pauseUpload=button('Pause upload',()=>{if(stagedUpload){stagedUpload.paused=true;update();}});
+-    const resumeUpload=button('Resume upload',()=>{if(stagedUpload?.file)sendUpload();else upload.click();});
++    const resumeUpload=button('Resume upload',()=>{if(stagedUpload?.publishing)reconcilePublication();else if(stagedUpload?.file)sendUpload();else upload.click();});
+     const cancelUpload=button('Discard upload',()=>discardUpload());
+     upload.addEventListener('change',()=>{
+       const f=upload.files[0];upload.value='';
+@@ -207,9 +207,9 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
+       pauseUpload.hidden=!stagedUpload?.sending||stagedUpload.publishing;
+       pauseUpload.disabled=!stagedUpload||stagedUpload.paused;
+       cancelUpload.hidden=!stagedUpload||busy;
+-      resumeUpload.hidden=!stagedUpload||busy||stagedUpload.publishing;
++      resumeUpload.hidden=!stagedUpload||busy;
+       resumeUpload.disabled=!listingReady;
+-      resumeUpload.textContent=stagedUpload?.file?'Resume upload':'Reselect file to resume';
++      resumeUpload.textContent=stagedUpload?.publishing?'Reconcile publication':stagedUpload?.file?'Resume upload':'Reselect file to resume';
+       move.disabled=busy||!selected||!toolFor(view,'FileMove')||!toolFor(view,'DirectoryList');
+       permissions.disabled=busy||!listingReady||!selected||!toolFor(view,'FileStat');
+       edit.disabled=busy||!selected||selectedText===null||!toolFor(view,'FileReplace')||!toolFor(view,'DirectoryList');
+@@ -274,7 +274,7 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
+       emptyFolderIdentity=path&&!query&&pageIndex===0&&nextCursor===null&&data.omitted_names===false&&
+         data.entries.length===0&&Array.isArray(identity)&&identity.length===32&&
+         identity.every(n=>Number.isInteger(n)&&n>=0&&n<=255)?identity:null;
+-      if(stagedUpload?.publishing){message.textContent='Upload publication may have occurred. Check the destination and operation history.';return;}
++      if(stagedUpload?.publishing){message.textContent='Upload publication may have occurred. Select Reconcile publication to verify the exact prior transfer.';return;}
+       message.textContent=data.truncated?'Directory preview limited to 32 entries.':data.omitted_names?'Some unsupported names were omitted.':data.entries.length+' entries';
+     }
+     const listPage=async(p,cursor,filter=query)=>json(await request('DirectoryList',{
+@@ -402,9 +402,13 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
+           if(!state.persistent)state.persistent=saveUpload(state);
+         }
+         const status=await uploadStep(state,{step:'status'});
+-        const received=status.received;
++        let received=status.received;
+         if(!Number.isSafeInteger(received)||received<0||received>size)throw Error('Invalid upload offset');
+-        for(let offset=0;offset<size;){
++        if(status.published_size!=null){
++          if(status.staged!==false||received!==0||status.published_size!==size)throw Error('Publication record mismatch');
++          received=size;
++        }
++        for(let offset=received;offset<size;){
+           if(!active||seq!==serial)return;
+           if(state.paused){message.textContent='Upload paused';return;}
+           const end=Math.min(offset+2048,size);
+@@ -442,6 +446,24 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
+         state.sending=false;
+       }
+     });}
++    async function reconcilePublication(){return run(async seq=>{
++      const state=stagedUpload;
++      if(!state?.publishing||decode(state.digest).length!==32)return;
++      // Never retransmit or infer success from a destination pathname alone.
++      const status=await uploadStep(state,{step:'status'});
++      const completed=status.published_size===state.size&&status.staged===false&&status.received===0;
++      const fullyStaged=status.published_size==null&&status.staged===true&&status.received===state.size;
++      if(!completed&&!fullyStaged)throw Error('Publication remains uncertain. Inspect the destination and operation history.');
++      try{
++        const reply=await uploadStep(state,{step:'publish',size:state.size,content_digest:state.digest});
++        if(reply.published!==true||reply.size_bytes!==state.size)throw Error('Publication unconfirmed');
++      }catch(error){
++        if(active)invalidateListing();
++        throw error;
++      }
++      clearUpload();
++      await mutationDone(seq,'File publication confirmed.');
++    });}
+     async function discardUpload(){return run(async()=>{
+       if(!stagedUpload)return;
+       const reply=await uploadStep(stagedUpload,{step:'abort'});
+diff --git a/crates/arcum-domain/src/typed_read.rs b/crates/arcum-domain/src/typed_read.rs
+index de6f145..cac638f 100644
+--- a/crates/arcum-domain/src/typed_read.rs
++++ b/crates/arcum-domain/src/typed_read.rs
+@@ -23,6 +23,10 @@ pub enum UploadStep {
+         content_digest: [u8; 32],
+     },
+     Abort,
++    Verify {
++        size: u64,
++        content_digest: [u8; 32],
++    },
+ }
+ #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+ pub enum OperationKind {
+@@ -455,6 +459,10 @@ impl OperationRequest {
+                     UploadStep::Publish {
+                         size,
+                         content_digest,
++                    }
++                    | UploadStep::Verify {
++                        size,
++                        content_digest,
+                     } => {
+                         if *size > MAX_UPLOAD_BYTES
+                             || *content_digest == [0; 32]
+@@ -464,7 +472,11 @@ impl OperationRequest {
+                         {
+                             return Err(Error::Invalid);
+                         }
+-                        b.push(3);
++                        b.push(if matches!(action, UploadStep::Verify { .. }) {
++                            5
++                        } else {
++                            3
++                        });
+                         b.extend_from_slice(&size.to_be_bytes());
+                         b.extend_from_slice(content_digest);
+                     }
+diff --git a/docs/DEVELOPER-REFERENCE.md b/docs/DEVELOPER-REFERENCE.md
+index 5bd280c..43d5486 100644
+--- a/docs/DEVELOPER-REFERENCE.md
++++ b/docs/DEVELOPER-REFERENCE.md
+@@ -604,3 +604,18 @@ All Terminal binaries report their Cargo workspace version on an exact standalon
+ ### Recoverable folder move
+ 
+ The existing File Manager can move a bounded tree between distinct resources using current DirectoryList, FileStat, FileRead, FileRemove, DirectoryRemove, DirectoryCreate and FileUpload grants. A tab-local recovery record retains source identities and exact native transfer IDs before writes. Confirmed file moves precede empty-directory cleanup. A resumed file uses its original stage and preflight identity; uncertain directory mutations are not replayed and need inspection. This is non-atomic and does not provide cross-host ANP transport or a durable server-side batch transaction. Native build and browser integration are pending.
++
++
++### Signed Bridge single-command user service activation
++
++The explicit `--enable-user-service` option on `bridge-install.sh install` provisions a fresh signed Bridge and requests activation of its dedicated user unit in the same interactive command. It refuses existing unit names and never replaces an existing installation. A failed or uncertain activation preserves state for operator reconciliation. Unexpected listener exit, including status zero, is a supervisor failure; engine shutdown is bounded within the unit stop budget. Existing foreground and prepare-only modes are unchanged. User service manager and external HTTPS remain prerequisites; production and remote execution are not qualified.
++
++
++### Signed Bridge external account authority
++
++The signed fresh Bridge installer accepts `--arcum-auth-config PRIVATE_JSON --ship SHIP_UUID --master ACCOUNT_UUID` to select an independently provisioned Arcum Auth provider. The private document uses the existing native `arcum_auth` configuration schema; the explicit Ship and Master must match its bindings. The installer validates the provider configuration and private credential paths before provisioning. No local account session store or bootstrap bearer is issued in external mode. The supervised launcher checks the existing state and release bindings and accepts exactly one authentication mode, including external Auth on restart. Native Auth introspection and membership checks remain mandatory; no account mapping is inferred, no fallback is installed, and no existing database is migrated.
++
++
++### File upload publication reconciliation
++
++FileUpload Status now optionally returns published_size (null or unsigned byte count). A private connector receipt binds the existing upload identity, exact size, content digest and post-rename file identity. The receipt is durably written after no-replace publication. A fresh authorized Publish for the same upload verifies the exact current destination and digest before returning success; it never overwrites. Stream transfer resume uses the published size only as a hint and rehashes the pinned source before reconciliation. Cross-resource move also requires a current matching publication status before source removal; old workers without receipts cannot confirm removal. Browser publication recovery is explicit, with no retransmission after a recorded publication. Receipts are bounded to 4096 per journal, not automatically pruned, and cannot be removed with Abort. Failure between rename and receipt creation remains uncertain and requires inspection. Source disappearance, changed identity or missing receipt never implies success. No direct peer transfer, atomic cross-host move, production activation or new grant is claimed.
+diff --git a/docs/reference/public-surface.json b/docs/reference/public-surface.json
+index 12041dd..a9d7531 100644
+--- a/docs/reference/public-surface.json
++++ b/docs/reference/public-surface.json
+@@ -3,7 +3,12 @@
+   "version": "4.2.3",
+   "production": false,
+   "staged_file_rollback": {
+-    "request_fields": ["path", "version", "payload_hex", "signature_hex"],
++    "request_fields": [
++      "path",
++      "version",
++      "payload_hex",
++      "signature_hex"
++    ],
+     "version_pin": "configured installed version",
+     "restores_matching_signed_bytes": true,
+     "restarts_service": false
+@@ -566,18 +571,37 @@
+       "stream_copy_candidate": {
+         "route": "POST /v4/ship/files/copy-stream",
+         "scope": "two distinct resources in the same Ship with source FileStat and FileRead and destination FileUpload",
+-        "chunk_bytes": {"default": 2048, "minimum": 1, "maximum": 32768},
++        "chunk_bytes": {
++          "default": 2048,
++          "minimum": 1,
++          "maximum": 32768
++        },
+         "destination": "create only, whole-file digest verified before publication",
+-        "request_fields": ["source", "destination", "stat", "upload", "resume", "chunk_bytes"],
++        "request_fields": [
++          "source",
++          "destination",
++          "stat",
++          "upload",
++          "resume",
++          "chunk_bytes"
++        ],
+         "resume_requires_existing_stage": true,
+-        "response": ["copied_bytes", "upload", "source_job", "destination_job"],
++        "response": [
++          "copied_bytes",
++          "upload",
++          "source_job",
++          "destination_job"
++        ],
+         "browser_action": true
+       },
+       "folder_copy_candidate": "File Manager walks unfiltered signed source pages and creates destination folders and files with exact grants; cancellation stops before the next operation",
+       "stream_move_candidate": {
+         "route": "POST /v4/ship/files/move-stream",
+         "scope": "stream copy grants plus source FileRemove",
+-        "source_removal": ["confirmed", "unconfirmed"],
++        "source_removal": [
++          "confirmed",
++          "unconfirmed"
++        ],
+         "browser_action": true
+       },
+       "move_candidate": {
+@@ -618,7 +642,12 @@
+       "max_create_bytes": 2048,
+       "chunked_upload": {
+         "tool": "FileUpload",
+-        "actions": ["status", "append", "publish", "abort"],
++        "actions": [
++          "status",
++          "append",
++          "publish",
++          "abort"
++        ],
+         "max_chunk_bytes": 2048,
+         "max_file_bytes": 137438953472,
+         "max_stages_per_journal": 32,
+@@ -795,7 +824,12 @@
+     "signed_launcher": "native_bridge.py launch accepts private external Auth configuration outside the signed stage",
+     "exclusive_with": "sessions",
+     "credential": "Arcum Auth access bearer or secure browser session",
+-    "browser_routes": ["GET /", "GET /v4/session", "POST /v4/session", "POST /v4/signout"],
++    "browser_routes": [
++      "GET /",
++      "GET /v4/session",
++      "POST /v4/session",
++      "POST /v4/signout"
++    ],
+     "browser_cookie": "__Host-arcum-v4, Secure, HttpOnly, SameSite=Strict, bounded by token expiry",
+     "browser_mutations": "exact configured HTTPS Origin",
+     "authority": "fixed HTTPS POST /v1/oauth/introspect",
+@@ -818,7 +852,11 @@
+     "max_active_exchanges_per_session": 1,
+     "session_limits": {
+       "config": "terminal_limits",
+-      "defaults": {"total": 8, "per_user": 8, "per_resource": 8},
++      "defaults": {
++        "total": 8,
++        "per_user": 8,
++        "per_resource": 8
++      },
+       "maximum_total": 1024,
+       "exhausted_http_status": 503,
+       "includes_pending_opens": true
+@@ -828,5 +866,37 @@
+     "remote_qualified": false,
+     "independent_closure_qualified": false,
+     "production": false
++  },
++  "bridge_user_service_install": {
++    "command": "bridge-install.sh install",
++    "explicit_flag": "--enable-user-service",
++    "requires_interactive_terminal": "local session mode only",
++    "requires_user_manager": true,
++    "refuses_existing_unit": true,
++    "starts_user_service": true,
++    "replaces_existing_installation": false,
++    "production": false
++  },
++  "bridge_external_auth_install": {
++    "command": "bridge-install.sh install",
++    "flags": [
++      "--arcum-auth-config",
++      "--ship",
++      "--master"
++    ],
++    "scope": "fresh signed laboratory state",
++    "requires_preprovisioned_authority": true,
++    "issues_local_bearer": false,
++    "supervised_restart": true,
++    "production": false
++  },
++  "file_upload_publication_receipt": {
++    "status_field": "published_size",
++    "max_receipts_per_journal": 4096,
++    "explicit_reconciliation": true,
++    "overwrite": false,
++    "source_removal_requires_current_receipt": true,
++    "automatic_pruning": false,
++    "production": false
+   }
+ }
+diff --git a/docs/versions/0.1.0.md b/docs/versions/0.1.0.md
+index 1f57fcd..93f4d88 100644
+--- a/docs/versions/0.1.0.md
++++ b/docs/versions/0.1.0.md
+@@ -208,3 +208,12 @@ Streaming resource transfers may resume with a previous transfer ID only while i
+ 
+ New development builds pin canonical SSDB-GRID `c79369139058319d808599322df94fa7bd1aa439`.
+ Previously signed laboratory bundles can still be verified and staged with their original engine pin and independent signing key. Existing native state requires its exact signed release binding.
++
++
++Signed Bridge installer: The explicit `--enable-user-service` option on `bridge-install.sh install` provisions a fresh signed Bridge and requests activation of its dedicated user unit in the same interactive command. It refuses existing unit names and never replaces an existing installation. A failed or uncertain activation preserves state for operator reconciliation. Unexpected listener exit, including status zero, is a supervisor failure; engine shutdown is bounded within the unit stop budget. Existing foreground and prepare-only modes are unchanged. User service manager and external HTTPS remain prerequisites; production and remote execution are not qualified.
++
++
++Signed Bridge external Auth installation: The signed fresh Bridge installer accepts `--arcum-auth-config PRIVATE_JSON --ship SHIP_UUID --master ACCOUNT_UUID` to select an independently provisioned Arcum Auth provider. The private document uses the existing native `arcum_auth` configuration schema; the explicit Ship and Master must match its bindings. The installer validates the provider configuration and private credential paths before provisioning. No local account session store or bootstrap bearer is issued in external mode. The supervised launcher checks the existing state and release bindings and accepts exactly one authentication mode, including external Auth on restart. Native Auth introspection and membership checks remain mandatory; no account mapping is inferred, no fallback is installed, and no existing database is migrated.
++
++
++FileUpload publication compatibility: FileUpload Status now optionally returns published_size (null or unsigned byte count). A private connector receipt binds the existing upload identity, exact size, content digest and post-rename file identity. The receipt is durably written after no-replace publication. A fresh authorized Publish for the same upload verifies the exact current destination and digest before returning success; it never overwrites. Stream transfer resume uses the published size only as a hint and rehashes the pinned source before reconciliation. Cross-resource move also requires a current matching publication status before source removal; old workers without receipts cannot confirm removal. Browser publication recovery is explicit, with no retransmission after a recorded publication. Receipts are bounded to 4096 per journal, not automatically pruned, and cannot be removed with Abort. Failure between rename and receipt creation remains uncertain and requires inspection. Source disappearance, changed identity or missing receipt never implies success. No direct peer transfer, atomic cross-host move, production activation or new grant is claimed.
+diff --git a/installers/ONE-CLICK.md b/installers/ONE-CLICK.md
+index 79059db..d0df7a6 100644
+--- a/installers/ONE-CLICK.md
++++ b/installers/ONE-CLICK.md
+@@ -40,3 +40,16 @@ Start using run or generate the user unit using service with NEW_BUNDLE and NEW_
+ ### Native provider concurrency
+ 
+ For a deployment that separately provisions signed file and terminal providers, the private Bridge configuration accepts independent `file_limits` and `terminal_limits` objects. Omission keeps four file operations and eight terminal sessions. For example, `"file_limits":{"total":20,"per_user":8,"per_resource":4}` permits twenty active file requests overall. Supply all three positive fields. File totals cannot exceed 64, and neither subordinate limit can exceed the total. A relay occupies one user slot and a slot on each participating resource through completion of the native worker. These settings grant no resource access and do not mount a provider.
++
++### One-command user service activation
++
++The explicit `--enable-user-service` option on `bridge-install.sh install` provisions a fresh signed Bridge and requests activation of its dedicated user unit in the same interactive command. It refuses existing unit names and never replaces an existing installation. A failed or uncertain activation preserves state for operator reconciliation. Unexpected listener exit, including status zero, is a supervisor failure; engine shutdown is bounded within the unit stop budget. Existing foreground and prepare-only modes are unchanged. User service manager and external HTTPS remain prerequisites; production and remote execution are not qualified.
++
++Append `--enable-user-service` to the fresh install command above. The local user manager must already be running; the option is incompatible with `--prepare-only`. A successful command reports service-manager acceptance, not HTTP or application readiness. No lingering or system-wide service is configured. If activation is uncertain, inspect `systemctl --user status arcum-bridge.service` and the private state before any retry. Do not repeat fresh installation over the existing root.
++
++
++### Fresh installation with external Arcum Auth
++
++The signed fresh Bridge installer accepts `--arcum-auth-config PRIVATE_JSON --ship SHIP_UUID --master ACCOUNT_UUID` to select an independently provisioned Arcum Auth provider. The private document uses the existing native `arcum_auth` configuration schema; the explicit Ship and Master must match its bindings. The installer validates the provider configuration and private credential paths before provisioning. No local account session store or bootstrap bearer is issued in external mode. The supervised launcher checks the existing state and release bindings and accepts exactly one authentication mode, including external Auth on restart. Native Auth introspection and membership checks remain mandatory; no account mapping is inferred, no fallback is installed, and no existing database is migrated.
++
++Append the three options to the existing signed install command. The operator must independently provision the Auth service credential, HTTPS trust, tenant, audience, scope and account mappings beforehand. The Master mapping must identify the intended account for the newly created Ship. External mode can be used with `--prepare-only` or `--enable-user-service` without an interactive token terminal. The existing Rust runtime validates the HTTPS provider and authenticates human accounts; this installer does not provision Arcum Auth itself, verify its availability, or grant remote execution. Keep credentials outside all signed release prefixes. The local session issuer is not available for an external-mode installation. Existing signed state with a local session file is unchanged.
+diff --git a/installers/bridge-install.py b/installers/bridge-install.py
+index 530e74d..368cc8a 100755
+--- a/installers/bridge-install.py
++++ b/installers/bridge-install.py
+@@ -14,7 +14,8 @@ import uuid
+ import native_lab
+ from bundle import verify_bundle
+ from install import validate_release
+-from native_bridge import issue, private_read, trusted_parent
++from native_bridge import (issue, private_read, trusted_parent, canonical_uuid,
++                           validate_external_bootstrap)
+ 
+ 
+ def fresh_root(path):
+@@ -67,7 +68,14 @@ def main():
+             a.add_argument("--origin", required=True)
+             a.add_argument("--bind", default="127.0.0.1:8080")
+             a.add_argument("--catalog", type=Path)
+-            a.add_argument("--prepare-only", action="store_true")
++            a.add_argument("--arcum-auth-config", type=Path,
++                           help="Private independently provisioned external Auth configuration")
++            a.add_argument("--ship", help="Explicit fresh Ship UUID for external Auth")
++            a.add_argument("--master", help="Explicit fresh Master UUID for external Auth")
++            mode = a.add_mutually_exclusive_group()
++            mode.add_argument("--prepare-only", action="store_true")
++            mode.add_argument("--enable-user-service", action="store_true",
++                              help="Install and start the dedicated user service in one command")
+     args = p.parse_args()
+     try:
+         if os.uname().sysname != "Linux" or os.uname().machine != "x86_64" or os.geteuid() == 0:
+@@ -76,12 +84,29 @@ def main():
+         pins = dict(expected_version=args.version, expected_source_revision=args.revision)
+         if args.command == "install":
+             validate_origin(args.origin, args.bind)
+-            if not args.prepare_only and not sys.stdout.isatty():
+-                raise ValueError("interactive terminal required for the initial session credential")
++            external_auth = None
++            if args.arcum_auth_config is not None:
++                if args.ship is None or args.master is None:
++                    raise ValueError("external Auth requires explicit --ship and --master")
++                ship, master = canonical_uuid(args.ship), canonical_uuid(args.master)
++                if ship == master:
++                    raise ValueError("distinct Ship and account IDs required")
++                external_auth = private_read(args.arcum_auth_config)
++                validate_external_bootstrap(external_auth, Path(args.root).absolute() / "prefix",
++                                            ship, master)
++            else:
++                if args.ship is not None or args.master is not None:
++                    raise ValueError("explicit Ship and Master require external Auth configuration")
++                ship, master = str(uuid.uuid4()), str(uuid.uuid4())
++                if not args.prepare_only and not sys.stdout.isatty():
++                    raise ValueError("interactive terminal required for the initial session credential")
+             # Reject invalid artifacts before creating the install root.
+             verify_bundle(args.bundle, args.key, **pins)
+             if args.catalog:
+                 private_read(args.catalog)
++            if args.enable_user_service:
++                from bridge_service import preflight_activation
++                preflight_activation(args.root, args.bundle, args.key)
+             root = fresh_root(args.root)
+             prefix = native_lab.verify_prefix(args.bundle, root / "prefix", args.key, **pins)
+             catalog = args.catalog
+@@ -92,15 +117,26 @@ def main():
+                     json.dump({"types": [{"id": "server", "version": 1}],
+                                "relations": [], "tools": [], "issuers": []}, out)
+             (root / "pacing").mkdir(mode=0o700)
+-            ship, master = str(uuid.uuid4()), str(uuid.uuid4())
+             state = native_lab.create_state(prefix, root / "state", ship, master,
+-                                            args.bind, args.origin, catalog)
++                                            args.bind, args.origin, catalog,
++                                            external_auth=external_auth)
+             print("Signed Bridge laboratory state initialized:", state, flush=True)
+             if args.prepare_only:
+                 print("Prepared only; no service started or login credential issued.", flush=True)
+                 return 0
+-            print("Initial short-lived account token:",
+-                  issue(state / "auth" / "sessions.json", ship, master, 900), flush=True)
++            if args.enable_user_service:
++                from bridge_service import activate, publish
++                native_lab.verify_state_release(prefix, state)
++                unit = publish(root, args.bundle, args.key, args.version, args.revision)
++                activate(unit)
++                print("Bridge user service start accepted; /health is liveness only.", flush=True)
++            if external_auth is None:
++                print("Initial short-lived account token:",
++                      issue(state / "auth" / "sessions.json", ship, master, 900), flush=True)
++            else:
++                print("External Arcum Auth selected; no local session credential issued.", flush=True)
++            if args.enable_user_service:
++                return 0
+         else:
+             root = existing_root(args.root)
+             from bridge_switch import slot, switch
+diff --git a/installers/bridge_service.py b/installers/bridge_service.py
+index 3b9fbff..f6c0ed4 100644
+--- a/installers/bridge_service.py
++++ b/installers/bridge_service.py
+@@ -3,6 +3,7 @@ import os
+ from pathlib import Path
+ import re
+ import stat
++import subprocess
+ import tempfile
+ 
+ from install import sync_directory
+@@ -70,3 +71,47 @@ WantedBy=default.target
+     sync_directory(unit_dir)
+     sync_directory(root)
+     return target
++
++
++def require_unused_unit():
++    """Refuse existing units, including inactive or masked installations."""
++    result = subprocess.run(
++        ["/usr/bin/systemctl", "--user", "show", "--property=LoadState",
++         "--value", "arcum-bridge.service"],
++        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
++        text=True, timeout=15, check=False,
++    )
++    if result.stdout.strip() != "not-found":
++        raise ValueError("working user service manager with unused arcum-bridge.service required")
++
++
++def preflight_activation(root, bundle, key):
++    """Reject unsupported service inputs before native state provisioning."""
++    root = trusted_parent(root)
++    if not re.fullmatch(r"/[a-zA-Z0-9_./+-]+", str(root)):
++        raise ValueError("service requires protected absolute paths without special characters")
++    argument(Path(__file__).with_name("bridge-install.py"))
++    argument(bundle, True)
++    argument(key)
++    require_unused_unit()
++
++
++def activate(unit):
++    """Request a start only for the newly published, explicitly selected unit."""
++    unit = argument(unit)
++    require_unused_unit()
++    # No --force, no replacement, no system-wide configuration or sudo.
++    # An interrupted or failed enable may leave a unit installed; preserve
++    # state and report the uncertainty rather than retrying or deleting it.
++    try:
++        subprocess.run(
++            ["/usr/bin/systemctl", "--user", "enable", "--now", unit],
++            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
++            timeout=90, check=True,
++        )
++        subprocess.run(
++            ["/usr/bin/systemctl", "--user", "is-active", "--quiet", "arcum-bridge.service"],
++            stdin=subprocess.DEVNULL, timeout=15, check=True,
++        )
++    except (OSError, subprocess.SubprocessError) as exc:
++        raise RuntimeError("user service activation failed or is uncertain; state preserved; inspect systemctl --user status arcum-bridge.service") from exc
+diff --git a/installers/native_bridge.py b/installers/native_bridge.py
+index ab0dc26..41406fa 100644
+--- a/installers/native_bridge.py
++++ b/installers/native_bridge.py
+@@ -145,6 +145,71 @@ def revoke(path, ship, user):
+     return count
+ 
+ 
++def validate_external_bootstrap(external, prefix, ship, master):
++    """Validate an explicitly provisioned Auth binding before fresh native state."""
++    from urllib.parse import urlsplit
++    import re
++
++    required = {"origin", "tenant", "ship", "audience", "scope", "credential_file", "accounts"}
++    if (not isinstance(external, dict) or not required <= external.keys()
++            or external.keys() - required - {"ca_certificate_file"}
++            or external["ship"] != ship):
++        raise ValueError("exact external Auth configuration and Ship required")
++    for field, limit in (("tenant", 128), ("scope", 128), ("audience", 2048)):
++        value = external[field]
++        if (not isinstance(value, str) or not 1 <= len(value) <= limit
++                or any(not 33 <= ord(c) <= 126 for c in value)):
++            raise ValueError("invalid external Auth label")
++    for field in ("origin", "audience"):
++        value = external[field]
++        if not isinstance(value, str):
++            raise ValueError("invalid external Auth HTTPS URL")
++        url = urlsplit(value)
++        if (url.scheme != "https" or not url.hostname or url.username is not None
++                or url.password is not None or url.fragment
++                or (field == "origin" and (url.path not in ("", "/") or url.query))):
++            raise ValueError("invalid external Auth HTTPS URL")
++        if url.port is not None and not 1 <= url.port <= 65535:
++            raise ValueError("invalid external Auth port")
++    accounts = external["accounts"]
++    if not isinstance(accounts, list) or not 1 <= len(accounts) <= 1024:
++        raise ValueError("invalid external Auth account bindings")
++    principals, users = set(), set()
++    for binding in accounts:
++        if not isinstance(binding, dict) or set(binding) != {"principal", "account"}:
++            raise ValueError("invalid external Auth account binding")
++        principal, account = binding["principal"], binding["account"]
++        if (not isinstance(principal, str) or not 1 <= len(principal) <= 128
++                or any(not 33 <= ord(c) <= 126 for c in principal)
++                or not isinstance(account, str) or canonical_uuid(account) != account
++                or principal in principals or account in users):
++            raise ValueError("duplicate or invalid external Auth account binding")
++        principals.add(principal)
++        users.add(account)
++    if master not in users:
++        raise ValueError("the independently provisioned Master binding is required")
++    def external_file(field):
++        value = external[field]
++        if not isinstance(value, str) or not Path(value).is_absolute():
++            raise ValueError("absolute private Auth file required")
++        path = trusted_parent(value)
++        if path.is_relative_to(prefix):
++            raise ValueError("Auth files must remain outside the signed stage")
++        return private_read(path)
++    credential = external_file("credential_file")
++    if (not isinstance(credential, dict) or set(credential) != {"access_token"}
++            or not isinstance(credential["access_token"], str)
++            or not re.fullmatch(r"at_[0-9a-f]{64}", credential["access_token"])):
++        raise ValueError("invalid external Auth service credential")
++    if external.get("ca_certificate_file") is not None:
++        anchor = external_file("ca_certificate_file")
++        if (not isinstance(anchor, dict) or set(anchor) != {"certificate_pem"}
++                or not isinstance(anchor["certificate_pem"], str)
++                or not anchor["certificate_pem"].startswith("-----BEGIN CERTIFICATE-----")):
++            raise ValueError("invalid external Auth trust anchor")
++    return external
++
++
+ def validate_runtime_auth(config, prefix):
+     cfg = private_read(config)
+     if not isinstance(cfg, dict) or config.is_relative_to(prefix):
+diff --git a/installers/native_lab.py b/installers/native_lab.py
+index 0206974..1f23b19 100644
+--- a/installers/native_lab.py
++++ b/installers/native_lab.py
+@@ -16,7 +16,7 @@ import subprocess
+ import time
+ import uuid
+ from native_bridge import (trusted_parent, private_read, replace_private,
+-                           canonical_uuid, session_rows, issue)
++                           canonical_uuid, issue, validate_runtime_auth, validate_external_bootstrap)
+ from bundle import stage, verify_stage, bounded
+ from install import lab_manifest
+ from install import locked_parent
+@@ -55,10 +55,10 @@ def verify_state_release(prefix, state):
+         raise ValueError('native state belongs to a different signed release; no implicit migration')
+ 
+ 
+-def run(binary, *args, capture=False):
++def run(binary, *args, capture=False, timeout=60):
+     result = subprocess.run([str(binary), *map(str, args)], env=NATIVE_ENV,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+-                            stderr=subprocess.PIPE, check=True, timeout=60)
++                            stderr=subprocess.PIPE, check=True, timeout=timeout)
+     if capture:
+         if len(result.stdout) > 65536:
+             raise ValueError("unexpected bootstrap output")
+@@ -112,7 +112,7 @@ def engine_process(prefix, state, lock):
+         finally:
+             if child.poll() is None:
+                 try:
+-                    run(binary, "stop", engine)
++                    run(binary, "stop", engine, timeout=20)
+                 except (OSError, subprocess.SubprocessError):
+                     child.terminate()
+                 try:
+@@ -122,7 +122,7 @@ def engine_process(prefix, state, lock):
+                     child.wait()
+ 
+ 
+-def create_state(prefix, state, ship, master, bind, origin, catalog):
++def create_state(prefix, state, ship, master, bind, origin, catalog, *, external_auth=None):
+     state = trusted_parent(state)
+     if state.exists() or state.is_symlink() or state.is_relative_to(prefix) or prefix.is_relative_to(state):
+         raise ValueError("fresh separate state required")
+@@ -139,6 +139,8 @@ def create_state(prefix, state, ship, master, bind, origin, catalog):
+     registry = private_read(catalog)
+     if not isinstance(registry, dict) or set(registry) != {"types", "relations", "tools", "issuers"}:
+         raise ValueError("independently qualified catalog document required")
++    if external_auth is not None:
++        validate_external_bootstrap(external_auth, prefix, ship, master)
+     state.mkdir(mode=0o700)
+     # Any failure after this point preserves the exact state for inspection.
+     # Never retry initialization over a visible engine or partially committed fence.
+@@ -159,18 +161,23 @@ def create_state(prefix, state, ship, master, bind, origin, catalog):
+                              commercial_conn, ship, capture=True)
+             if route["scope"]["tenant"] != ship or commercial["scope"]["tenant"] != ship:
+                 raise ValueError("unexpected bootstrapped scope")
+-            auth = state / "auth"
+-            auth.mkdir(mode=0o700)
+-            sessions = auth / "sessions.json"
+-            with locked_parent(sessions, ".session-lock") as auth_lock:
+-                replace_private(sessions, {"sessions": []}, auth_lock)
++            if external_auth is None:
++                auth = state / "auth"
++                auth.mkdir(mode=0o700)
++                sessions = auth / "sessions.json"
++                with locked_parent(sessions, ".session-lock") as auth_lock:
++                    replace_private(sessions, {"sessions": []}, auth_lock)
++                account_mode = {"sessions": str(sessions)}
++            else:
++                account_mode = {"arcum_auth": external_auth}
+             cfg = {"bind": bind, "https_origin": origin, "route": route,
+-                   "connection": str(conn), "sessions": str(sessions), **registry,
++                   "connection": str(conn), **account_mode, **registry,
+                    # Use only the canonical Master created in the native Ship.
+                    # Observations still require a current enrolled signature.
+                    "observation_master": master,
+                    "commercial": {"route": commercial, "connection": str(commercial_conn)}}
+             replace_private(state / "bridge.json", cfg, lock)
++            validate_runtime_auth(state / "bridge.json", prefix)
+             replace_private(state / "release.json", release_binding(prefix), lock)
+     return state
+ 
+@@ -200,10 +207,12 @@ def managed(prefix, state, pacing_dir=None):
+         verify_state_release(prefix, state)
+         cfg = private_read(state / "bridge.json")
+         conn, commercial = connections(state)
+-        if (cfg.get("connection") != str(conn) or cfg.get("sessions") != str(state / "auth" / "sessions.json")
++        if (cfg.get("connection") != str(conn)
+                 or cfg.get("commercial", {}).get("connection") != str(commercial)):
+             raise ValueError("state/route mismatch")
+-        session_rows(state / "auth" / "sessions.json", canonical_uuid(cfg["route"]["scope"]["tenant"]))
++        if cfg.get("sessions") is not None and cfg["sessions"] != str(state / "auth" / "sessions.json"):
++            raise ValueError("local session store must belong to this state")
++        validate_runtime_auth(state / "bridge.json", prefix)
+         with engine_process(prefix, state, lock) as engine:
+             binary = prefix / "bin" / "arcum-operations"
+             env = {**NATIVE_ENV, **pacing, "ARCUM_NATIVE_BRIDGE_CONFIG": str(state / "bridge.json")}
+@@ -212,9 +221,7 @@ def managed(prefix, state, pacing_dir=None):
+             try:
+                 while True:
+                     if bridge.poll() is not None:
+-                        if bridge.returncode:
+-                            raise RuntimeError("native Bridge listener exited")
+-                        return
++                        raise RuntimeError("native Bridge listener exited unexpectedly")
+                     if engine.poll() is not None:
+                         raise RuntimeError("dedicated engine exited")
+                     time.sleep(0.25)
