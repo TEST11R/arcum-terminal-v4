@@ -2,7 +2,8 @@
 //! V4 still owns admission, dispatch signatures, independent closure and receipts.
 use super::*;
 use mh_sdk::worker::workflow::application::{
-    exchange_validated, ApplicationClientSession, ApplicationError, OpenRoute, MAX_APPLICATION_BYTES,
+    exchange_validated, ApplicationClientSession, ApplicationError, OpenRoute,
+    MAX_APPLICATION_BYTES,
 };
 use std::{
     io::{self, Cursor},
@@ -144,7 +145,9 @@ impl Write for Exchange {
                         if !raw.is_empty() || checked >= expires {
                             return Err(ApplicationError::Denied);
                         }
-                        reply.receipt.matches(d, &reply.output, checked)
+                        reply
+                            .receipt
+                            .matches(d, &reply.output, checked)
                             .map_err(|_| ApplicationError::Denied)
                     }),
                 )
