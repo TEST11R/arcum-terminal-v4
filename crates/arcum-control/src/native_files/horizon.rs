@@ -38,6 +38,7 @@ pub struct LaboratoryFiles {
     resource: InventoryResource,
     connector: Uuid,
     generation: u64,
+    device_key: [u8; 32],
     session: Arc<Mutex<SessionSlot>>,
     reconnect: Option<Arc<dyn PinnedReconnect>>,
     handle: tokio::runtime::Handle,
@@ -50,12 +51,14 @@ impl LaboratoryFiles {
         resource: InventoryResource,
         connector: Uuid,
         generation: u64,
+        device_key: [u8; 32],
         session: ApplicationClientSession,
         handle: tokio::runtime::Handle,
     ) -> Result<Self, DeliveryError> {
         if !evidence.available(&resource)
             || connector.is_nil()
             || generation == 0
+            || device_key == [0; 32]
             || handle.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread
         {
             return Err(DeliveryError::Transport);
@@ -65,6 +68,7 @@ impl LaboratoryFiles {
             resource,
             connector,
             generation,
+            device_key,
             session: Arc::new(Mutex::new(SessionSlot {
                 session: Some(session),
                 opened: Instant::now(),
@@ -82,12 +86,14 @@ impl LaboratoryFiles {
         resource: InventoryResource,
         connector: Uuid,
         generation: u64,
+        device_key: [u8; 32],
         client: Arc<ApplicationClient<P>>,
         handle: tokio::runtime::Handle,
     ) -> Result<Self, DeliveryError> {
         if !evidence.available(&resource)
             || connector.is_nil()
             || generation == 0
+            || device_key == [0; 32]
             || handle.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread
         {
             return Err(DeliveryError::Transport);
@@ -96,7 +102,9 @@ impl LaboratoryFiles {
             .await
             .map_err(|_| DeliveryError::Transport)?
             .map_err(|_| DeliveryError::Transport)?;
-        let mut provider = Self::new(evidence, resource, connector, generation, session, handle)?;
+        let mut provider = Self::new(
+            evidence, resource, connector, generation, device_key, session, handle,
+        )?;
         provider.reconnect = Some(client);
         Ok(provider)
     }
@@ -124,6 +132,7 @@ impl FileRuntime for LaboratoryFiles {
             resource: r.clone(),
             connector: self.connector,
             generation: self.generation,
+            device_key: self.device_key,
             expires: c.observation.expires,
             handle: self.handle.clone(),
             session: self.session.clone(),
@@ -138,6 +147,7 @@ struct Exchange {
     resource: InventoryResource,
     connector: Uuid,
     generation: u64,
+    device_key: [u8; 32],
     expires: u64,
     session: Arc<Mutex<SessionSlot>>,
     reconnect: Option<Arc<dyn PinnedReconnect>>,
@@ -226,8 +236,8 @@ impl Write for Exchange {
                             return Err(ApplicationError::Denied);
                         }
                         reply
-                            .receipt
-                            .matches(d, &reply.output, checked)
+                            .verify(d, &self.device_key, checked)
+                            .map(|_| ())
                             .map_err(|_| ApplicationError::Denied)
                     })
                     .await?;

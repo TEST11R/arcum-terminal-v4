@@ -4,7 +4,7 @@ The enrollment shell forwards the native claim result and exit status. It does n
 
 The `horizon-lab` provider can be constructed with an operator-pinned ANP client and opens a replacement session before a later dispatch after a failure, or before reaching the current session age and exchange limits. It never retries an uncertain dispatch. Availability in this mode means a configured reconnect can be attempted, not that the peer is currently reachable. Trusted embedding code can attach the reconnecting client with `NativeBridge::with_laboratory_file_client`; ordinary startup still does not activate this provider.
 
-The Horizon laboratory file adapter checks reply framing, expiry and dispatch binding before acknowledging ANP receipt. Device signature verification and independent closure remain in the existing delivery path after transport receipt.
+The Horizon laboratory file adapter requires a device signing key provisioned by trusted embedding code. Before acknowledging ANP receipt it checks reply framing, expiry, dispatch binding, and both device signatures against that pin. The native delivery path separately verifies the enrolled registry key and independent closure after transport receipt. Provision and rotate the device pin independently; never take it from browser input.
 
 The `horizon-lab` feature exposes an explicitly provisioned, pinned laboratory FileRuntime provider. The ordinary Bridge binary does not activate it. This recovery branch requires the sibling Mini Horizon and local dependency layout documented in `recovery/vps-20261214.md`; it is not a production-ready or portable build.
 

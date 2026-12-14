@@ -5,6 +5,7 @@ use arcum_domain::{
     read_wire::{self, Receipt, ResultState, SignedDispatch, SignedReply},
     typed_read::{ReadDispatch, ReadRequest},
 };
+use ed25519_dalek::{Signer, SigningKey};
 use mh_anp::{
     pinned::{DraftIdentity, TlsCredentials},
     ApplicationClient, ApplicationGrant, ApplicationRoute, ApplicationServer,
@@ -66,10 +67,11 @@ async fn pinned_session_reconnects_without_replaying() {
         name: "lab".into(),
         revision: 1,
     };
+    let device = SigningKey::from_bytes(&[42; 32]);
     let connector = Uuid::new_v4();
     let generation = 1;
-    for index in 0..3 {
-        if index == 2 {
+    for index in 0..5 {
+        if index == 4 {
             slot.lock().unwrap().opened = Instant::now() - Duration::from_secs(241);
         }
         let time = now().unwrap();
@@ -115,7 +117,7 @@ async fn pinned_session_reconnects_without_replaying() {
             job_revision: 2,
             claimed_at: time,
         };
-        // Synthetic signatures test transport only; the delivery layer separately verifies real signatures.
+        // Dispatch signatures are synthetic; signed replies exercise the pinned device key.
         let signed = SignedDispatch {
             dispatch: d.clone(),
             lease_signature: vec![1; 64],
@@ -129,12 +131,20 @@ async fn pinned_session_reconnects_without_replaying() {
         if index == 0 {
             receipt.nonce = id();
         }
-        let reply = SignedReply {
-            receipt,
+        let mut reply = SignedReply {
+            receipt: receipt.clone(),
             output,
-            receipt_signature: vec![3; 64],
-            outcome_signature: vec![4; 64],
+            receipt_signature: device.sign(&receipt.signing_bytes()).to_bytes().to_vec(),
+            outcome_signature: device
+                .sign(&receipt.outcome_signing_bytes())
+                .to_bytes()
+                .to_vec(),
         };
+        if index == 1 {
+            reply.receipt_signature[0] ^= 1;
+        } else if index == 2 {
+            reply.outcome_signature[0] ^= 1;
+        }
         let mut response = Vec::new();
         read_wire::send_reply(&mut response, &reply).unwrap();
         let route = ApplicationRoute::new(
@@ -151,6 +161,7 @@ async fn pinned_session_reconnects_without_replaying() {
             resource: resource.clone(),
             connector,
             generation,
+            device_key: device.verifying_key().to_bytes(),
             expires: time + 60,
             session: slot.clone(),
             reconnect: Some(reconnect.clone()),
@@ -168,7 +179,7 @@ async fn pinned_session_reconnects_without_replaying() {
         };
         let send = tokio::task::spawn_blocking(move || exchange.flush());
         let ((served, _incoming), delivered) = tokio::join!(receive, send);
-        if index == 0 {
+        if index <= 2 {
             assert!(served.is_err(), "invalid receipt must not be acknowledged");
             assert!(delivered.unwrap().is_err());
             assert!(slot.lock().unwrap().session.is_none());

@@ -5,6 +5,25 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-HORIZON-PREACK-SIGNATURE-20261214",
+      "work": "Verify both device signatures before the laboratory ANP acknowledgement using a trusted provisioned device key; separately verify native registry binding and independent closure.",
+      "status": "pending",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "--features",
+        "horizon-lab",
+        "pinned_session_reconnects_without_replaying",
+        "--",
+        "--ignored"
+      ],
+      "environment": "isolated pinned ANP laboratory",
+      "development": "Isolated loopback test passed with a mismatched receipt, separately corrupted receipt and outcome signatures, subsequent pinned reconnection and age-based rotation. Dispatch signatures are synthetic; live authority provisioning, device rotation, cross-host operation and independent closure remain unqualified."
+    },
+    {
       "id": "T4-HORIZON-BRIDGE-CLIENT-20261214",
       "work": "Exercise the reconnecting Bridge constructor with provisioned authority, current device signatures, independent closure and cross-host file operations; review acknowledgment ordering.",
       "status": "pending",

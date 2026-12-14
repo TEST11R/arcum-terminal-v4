@@ -191,12 +191,13 @@ impl NativeBridge {
         resource: arcum_domain::inventory::InventoryResource,
         connector: Uuid,
         generation: u64,
+        device_key: [u8; 32],
         session: mh_sdk::worker::workflow::application::ApplicationClientSession,
         handle: tokio::runtime::Handle,
         origin: String,
     ) -> std::io::Result<Self> {
         let provider = crate::native_files::horizon::LaboratoryFiles::new(
-            authority, resource, connector, generation, session, handle,
+            authority, resource, connector, generation, device_key, session, handle,
         )
         .map_err(|_| std::io::ErrorKind::InvalidInput)?;
         self.with_file_runtime(Arc::new(provider), origin)
@@ -211,6 +212,7 @@ impl NativeBridge {
         resource: arcum_domain::inventory::InventoryResource,
         connector: Uuid,
         generation: u64,
+        device_key: [u8; 32],
         client: Arc<mh_sdk::worker::workflow::application::ApplicationClient<P>>,
         handle: tokio::runtime::Handle,
         origin: String,
@@ -219,7 +221,7 @@ impl NativeBridge {
         P: mh_sdk::worker::workflow::application::KeyProvider + Send + Sync + 'static,
     {
         let provider = crate::native_files::horizon::LaboratoryFiles::from_pinned_client(
-            authority, resource, connector, generation, client, handle,
+            authority, resource, connector, generation, device_key, client, handle,
         )
         .await
         .map_err(|_| std::io::ErrorKind::InvalidInput)?;

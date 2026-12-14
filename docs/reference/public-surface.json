@@ -906,7 +906,8 @@
     "configured_at_binary_startup": false,
     "production_qualified": false,
     "response_binding_checked_before_ack": true,
-    "device_signatures_verified_before_ack": false,
+    "device_signatures_verified_before_ack": true,
+    "device_key_source": "trusted embedding pin; native registry re-verifies separately",
     "pinned_client_reconnect": {
       "constructor": "LaboratoryFiles::from_pinned_client",
       "bridge_constructor": "NativeBridge::with_laboratory_file_client",
