@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recover the explicitly provisioned Horizon laboratory file provider; normal startup does not activate it.
+
 - Reconcile durably recorded upload publication, including explicit browser and streamed transfer recovery; require current receipt before source removal.
 
 - Wire preprovisioned external Arcum Auth into fresh signed Bridge installation and supervised restart with exact Ship/Master binding, without issuing local credentials.

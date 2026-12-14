@@ -1,5 +1,7 @@
 # Developer reference
 
+The `horizon-lab` feature exposes an explicitly provisioned, pinned laboratory FileRuntime provider. The ordinary Bridge binary does not activate it. This recovery branch requires the sibling Mini Horizon and local dependency layout documented in `recovery/vps-20261214.md`; it is not a production-ready or portable build.
+
 **Compatibility boundary:** Current commands, routes and schema names below describe the existing runtime. The canonical target product model is [Ship and Bridge](ARCHITECTURE.md): one account, multiple Ship memberships, Master/Pilot roles, custom groups and labels. Do not mistake legacy tenant roles for the new membership model. No runtime rename or migration is included in MAP-003/004. Use the [current handoff](CONTINUATION-HANDOFF.md) for new development; this reference records compatibility, not a competing design.
 
 Laboratory line 0.1.0. Not a production release. Pinned engine

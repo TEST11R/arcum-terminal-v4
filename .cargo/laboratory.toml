@@ -1,0 +1,4 @@
+# Explicit local integration only. Check src against the pinned Terminal
+# vendor tree first. The sole manifest change aligns zeroize with ANP.
+[patch."https://github.com/TEST11R/ssdb-grid"]
+libssdb = { path = "../.deps/arcum-amf/vendor/libssdb" }

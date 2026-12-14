@@ -403,7 +403,11 @@ mod tests {
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let client_cert = reqwest::Certificate::from_der(cert.cert.der()).unwrap();
         let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()));
-        let tls = rustls::ServerConfig::builder()
+        let tls = rustls::ServerConfig::builder_with_provider(
+            Arc::new(rustls::crypto::ring::default_provider()),
+        )
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(vec![cert.cert.der().clone()], key)
             .unwrap();

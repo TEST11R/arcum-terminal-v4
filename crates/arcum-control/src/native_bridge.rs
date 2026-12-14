@@ -182,6 +182,26 @@ impl NativeBridge {
         });
         Ok(self)
     }
+    /// Attach a pinned laboratory ANP channel to the V4 file admission path.
+    /// This does not promote the Mini Horizon production provider.
+    #[cfg(all(feature = "horizon-lab", target_os = "linux"))]
+    pub fn with_laboratory_file_session(
+        self,
+        authority: Arc<crate::native_files::unix_runtime::ScopedUnixFileRuntime>,
+        resource: arcum_domain::inventory::InventoryResource,
+        connector: Uuid,
+        generation: u64,
+        session: mh_sdk::worker::workflow::application::ApplicationClientSession,
+        handle: tokio::runtime::Handle,
+        origin: String,
+    ) -> std::io::Result<Self> {
+        let provider = crate::native_files::horizon::LaboratoryFiles::new(
+            authority, resource, connector, generation, session, handle,
+        )
+        .map_err(|_| std::io::ErrorKind::InvalidInput)?;
+        self.with_file_runtime(Arc::new(provider), origin)
+    }
+
     pub fn with_terminal_runtime(
         self,
         runtime: Arc<dyn crate::native_terminal::TerminalRuntime>,

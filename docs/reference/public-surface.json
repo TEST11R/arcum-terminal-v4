@@ -898,5 +898,11 @@
     "source_removal_requires_current_receipt": true,
     "automatic_pruning": false,
     "production": false
+  },
+  "horizon_laboratory_provider": {
+    "feature": "horizon-lab",
+    "scope": "explicit composition with operator-pinned application session",
+    "configured_at_binary_startup": false,
+    "production_qualified": false
   }
 }

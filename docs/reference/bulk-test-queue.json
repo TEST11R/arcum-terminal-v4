@@ -5,6 +5,24 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-VPS-HORIZON-SDK-RECOVERY-20261214",
+      "work": "Reconcile the recovered Horizon laboratory file provider with pinned source dependencies and activate the provider through trusted Bridge startup; verify authenticated cross-host operations, expiry, revocation, receipts, and failure closure before deployment.",
+      "status": "pending",
+      "command": [
+        "cargo",
+        "check",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "--features",
+        "horizon-lab",
+        "--config",
+        ".cargo/laboratory.toml"
+      ],
+      "environment": "Linux x86_64 isolated composition with Mini Horizon SDK and independently provisioned ANP, SSDB and authority",
+      "development": "Recovered source matches the srv22075 composition. The feature uses sibling laboratory paths and is not portable or production qualified. Existing scoped release build succeeded in the original laboratory; a clean remote branch build and runtime activation remain pending."
+    },
+    {
       "id": "T4-V423-BRIDGE-ONE-COMMAND",
       "work": "Local signed e53cf0b bootstrap passed. User unit verified with systemd-analyze and its command reached health 200 and stopped cleanly. Pending real user manager enable, reboot, restart limits and rollback on isolated signed candidate.",
       "status": "pending",
