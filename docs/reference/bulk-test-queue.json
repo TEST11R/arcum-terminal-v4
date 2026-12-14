@@ -5,6 +5,22 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-HORIZON-BRIDGE-CLIENT-20261214",
+      "work": "Exercise the reconnecting Bridge constructor with provisioned authority, current device signatures, independent closure and cross-host file operations; review acknowledgment ordering.",
+      "status": "pending",
+      "command": [
+        "cargo",
+        "check",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "--features",
+        "horizon-lab"
+      ],
+      "environment": "isolated pinned ANP laboratory",
+      "development": "Feature build, rustfmt and documentation checks passed on srv22075. Ordinary startup does not activate the provider. Current pre-ack validation checks framing, expiry and receipt binding; device signatures and independent closure are verified later by native delivery."
+    },
+    {
       "id": "T4-ENROLLMENT-RESULT-TRUTH-20261214",
       "work": "Verify enrollment wrapper forwards native claim results and failures without inferring prior-token revocation from local status.",
       "status": "pending",

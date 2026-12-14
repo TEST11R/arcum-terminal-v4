@@ -202,6 +202,30 @@ impl NativeBridge {
         self.with_file_runtime(Arc::new(provider), origin)
     }
 
+    /// Attach a reconnecting laboratory ANP client pinned by trusted embedding code.
+    /// This constructor does not provision authority or enable production access.
+    #[cfg(all(feature = "horizon-lab", target_os = "linux"))]
+    pub async fn with_laboratory_file_client<P>(
+        self,
+        authority: Arc<crate::native_files::unix_runtime::ScopedUnixFileRuntime>,
+        resource: arcum_domain::inventory::InventoryResource,
+        connector: Uuid,
+        generation: u64,
+        client: Arc<mh_sdk::worker::workflow::application::ApplicationClient<P>>,
+        handle: tokio::runtime::Handle,
+        origin: String,
+    ) -> std::io::Result<Self>
+    where
+        P: mh_sdk::worker::workflow::application::KeyProvider + Send + Sync + 'static,
+    {
+        let provider = crate::native_files::horizon::LaboratoryFiles::from_pinned_client(
+            authority, resource, connector, generation, client, handle,
+        )
+        .await
+        .map_err(|_| std::io::ErrorKind::InvalidInput)?;
+        self.with_file_runtime(Arc::new(provider), origin)
+    }
+
     pub fn with_terminal_runtime(
         self,
         runtime: Arc<dyn crate::native_terminal::TerminalRuntime>,
@@ -1203,7 +1227,9 @@ async fn transfer_file_stream(
         let stage_progress: StageProgress = serde_json::from_slice(&stage_reply.bytes)
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         let staged_bytes = if let Some(published_size) = stage_progress.published_size {
-            if !request.resume || stage_progress.staged || stage_progress.received != 0
+            if !request.resume
+                || stage_progress.staged
+                || stage_progress.received != 0
                 || published_size != snapshot.size_bytes
             {
                 return Err(StatusCode::CONFLICT);
@@ -1245,7 +1271,10 @@ async fn transfer_file_stream(
                 let progress: StageProgress = serde_json::from_slice(&result.bytes)
                     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
                 let expected = stage_progress.received.max(offset + u64::from(length));
-                if !progress.staged || progress.published_size.is_some() || progress.received != expected {
+                if !progress.staged
+                    || progress.published_size.is_some()
+                    || progress.received != expected
+                {
                     return Err(StatusCode::CONFLICT);
                 }
                 Ok(())
@@ -1295,7 +1324,8 @@ async fn transfer_file_stream(
                         let reply = run_current(&stage, &destination_before)?;
                         let confirmed: StageProgress = serde_json::from_slice(&reply.bytes)
                             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-                        if confirmed.staged || confirmed.received != 0
+                        if confirmed.staged
+                            || confirmed.received != 0
                             || confirmed.published_size != Some(snapshot.size_bytes)
                         {
                             return Err(StatusCode::CONFLICT);
