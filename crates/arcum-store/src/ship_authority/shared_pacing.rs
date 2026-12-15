@@ -312,4 +312,46 @@ mod tests {
         assert!(matches!(result, Err(StoreError::Contract)));
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn exact_window_boundary_does_not_reserve_an_extra_slot() {
+        let width = Duration::from_millis(1000);
+        assert_eq!(wait_ms(&[100, 200], 1099, 2, width), 1);
+        assert_eq!(wait_ms(&[100, 200], 1100, 2, width), 0);
+        assert_eq!(wait_ms(&[100, 200, 300], 1100, 2, width), 100);
+        assert_eq!(wait_ms(&[100], 101, 2, width), 0);
+    }
+
+    #[test]
+    fn truncated_or_extended_ledger_is_not_reset() {
+        let dir = private_dir();
+        for size in [BYTES - 1, BYTES + 1] {
+            let path = dir.join(format!("length-{size}.pace"));
+            let mut contents = vec![0u8; size];
+            contents[..MAGIC.len()].copy_from_slice(MAGIC);
+            fs::write(&path, &contents).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            assert!(matches!(admit(&path), Err(StoreError::Contract)));
+            assert_eq!(fs::read(&path).unwrap(), contents);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn aliased_ledger_is_refused_without_mutating_the_original() {
+        let dir = private_dir();
+        let path = dir.join("original.pace");
+        let alias = dir.join("alias.pace");
+        seed(&path, &[]);
+        let original = fs::read(&path).unwrap();
+        fs::hard_link(&path, &alias).unwrap();
+        assert!(matches!(admit(&path), Err(StoreError::Contract)));
+        assert!(matches!(admit(&alias), Err(StoreError::Contract)));
+        assert_eq!(fs::read(&path).unwrap(), original);
+        fs::remove_file(&alias).unwrap();
+        std::os::unix::fs::symlink(&path, &alias).unwrap();
+        assert!(matches!(admit(&alias), Err(StoreError::Contract)));
+        assert_eq!(fs::read(&path).unwrap(), original);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
