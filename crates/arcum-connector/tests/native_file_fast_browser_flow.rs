@@ -252,6 +252,7 @@ fn disposable_file_flow_with_tool(
         operating_policy::ShipPolicyStore,
         runtime_registry::{
             observation_bytes, HostObservation, ReadQuery, RegistryGrant, RuntimeBinding,
+            RuntimeRoutePin,
         },
     };
     let now = || {
@@ -414,6 +415,25 @@ fn disposable_file_flow_with_tool(
             now(),
         )
         .unwrap();
+    let pin = RuntimeRoutePin {
+        resource: &resource,
+        connector,
+        generation,
+        host_identity,
+        enrolled_key: device.verifying_key().to_bytes(),
+        issuer_key: issuer_key.verifying_key().to_bytes(),
+        capabilities: &[capability],
+    };
+    runtime.verify_brought_in_runtime_route(&pin).unwrap();
+    assert!(runtime.verify_brought_in_runtime_route(&RuntimeRoutePin {
+        generation: generation + 1, ..pin
+    }).is_err());
+    assert!(runtime.verify_brought_in_runtime_route(&RuntimeRoutePin {
+        enrolled_key: [77; 32], ..pin
+    }).is_err());
+    assert!(runtime.verify_brought_in_runtime_route(&RuntimeRoutePin {
+        host_identity: [78; 32], ..pin
+    }).is_err());
     let manager = GrantManager {
         id: uid(),
         ship,

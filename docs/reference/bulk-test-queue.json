@@ -5,8 +5,25 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-HORIZON-NATIVE-ROUTE-ENROLLMENT",
+      "work": "Run native route startup pin validation using actual disposable enrollment and binding; reject wrong generation, device key and host identity, replaced/revoked enrollment, inactive resource and missing eligible policy. Verify scope remains independent of operation grants.",
+      "status": "pending",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-connector",
+        "--test",
+        "native_file_fast_browser_flow",
+        "native_disposable_file_flow"
+      ],
+      "environment": "authorized disposable Ubuntu native SSDB and independently provisioned connector identity",
+      "source_revision": "merged Bridge composition and 73ac58a review, plus native route pin validation"
+    },
+    {
       "id": "T4-HORIZON-TRUSTED-STARTUP-ROUTES",
-      "work": "Compile scoped multi-resource composition and exercise foreign Ship, duplicate resource, stale generation, distinct device key and required provider refusal; verify trusted factory startup with real authority.",
+      "work": "Compile scoped multi-resource composition and exercise foreign Ship, duplicate resource, stale generation, enrolled observation/reply key match, independent authority key separation and required provider refusal; verify trusted factory startup with real authority.",
       "status": "pending",
       "command": [
         "cargo",
@@ -19,6 +36,40 @@
       ],
       "environment": "authorized isolated Ubuntu laboratory with pinned dependencies and independent authority providers",
       "source_revision": "parent db7dbf4 plus scoped Horizon startup composition"
+    },
+    {
+      "id": "T4-HORIZON-SIGNED-REPLY-PIN-MATCH",
+      "work": "Reject mismatched enrolled observation/reply keys, resource revisions and connector generations before constructing the laboratory provider; follow with the existing live regression.",
+      "status": "pending",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "--lib",
+        "--features",
+        "horizon-lab",
+        "worker_pin_matches_key_generation_connector_and_resource_revision"
+      ],
+      "environment": "authorized pinned Rust composition; this focused test does not require real network identities",
+      "source_revision": "5316e73 plus the exact worker pin check"
+    },
+    {
+      "id": "T4-BRIDGE-STARTUP-PROVISIONING-REVIEW",
+      "work": "Run the startup contract regressions and then verify that ordinary startup mounts independently provisioned providers before the first authorized cross-host file read.",
+      "status": "pending",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "--lib",
+        "runtime_requirement_tests"
+      ],
+      "environment": "authenticated Rust checkout on the Bridge review branch; authorized isolated two-host SSDB and Arcum Auth only for the follow-up runtime acceptance",
+      "source_revision": "db7dbf449ee06ed9bbcd46c44f3560f98daf9861"
     },
     {
       "id": "T4-HORIZON-DIAL-ON-DISPATCH",

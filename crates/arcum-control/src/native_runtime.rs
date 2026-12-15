@@ -629,7 +629,7 @@ where
         + 'static,
 {
     serve_native_with_arcum_auth_runtimes(path, move |ship, registry| {
-        let (providers, console) = provision(ship, registry)?;
+        let (providers, console) = provision(ship, registry.clone())?;
         let files = if providers.is_empty() {
             None
         } else {
@@ -637,6 +637,9 @@ where
                 .map_err(|_| {
                     io::Error::new(io::ErrorKind::InvalidInput, "invalid Horizon file routes")
                 })?;
+            routes.verify_registry(&registry).map_err(|_| {
+                io::Error::new(io::ErrorKind::PermissionDenied, "Horizon route not enrolled")
+            })?;
             Some(Arc::new(routes) as Arc<dyn crate::native_files::FileRuntime>)
         };
         Ok((files, console))

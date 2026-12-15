@@ -53,13 +53,7 @@ impl LaboratoryFiles {
         device_key: [u8; 32],
         handle: &tokio::runtime::Handle,
     ) -> Result<(), DeliveryError> {
-        let pin = evidence.pin(resource).ok_or(DeliveryError::Transport)?;
-        if connector.is_nil()
-            || generation == 0
-            || pin.connector != connector
-            || pin.generation != generation
-            || device_key == [0; 32]
-            || [pin.observation_key, pin.issuer_key, pin.dispatch_key].contains(&device_key)
+        if !evidence.matches_worker_pin(resource, connector, generation, &device_key)
             || handle.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread
         {
             return Err(DeliveryError::Transport);
@@ -206,6 +200,31 @@ impl LaboratoryFileRoutes {
             return Err(DeliveryError::Transport);
         }
         Ok(Self { routes })
+    }
+
+    /// Verify each configured route against current native enrollment and
+    /// binding before mounting the provider in the ordinary startup factory.
+    /// This is a route identity check, not a grant or liveness observation.
+    pub fn verify_registry(
+        &self,
+        registry: &ShipRuntimeRegistry,
+    ) -> Result<(), DeliveryError> {
+        use arcum_domain::execution_authority::Capability;
+        use arcum_store::ship_authority::runtime_registry::RuntimeRoutePin;
+        for provider in self.routes.values() {
+            let pin = provider.evidence.pin(&provider.resource)
+                .ok_or(DeliveryError::Transport)?;
+            registry.verify_brought_in_runtime_route(&RuntimeRoutePin {
+                resource: &provider.resource,
+                connector: provider.connector,
+                generation: provider.generation,
+                host_identity: pin.independent_host,
+                enrolled_key: provider.device_key,
+                issuer_key: pin.issuer_key,
+                capabilities: &[Capability::FilesRead, Capability::FilesWrite],
+            })?;
+        }
+        Ok(())
     }
 
     fn route(&self, resource: &InventoryResource) -> Option<&LaboratoryFiles> {
@@ -405,16 +424,17 @@ mod startup_route_tests {
             Arc::new(NoAuthority),
         ).unwrap());
         let handle = tokio::runtime::Handle::current();
-        assert!(LaboratoryFiles::validate_pin(&evidence, &resource, connector, 2, [5; 32], &handle).is_ok());
-        assert!(LaboratoryFiles::validate_pin(&evidence, &resource, connector, 1, [5; 32], &handle).is_err());
-        assert!(LaboratoryFiles::validate_pin(&evidence, &resource, Uuid::new_v4(), 2, [5; 32], &handle).is_err());
+        assert!(LaboratoryFiles::validate_pin(&evidence, &resource, connector, 2, [2; 32], &handle).is_ok());
+        assert!(LaboratoryFiles::validate_pin(&evidence, &resource, connector, 2, [5; 32], &handle).is_err());
+        assert!(LaboratoryFiles::validate_pin(&evidence, &resource, connector, 1, [2; 32], &handle).is_err());
+        assert!(LaboratoryFiles::validate_pin(&evidence, &resource, Uuid::new_v4(), 2, [2; 32], &handle).is_err());
         assert!(LaboratoryFiles::validate_pin(&evidence, &resource, connector, 2, [3; 32], &handle).is_err());
         let provider = || LaboratoryFiles {
             evidence: evidence.clone(),
             resource: resource.clone(),
             connector,
             generation: 2,
-            device_key: [5; 32],
+            device_key: [2; 32],
             session: Arc::new(Mutex::new(SessionSlot {
                 session: None, opened: Instant::now(), completed: 0,
             })),

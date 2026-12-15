@@ -1,8 +1,12 @@
 # Changelog
 
-- Horizon Bridge composition candidate: `LaboratoryFiles::configured` constructs a deferred pinned file provider synchronously; constructor pins must match the independently supplied resource, connector and generation, with a distinct device signing key. `LaboratoryFileRoutes` mounts bounded, exact, unique routes for one Ship; `serve_native_with_horizon_runtimes` attaches them through the external Arcum Auth startup factory and accepts a separate Console runtime. No automatic authority provisioning, ordinary executable activation, or production gate closure. Compilation, regression execution and live deployment pending.
-
 ## Unreleased
+
+- Trusted Horizon Bridge startup composition candidate: `LaboratoryFiles::configured` constructs deferred pinned file providers without a network dial; `LaboratoryFileRoutes` rejects duplicate, foreign-Ship and mismatched resource routes. `serve_native_with_horizon_runtimes` mounts the exact file routes only after external Arcum Auth configuration and native SSDB verification of active brought-in resource, runtime binding, enrolled connector generation, enrolled device key, issuer and eligible file capability. The same enrolled device key signs observations and receipts; independent host identity and authority signing custody remain separate. An accepted route is not a lease, authorization or proof of reachability. A separate Console provider must still be provisioned. Normal executable activation, independent authority implementation and full qualification remain pending.
+
+- Horizon file provider startup checks that the resource revision, connector, generation and reply key match the scoped enrolled-device observation pin. A mismatch is rejected before transport; the independent operation closure and cross-host release gates remain unchanged.
+
+- Add opt-in required runtimes and an external-Auth-gated provider factory to the Bridge review branch; default startup is unchanged. Runtime and deployment qualification remain pending.
 
 - Defer the pinned laboratory file provider's initial Horizon connection until the first dispatch so an offline worker does not block provider construction.
 

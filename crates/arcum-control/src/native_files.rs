@@ -317,6 +317,24 @@ pub mod unix_runtime {
             self.routes.get(&r.id).filter(|p| p.resource == *r)
         }
 
+        // The same enrolled key verifies both the host observation and the
+        // Horizon response. Do not acknowledge a reply under a different key
+        // than the registry will accept when closing the job.
+        #[cfg(feature = "horizon-lab")]
+        pub(super) fn matches_worker_pin(
+            &self,
+            resource: &InventoryResource,
+            connector: Uuid,
+            generation: u64,
+            public_key: &[u8; 32],
+        ) -> bool {
+            self.pin(resource).is_some_and(|pin| {
+                pin.connector == connector
+                    && pin.generation == generation
+                    && &pin.observation_key == public_key
+            })
+        }
+
         // Validate the independently supplied evidence before constructing any
         // transport. The ANP caller does not need a deferred Unix stream.
         pub(super) fn verified_material(

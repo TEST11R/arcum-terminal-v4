@@ -216,6 +216,19 @@ fn intent(
         },
     )
 }
+/// Deployment-owned route pins. These contain public identity material only.
+/// Matching a route does not grant any operation or prove host reachability.
+#[derive(Clone, Copy)]
+pub struct RuntimeRoutePin<'a> {
+    pub resource: &'a InventoryResource,
+    pub connector: Uuid,
+    pub generation: u64,
+    pub host_identity: [u8; 32],
+    pub enrolled_key: [u8; 32],
+    pub issuer_key: [u8; 32],
+    pub capabilities: &'a [Capability],
+}
+
 #[derive(Clone)]
 pub struct ShipRuntimeRegistry(ShipAccessStore);
 impl ShipRuntimeRegistry {
@@ -725,6 +738,95 @@ impl ShipRuntimeRegistry {
         self.rows().recheck(&snap)?;
         Ok((resources, snap.fence_version))
     }
+    /// Validate an explicitly configured, non-rental route against the same
+    /// native Ship snapshot used for enrollment and runtime bindings. The
+    /// normal operation path still requires fresh observation, independent
+    /// host identity, catalog, membership, grant and lease authorization.
+    pub fn verify_brought_in_runtime_route(
+        &self,
+        pin: &RuntimeRoutePin<'_>,
+    ) -> Result<(), StoreError> {
+        let scope = self.reader().scope;
+        let now = resolution_time()?;
+        if pin.resource.ship_id != scope.tenant
+            || pin.resource.id.is_nil()
+            || pin.resource.revision == 0
+            || pin.resource.resource_type.id != "server"
+            || pin.resource.resource_type.version == 0
+            || pin.connector.is_nil()
+            || pin.generation == 0
+            || pin.host_identity == [0; 32]
+            || pin.enrolled_key == [0; 32]
+            || pin.issuer_key == [0; 32]
+            || pin.enrolled_key == pin.issuer_key
+            || pin.capabilities.is_empty()
+        {
+            return Err(StoreError::Denied);
+        }
+        let snap = self.reader().snapshot(scope)?;
+        let (resource, revision, state) = self.rows().read::<Resource>(
+            &snap,
+            &format!("@resource/{}", pin.resource.id),
+            &format!("@resource/{}", scope.tenant),
+            "RESOURCE_V1",
+        )?.ok_or(StoreError::Denied)?;
+        let r = resource.value;
+        if !r.active
+            || state != "ACTIVE"
+            || revision != r.record.revision
+            || r.record != *pin.resource
+            || r.origin != Origin::BroughtIn
+        {
+            return Err(StoreError::Denied);
+        }
+        let b = self.binding(&snap, pin.resource.id)?
+            .ok_or(StoreError::Denied)?.value;
+        let g = super::enrollment::ShipEnrollmentStore(self.reader().clone())
+            .active_generation(&snap, pin.resource.id)?
+            .ok_or(StoreError::Denied)?;
+        if !b.active
+            || b.resource_revision != r.record.revision
+            || b.connector != pin.connector
+            || b.generation != pin.generation
+            || b.host_identity != pin.host_identity
+            || b.issuer.ship != scope.tenant
+            || b.issuer.id.is_nil()
+            || b.issuer.generation == 0
+            || !b.issuer.active
+            || b.issuer.expires <= now
+            || b.issuer.public_key != pin.issuer_key
+            || g.ship != scope.tenant
+            || g.resource != r.record.id
+            || g.connector != pin.connector
+            || g.generation != pin.generation
+            || g.public_key != pin.enrolled_key
+            || !pin.capabilities.iter().any(|cap| {
+                g.ceiling.capabilities.contains(cap)
+                    && (!g.ceiling.read_only || cap.read_only())
+                    && b.policies.iter().filter(|p| p.capability == *cap).count() == 1
+                    && b.policies.iter().any(|p| {
+                        p.capability == *cap
+                            && p.active
+                            && p.ship == scope.tenant
+                            && p.resource == r.record.id
+                            && p.revision == b.revision
+                            && p.policy_revision == scope.policy_revision
+                    })
+            })
+        {
+            return Err(StoreError::Denied);
+        }
+        self.rows().recheck(&snap)?;
+        let checked = resolution_time()?;
+        if checked < now
+            || checked >= b.issuer.expires
+            || g.expires_at.is_some_and(|expires| checked >= expires)
+        {
+            return Err(StoreError::Denied);
+        }
+        Ok(())
+    }
+
     /// Resolve the current native registry. The observer is independent of the
     /// caller; neither a client-provided identity nor a self-report suffices.
     pub fn resolve_read(

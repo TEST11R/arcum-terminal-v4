@@ -26,6 +26,53 @@ impl FileAuthorityProvider for UnavailableAuthority {
     }
 }
 
+fn file_fixture(
+    device_key: [u8; 32],
+) -> (InventoryResource, Uuid, u64, ScopedUnixFileRuntime) {
+    let resource = InventoryResource {
+        id: Uuid::new_v4(),
+        ship_id: Uuid::new_v4(),
+        resource_type: ResourceType {
+            id: "server".into(),
+            version: 1,
+        },
+        name: "lab".into(),
+        revision: 1,
+    };
+    let connector = Uuid::new_v4();
+    let generation = 1;
+    let route = RoutePin {
+        resource: resource.clone(),
+        connector,
+        generation,
+        independent_host: [1; 32],
+        observation_key: device_key,
+        issuer_key: [3; 32],
+        dispatch_key: [4; 32],
+        channel: UnixPeerRoute::new(
+            PathBuf::from("/unused-test-socket"),
+            1000,
+            Duration::from_secs(1),
+        )
+        .unwrap(),
+    };
+    let authority = ScopedUnixFileRuntime::new([route], Arc::new(UnavailableAuthority)).unwrap();
+    (resource, connector, generation, authority)
+}
+
+#[test]
+fn worker_pin_matches_key_generation_connector_and_resource_revision() {
+    let key = SigningKey::from_bytes(&[42; 32]).verifying_key().to_bytes();
+    let other = SigningKey::from_bytes(&[43; 32]).verifying_key().to_bytes();
+    let (mut resource, connector, generation, authority) = file_fixture(key);
+    assert!(authority.matches_worker_pin(&resource, connector, generation, &key));
+    assert!(!authority.matches_worker_pin(&resource, connector, generation, &other));
+    assert!(!authority.matches_worker_pin(&resource, Uuid::new_v4(), generation, &key));
+    assert!(!authority.matches_worker_pin(&resource, connector, generation + 1, &key));
+    resource.revision += 1;
+    assert!(!authority.matches_worker_pin(&resource, connector, generation, &key));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires isolated laboratory ANP identities"]
 async fn pinned_session_reconnects_without_replaying() {
@@ -63,37 +110,24 @@ async fn pinned_session_reconnects_without_replaying() {
         )
         .unwrap(),
     );
-    let resource = InventoryResource {
-        id: Uuid::new_v4(),
-        ship_id: Uuid::new_v4(),
-        resource_type: ResourceType {
-            id: "server".into(),
-            version: 1,
-        },
-        name: "lab".into(),
-        revision: 1,
-    };
     let device = SigningKey::from_bytes(&[42; 32]);
-    let connector = Uuid::new_v4();
-    let generation = 1;
-    let route = RoutePin {
-        resource: resource.clone(),
+    let key = device.verifying_key().to_bytes();
+    let (resource, connector, generation, authority) = file_fixture(key);
+    let authority = Arc::new(authority);
+    let wrong_key = SigningKey::from_bytes(&[43; 32]).verifying_key().to_bytes();
+    assert!(LaboratoryFiles::from_pinned_client(
+        authority.clone(),
+        resource.clone(),
         connector,
         generation,
-        independent_host: [1; 32],
-        observation_key: [2; 32],
-        issuer_key: [3; 32],
-        dispatch_key: [4; 32],
-        channel: UnixPeerRoute::new(
-            PathBuf::from("/unused-test-socket"),
-            1000,
-            Duration::from_secs(1),
-        )
-        .unwrap(),
-    };
-    let authority = ScopedUnixFileRuntime::new([route], Arc::new(UnavailableAuthority)).unwrap();
+        wrong_key,
+        client.clone(),
+        tokio::runtime::Handle::current(),
+    )
+    .await
+    .is_err());
     let provider = LaboratoryFiles::from_pinned_client(
-        Arc::new(authority),
+        authority,
         resource.clone(),
         connector,
         generation,
