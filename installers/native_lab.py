@@ -123,7 +123,8 @@ def engine_process(prefix, state, lock):
                     child.wait()
 
 
-def create_state(prefix, state, ship, master, bind, origin, catalog, *, external_auth=None):
+def create_state(prefix, state, ship, master, bind, origin, catalog, *, external_auth=None,
+                 required_runtimes=None):
     state = trusted_parent(state)
     if state.exists() or state.is_symlink() or state.is_relative_to(prefix) or prefix.is_relative_to(state):
         raise ValueError("fresh separate state required")
@@ -142,6 +143,12 @@ def create_state(prefix, state, ship, master, bind, origin, catalog, *, external
         raise ValueError("independently qualified catalog document required")
     if external_auth is not None:
         validate_external_bootstrap(external_auth, prefix, ship, master)
+    if required_runtimes is not None:
+        if (external_auth is None or not isinstance(required_runtimes, dict)
+                or set(required_runtimes) != {"files", "console"}
+                or any(type(value) is not bool for value in required_runtimes.values())
+                or not any(required_runtimes.values())):
+            raise ValueError("external Auth and exact runtime requirements required")
     state.mkdir(mode=0o700)
     # Any failure after this point preserves the exact state for inspection.
     # Never retry initialization over a visible engine or partially committed fence.
@@ -177,6 +184,8 @@ def create_state(prefix, state, ship, master, bind, origin, catalog, *, external
                    # Observations still require a current enrolled signature.
                    "observation_master": master,
                    "commercial": {"route": commercial, "connection": str(commercial_conn)}}
+            if required_runtimes is not None:
+                cfg["required_runtimes"] = required_runtimes
             replace_private(state / "bridge.json", cfg, lock)
             validate_runtime_auth(state / "bridge.json", prefix)
             replace_private(state / "release.json", release_binding(prefix), lock)
