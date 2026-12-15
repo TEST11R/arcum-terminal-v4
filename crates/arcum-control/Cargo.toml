@@ -28,6 +28,7 @@ sha2 = { workspace = true }
 tokio = { workspace = true }
 tower = { version = "0.5", features = ["util"] }
 hex = { workspace = true }
+ed25519-dalek = { workspace = true }
 rustix = { version = "1.1.6", features = ["fs", "net", "process"] }
 reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls", "json"] }
 uuid = { workspace = true }
@@ -37,7 +38,6 @@ mh-anp = { git = "https://github.com/TEST11R/mini-horizon", rev = "3fb5ec0e60e94
 rcgen = "=0.13.2"
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
 arcum-updater = { path = "../arcum-updater" }
-ed25519-dalek = { workspace = true }
 
 [features]
 horizon-lab = ["dep:mh-sdk"]

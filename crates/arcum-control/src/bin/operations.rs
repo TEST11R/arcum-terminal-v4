@@ -1,8 +1,22 @@
 use arcum_control::{open_store, serve, AppState, DemoAuth};
 use arcum_domain::Panel;
 
+fn main() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("supervisor")) {
+        let config = args.next().expect("supervisor requires protected CONFIG");
+        assert!(args.next().is_none(), "supervisor requires exactly one CONFIG");
+        #[cfg(all(feature = "horizon-lab", target_os = "linux"))]
+        arcum_control::native_supervisor::service::serve(std::path::Path::new(&config))
+            .expect("independent native supervisor refused or stopped");
+        #[cfg(not(all(feature = "horizon-lab", target_os = "linux")))]
+        { let _ = config; panic!("supervisor requires Horizon-enabled Linux"); }
+        return;
+    }
+    bridge_main();
+}
 #[tokio::main]
-async fn main() {
+async fn bridge_main() {
     if std::env::args_os().skip(1).eq([std::ffi::OsString::from("--version")]) {
         println!("arcum-operations {}", env!("CARGO_PKG_VERSION"));
         return;

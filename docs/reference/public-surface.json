@@ -1061,5 +1061,10 @@
     "ordinary_service": false,
     "qualification": "pending",
     "distinct_non_root_uid": true
+  },
+  "native_supervisor_executable": {
+    "command": "arcum-operations supervisor CONFIG",
+    "owner_protocol": "private UID/PID-pinned Fresh/Approve/Bind/Closed",
+    "qualification": "pending"
   }
 }

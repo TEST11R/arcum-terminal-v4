@@ -42,7 +42,7 @@ impl Supervisor {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Pin {
+pub(crate) struct Pin {
     resource: InventoryResource,
     connector: Uuid,
     generation: u64,
@@ -53,7 +53,7 @@ struct Pin {
     worker_channel: Peer,
 }
 impl Pin {
-    fn route(self, ship: Uuid) -> io::Result<RoutePin> {
+    pub(crate) fn route(self, ship: Uuid) -> io::Result<RoutePin> {
         if self.resource.ship_id != ship { return Err(invalid()); }
         Ok(RoutePin {
             resource: self.resource,

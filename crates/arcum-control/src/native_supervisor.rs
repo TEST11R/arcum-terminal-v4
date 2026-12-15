@@ -26,6 +26,9 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(feature = "horizon-lab")]
+pub mod service;
+
 const MAX_FRAME: usize = 1_048_576;
 const MAX_SESSION: Duration = Duration::from_secs(125);
 const MAX_IO: Duration = Duration::from_secs(10);
@@ -357,7 +360,7 @@ where A: Fn(&Lease, &ReadRequest) -> Result<(ShipContext, u64), DeliveryError>
 /// approval by removing it; every policy check reads it again.
 pub struct ArcumAuthMemberApproval {
     auth: Arc<crate::arcum_auth_identity::ArcumAuth>,
-    approvals: std::path::PathBuf,
+    approvals: Option<std::path::PathBuf>,
     ship: uuid::Uuid,
     runtime: tokio::runtime::Handle,
 }
@@ -416,7 +419,7 @@ impl ArcumAuthMemberApproval {
         // No browser router is mounted by this authority client.
         let auth = crate::arcum_auth_identity::ArcumAuth::configured(cfg, ship,
             String::new())?;
-        Ok(Self { auth, approvals, ship, runtime })
+        Ok(Self { auth, approvals: Some(approvals), ship, runtime })
     }
 
     fn approval(&self, lease: &Lease) -> Result<ApprovedMemberOperation, DeliveryError> {
@@ -424,7 +427,7 @@ impl ArcumAuthMemberApproval {
             || lease.binding.actor_kind != Actor::Member {
             return Err(DeliveryError::Signer);
         }
-        let path = self.approvals.join(format!("{}.json", lease.nonce));
+        let path = self.approvals.as_ref().ok_or(DeliveryError::Signer)?.join(format!("{}.json", lease.nonce));
         crate::native_runtime::read_private(&path, 65_536)
             .map_err(|_| DeliveryError::Signer)
     }
@@ -438,7 +441,17 @@ impl ArcumAuthMemberApproval {
         lease: &Lease,
         operation: &ReadRequest,
     ) -> Result<(ShipContext, u64), DeliveryError> {
-        let approval = self.approval(lease)?;
+        self.authenticate_using(registry, lease, operation, || self.approval(lease))
+    }
+
+    fn authenticate_using(
+        &self, registry: &ShipRuntimeRegistry, lease: &Lease, operation: &ReadRequest,
+        mut source: impl FnMut() -> Result<ApprovedMemberOperation, DeliveryError>,
+    ) -> Result<(ShipContext, u64), DeliveryError> {
+        if lease.nonce.is_nil() || lease.binding.ship != self.ship || lease.binding.actor_kind != Actor::Member {
+            return Err(DeliveryError::Signer);
+        }
+        let approval = source()?;
         if !approval.matches(lease, operation, now()?) {
             return Err(DeliveryError::Signer);
         }
@@ -449,7 +462,7 @@ impl ArcumAuthMemberApproval {
         }
         let account = self.runtime.block_on(self.auth.authenticate(&approval.access_token))
             .map_err(|_| DeliveryError::Signer)?;
-        let current = self.approval(lease)?;
+        let current = source()?;
         let checked = now()?;
         let deadline = account.expires().min(current.expires_at);
         if !current.matches(lease, operation, checked)
