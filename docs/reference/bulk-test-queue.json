@@ -5,6 +5,25 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-FILE-ROUTE-REVOCATION-ON-OPEN",
+      "status": "pending",
+      "work": "Compile mounted Horizon File Manager route with retained native registry; verify connector revocation after Bridge startup refuses a new open. Qualify live cross-host grant and independent closure separately.",
+      "command": [
+        "cargo",
+        "check",
+        "--locked",
+        "--offline",
+        "-p",
+        "arcum-control",
+        "--features",
+        "horizon-lab",
+        "--lib"
+      ],
+      "environment": "srv22075 pinned Rust 1.89 and existing Cargo cache",
+      "source_revision": "e99bf7a2abe8ed4239eed3967b8e71188f35f8fc",
+      "evidence": "compile running; live revocation not verified"
+    },
+    {
       "id": "T4-DESTINATION-PERPETUAL-ENROLLMENT",
       "status": "focused_passed",
       "work": "Verify permanent enrollment remains connected and accepts only exact short grants; finite enrollment caps grants at its own expiry. Qualify actual independent owner, attestor and cross-host operation separately.",
