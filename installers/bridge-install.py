@@ -15,7 +15,8 @@ import native_lab
 from bundle import verify_bundle
 from install import validate_release
 from native_bridge import (issue, private_read, trusted_parent, canonical_uuid,
-                           validate_external_bootstrap, runtime_environment)
+                           validate_external_bootstrap, runtime_environment,
+                           runtime_requirements)
 
 
 def fresh_root(path):
@@ -69,6 +70,8 @@ def main():
             a.add_argument("--to-revision", required=True)
             a.add_argument("--pair-signature", type=Path, required=True)
         if command == "install":
+            a.add_argument("--runtime-config", type=Path,
+                           help="Protected, independently provisioned file/Console runtime sidecar")
             a.add_argument("--origin", required=True)
             a.add_argument("--bind", default="127.0.0.1:8080")
             a.add_argument("--catalog", type=Path)
@@ -104,6 +107,12 @@ def main():
                 ship, master = str(uuid.uuid4()), str(uuid.uuid4())
                 if not args.prepare_only and not sys.stdout.isatty():
                     raise ValueError("interactive terminal required for the initial session credential")
+            required_runtimes = None
+            if args.runtime_config is not None:
+                if external_auth is None:
+                    raise ValueError("runtime provisioning requires external Arcum Auth")
+                required_runtimes = runtime_requirements(
+                    args.runtime_config, Path(args.root).absolute() / "prefix")
             # Reject invalid artifacts before creating the install root.
             verify_bundle(args.bundle, args.key, **pins)
             if args.catalog:
@@ -123,7 +132,9 @@ def main():
             (root / "pacing").mkdir(mode=0o700)
             state = native_lab.create_state(prefix, root / "state", ship, master,
                                             args.bind, args.origin, catalog,
-                                            external_auth=external_auth)
+                                            external_auth=external_auth,
+                                            required_runtimes=required_runtimes)
+            runtime_environment(state / "bridge.json", prefix, args.runtime_config)
             print("Signed Bridge laboratory state initialized:", state, flush=True)
             if args.prepare_only:
                 print("Prepared only; no service started or login credential issued.", flush=True)
@@ -131,7 +142,8 @@ def main():
             if args.enable_user_service:
                 from bridge_service import activate, publish
                 native_lab.verify_state_release(prefix, state)
-                unit = publish(root, args.bundle, args.key, args.version, args.revision)
+                unit = publish(root, args.bundle, args.key, args.version, args.revision,
+                               runtime_config=args.runtime_config)
                 activate(unit)
                 print("Bridge user service start accepted; /health is liveness only.", flush=True)
             if external_auth is None:
