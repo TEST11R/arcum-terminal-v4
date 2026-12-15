@@ -538,8 +538,45 @@ async fn liveness() -> Response {
     )
         .into_response()
 }
+type MountedRuntimes = (
+    Option<Arc<dyn crate::native_files::FileRuntime>>,
+    Option<Arc<dyn crate::native_terminal::TerminalRuntime>>,
+);
+type RuntimeProvisioner =
+    Box<dyn FnOnce(Uuid, ShipRuntimeRegistry) -> io::Result<MountedRuntimes> + Send>;
+
+enum RuntimeStartup {
+    Attached(MountedRuntimes),
+    Provision(RuntimeProvisioner),
+}
+
+fn external_runtime_auth_required() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "Bridge runtime provisioning requires configured external Arcum Auth",
+    )
+}
+
+impl RuntimeStartup {
+    fn resolve(
+        self,
+        external: Option<(Uuid, &ShipRuntimeRegistry)>,
+        required: &RequiredRuntimes,
+    ) -> io::Result<MountedRuntimes> {
+        let mounted = match self {
+            Self::Attached(mounted) => mounted,
+            Self::Provision(provision) => {
+                let (ship, registry) = external.ok_or_else(external_runtime_auth_required)?;
+                provision(ship, registry.clone())?
+            }
+        };
+        required.validate(mounted.0.is_some(), mounted.1.is_some())?;
+        Ok(mounted)
+    }
+}
+
 pub async fn serve_native(path: &Path) -> io::Result<()> {
-    serve_native_inner(path, None, None).await
+    serve_native_inner(path, RuntimeStartup::Attached((None, None))).await
 }
 
 /// Entry point for a trusted deployment composition to mount a previously
@@ -549,7 +586,7 @@ pub async fn serve_native_with_file_runtime(
     path: &Path,
     runtime: Arc<dyn crate::native_files::FileRuntime>,
 ) -> io::Result<()> {
-    serve_native_inner(path, Some(runtime), None).await
+    serve_native_inner(path, RuntimeStartup::Attached((Some(runtime), None))).await
 }
 
 pub async fn serve_native_with_runtimes(
@@ -557,17 +594,39 @@ pub async fn serve_native_with_runtimes(
     files: Arc<dyn crate::native_files::FileRuntime>,
     terminals: Arc<dyn crate::native_terminal::TerminalRuntime>,
 ) -> io::Result<()> {
-    serve_native_inner(path, Some(files), Some(terminals)).await
+    serve_native_inner(
+        path,
+        RuntimeStartup::Attached((Some(files), Some(terminals))),
+    )
+    .await
 }
 
-async fn serve_native_inner(
-    path: &Path,
-    file_runtime: Option<Arc<dyn crate::native_files::FileRuntime>>,
-    terminal_runtime: Option<Arc<dyn crate::native_terminal::TerminalRuntime>>,
-) -> io::Result<()> {
+/// Construct providers with the same Ship ID and scoped SSDB registry used
+/// by the Bridge, only after external Arcum Auth configuration is accepted.
+/// No account credentials are passed to the factory. Only trusted deployment
+/// code supplies it, and a failure prevents the listener from opening.
+pub async fn serve_native_with_arcum_auth_runtimes<F>(path: &Path, provision: F) -> io::Result<()>
+where
+    F: FnOnce(Uuid, ShipRuntimeRegistry) -> io::Result<(
+            Option<Arc<dyn crate::native_files::FileRuntime>>,
+            Option<Arc<dyn crate::native_terminal::TerminalRuntime>>,
+        )> + Send
+        + 'static,
+{
+    serve_native_inner(path, RuntimeStartup::Provision(Box::new(provision))).await
+}
+
+async fn serve_native_inner(path: &Path, runtime_startup: RuntimeStartup) -> io::Result<()> {
     let cfg: Config = read_private(path, 262144)?;
-    cfg.required_runtimes
-        .validate(file_runtime.is_some(), terminal_runtime.is_some())?;
+    match &runtime_startup {
+        RuntimeStartup::Attached((files, terminals)) => cfg
+            .required_runtimes
+            .validate(files.is_some(), terminals.is_some())?,
+        RuntimeStartup::Provision(_) if cfg.arcum_auth.is_none() || cfg.sessions.is_some() => {
+            return Err(external_runtime_auth_required());
+        }
+        RuntimeStartup::Provision(_) => {}
+    }
     if !valid_origin(&cfg.https_origin)
         || !cfg.bind.ip().is_loopback()
         || cfg.bind.port() == 0
@@ -682,6 +741,12 @@ async fn serve_native_inner(
         }
         _ => return Err(bad()),
     };
+    let external = match &auth_mode {
+        AccountMode::External(_) => Some((scope.tenant, &registry)),
+        AccountMode::Local(_) => None,
+    };
+    let (file_runtime, terminal_runtime) =
+        runtime_startup.resolve(external, &cfg.required_runtimes)?;
     let observations = cfg
         .observation_master
         .map(|master| {
@@ -807,6 +872,18 @@ mod runtime_requirement_tests {
             );
         }
         assert!(required.validate(true, true).is_ok());
+    }
+
+    #[test]
+    fn unconfigured_external_authority_cannot_run_the_provider_factory() {
+        let startup = RuntimeStartup::Provision(Box::new(|_, _| {
+            panic!("must not provision without the external authority and scoped registry")
+        }));
+        let result = startup.resolve(None, &RequiredRuntimes::default());
+        assert!(matches!(
+            result,
+            Err(ref err) if err.to_string() == external_runtime_auth_required().to_string()
+        ));
     }
 
     #[test]
