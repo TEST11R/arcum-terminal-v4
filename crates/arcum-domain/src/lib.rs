@@ -2,6 +2,7 @@
 //! Persistence is not implemented here. Callers pass already-loaded records.
 
 pub mod lifecycle;
+pub mod destination_grant;
 
 pub mod inventory_telemetry;
 

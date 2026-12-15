@@ -31,7 +31,8 @@ use tokio::{
 };
 use uuid::Uuid;
 
-const MAX_CONTROL: usize = 8192;
+pub use arcum_domain::destination_grant::{GrantBinding, GrantReply, GrantRequest};
+use arcum_domain::destination_grant::MAX_CONTROL;
 const CONTROL_IO: Duration = Duration::from_secs(5);
 
 fn refused() -> io::Error {
@@ -178,6 +179,7 @@ struct Loader {
     dir: PathBuf,
     enrolled: Enrollment,
     capability: Capability,
+    exact: Option<GrantBinding>,
     attestor: Peer,
     attestor_key: [u8; 32],
     handle: tokio::runtime::Handle,
@@ -187,7 +189,8 @@ impl AuthorityLoader for Loader {
         -> Result<LocalAuthority, WorkerError>
     {
         let current = enrollment(&self.dir).map_err(|_| WorkerError::Authority)?;
-        if current != self.enrolled || dispatch.lease.binding.capability != self.capability {
+        if current != self.enrolled || dispatch.lease.binding.capability != self.capability
+            || self.exact.as_ref().is_some_and(|binding| !binding.matches(dispatch)) {
             return Err(WorkerError::Authority);
         }
         let path = &self.attestor.socket;
@@ -225,20 +228,6 @@ impl AuthorityLoader for Loader {
     }
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub enum GrantRequest {
-    Run { nonce: Uuid, expires: u64, capability: Capability },
-    Stop,
-}
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub enum GrantReply {
-    /// Device operation receipt, NOT independent supervisor closure.
-    Completed(Receipt),
-    RefusedOrUncertain,
-    Stopped,
-}
 async fn read_request(stream: &mut UnixStream) -> io::Result<GrantRequest> {
     tokio::time::timeout(CONTROL_IO, async {
         let length = stream.read_u32().await? as usize;
@@ -248,14 +237,37 @@ async fn read_request(stream: &mut UnixStream) -> io::Result<GrantRequest> {
         serde_json::from_slice(&bytes).map_err(|_| refused())
     }).await.map_err(|_| refused())?
 }
-async fn reply(stream: &mut UnixStream, value: &GrantReply) -> io::Result<()> {
+async fn write_reply(stream: &mut UnixStream, value: &GrantReply, final_reply: bool) -> io::Result<()> {
     let body = serde_json::to_vec(value).map_err(|_| refused())?;
     if body.is_empty() || body.len() > MAX_CONTROL { return Err(refused()); }
     tokio::time::timeout(CONTROL_IO, async {
         stream.write_u32(body.len() as u32).await?;
         stream.write_all(&body).await?;
-        stream.shutdown().await
+        if final_reply { stream.shutdown().await?; }
+        Ok::<(), io::Error>(())
     }).await.map_err(|_| refused())?
+}
+
+async fn reply(stream: &mut UnixStream, value: &GrantReply) -> io::Result<()> {
+    write_reply(stream, value, true).await
+}
+
+// A failed acknowledgement drops the receiver; no replay.
+async fn enqueue<L, S>(
+    stream: &mut UnixStream,
+    queue: &mpsc::Sender<GrantedFileWork<L, S>>,
+    work: GrantedFileWork<L, S>,
+    result: oneshot::Receiver<Result<Receipt, horizon_file::HorizonFileError>>,
+    exact: Option<&GrantBinding>,
+) -> io::Result<oneshot::Receiver<Result<Receipt, horizon_file::HorizonFileError>>> {
+    if queue.try_send(work).is_err() {
+        reply(stream, &GrantReply::RefusedOrUncertain).await?;
+        return Err(refused());
+    }
+    if let Some(binding) = exact {
+        write_reply(stream, &GrantReply::Queued(binding.clone()), false).await?;
+    }
+    Ok(result)
 }
 
 // Clean up only the socket created by this process; never unlink an existing
@@ -314,11 +326,17 @@ async fn grants(
                 // Keep the request open until the carrier has drained.
                 return Ok(Some(stream));
             }
-            GrantRequest::Run { nonce, expires, capability } => {
+            request => {
+                let (nonce, expires, capability, exact) = match request {
+                    GrantRequest::Run { nonce, expires, capability } => (nonce, expires, capability, None),
+                    GrantRequest::RunConfirmed(binding) => (binding.nonce, binding.expires, binding.capability, Some(binding)),
+                    GrantRequest::Stop => return Err(refused()),
+                };
                 let checked = now()?;
                 if *stopped.borrow() || stopped.has_changed().is_err()
                     || enrollment(&config.enrollment_directory)? != *enrolled
                     || nonce.is_nil() || !grant_expiry_valid(enrolled.expires_at, checked, expires)
+                    || exact.as_ref().is_some_and(|binding| !binding.valid_at(checked))
                     || !capability_allowed(enrolled, capability, device)
                 {
                     reply(&mut stream, &GrantReply::RefusedOrUncertain).await?;
@@ -327,19 +345,19 @@ async fn grants(
                 let (outcome, result) = oneshot::channel();
                 let loader = Loader {
                     dir: config.enrollment_directory.clone(), enrolled: enrolled.clone(),
-                    capability, attestor: config.attestor.clone(), attestor_key: config.attestor_key,
+                    capability, exact: exact.clone(), attestor: config.attestor.clone(), attestor_key: config.attestor_key,
                     handle: tokio::runtime::Handle::current(),
                 };
-                queue.try_send(GrantedFileWork {
+                let result = enqueue(&mut stream, &queue, GrantedFileWork {
                     nonce, expires, loader, signer: Key(key.clone()), outcome,
-                }).map_err(|_| refused())?;
+                }, result, exact.as_ref()).await?;
                 // Never infer success or retry if the result is lost. The
                 // existing carrier finishes an admitted operation on shutdown.
                 // The peer might never establish the ANP session. Do not
                 // let an unstarted grant keep the local owner blocked past
                 // its absolute deadline. Dropping the result receiver
                 // triggers the existing uncertain/no-retry carrier path.
-                let wait = Duration::from_secs(expires.saturating_sub(checked).saturating_add(2));
+                let wait = Duration::from_secs(expires.saturating_sub(now()?).saturating_add(2));
                 match tokio::time::timeout(wait, result).await {
                     Ok(Ok(Ok(receipt))) => reply(&mut stream, &GrantReply::Completed(receipt)).await?,
                     _ => {
@@ -439,6 +457,43 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    async fn read_grant_reply(stream: &mut UnixStream) -> GrantReply {
+        let n = stream.read_u32().await.unwrap() as usize;
+        assert!(n > 0 && n <= MAX_CONTROL);
+        let mut body = vec![0; n];
+        stream.read_exact(&mut body).await.unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    #[tokio::test]
+    async fn confirmed_queue_acknowledges_exact_grant_before_result() {
+        let (mut client, mut server) = UnixStream::pair().unwrap();
+        let (queue, mut pending) = mpsc::channel(1);
+        let exact = GrantBinding { nonce: Uuid::new_v4(), expires: 130,
+            capability: Capability::FilesRead, dispatch_digest: [1; 32] };
+        let (outcome, result) = oneshot::channel();
+        let work = GrantedFileWork { nonce: exact.nonce, expires: exact.expires,
+            loader: (), signer: (), outcome };
+        let result = enqueue(&mut server, &queue, work, result, Some(&exact)).await.unwrap();
+        assert!(matches!(read_grant_reply(&mut client).await,
+            GrantReply::Queued(binding) if binding == exact));
+        let work = pending.try_recv().unwrap();
+        assert_eq!(work.nonce, exact.nonce);
+        assert!(!work.outcome.is_closed());
+        let (outcome, second) = oneshot::channel();
+        queue.try_send(GrantedFileWork { nonce: Uuid::new_v4(), expires: 130,
+            loader: (), signer: (), outcome }).ok().unwrap();
+        let (outcome, third) = oneshot::channel();
+        let (mut other, mut full) = UnixStream::pair().unwrap();
+        assert!(enqueue(&mut full, &queue, GrantedFileWork {
+            nonce: exact.nonce, expires: exact.expires, loader: (), signer: (), outcome
+        }, third, Some(&exact)).await.is_err());
+        assert!(matches!(read_grant_reply(&mut other).await, GrantReply::RefusedOrUncertain));
+        drop(second);
+        drop(result);
+        assert!(work.outcome.is_closed());
+    }
+
     #[test]
     fn grant_expiry_accepts_perpetual_enrollment_but_never_extends_a_lease() {
         assert!(grant_expiry_valid(None, 100, 130));
