@@ -6,7 +6,7 @@
   "pending": [
     {
       "id": "T4-DESTINATION-PERPETUAL-ENROLLMENT",
-      "status": "pending",
+      "status": "focused_passed",
       "work": "Verify permanent enrollment remains connected and accepts only exact short grants; finite enrollment caps grants at its own expiry. Qualify actual independent owner, attestor and cross-host operation separately.",
       "command": [
         "cargo",
@@ -22,7 +22,7 @@
       ],
       "environment": "srv22075 existing Cargo cache and registry config",
       "source_revision": "a0945ac3e6f79daf219a38cc5eb4e42a8ffee74a",
-      "evidence": "focused test running; live cross-host operation not verified"
+      "evidence": "srv22075 /data/arcum-lab/terminal-runtime-check.L3cZAHhp/destination-perpetual-grant-test.exit = 0; log: 1 actual test passed, 0 failed, 0 ignored, 24 filtered out. Ran in priority-latest worktree with the exact patched destination source file; published revision full build and live cross-host authority/closure remain unverified."
     },
     {
       "id": "T4-CONSOLE-ROUTE-REVOCATION-ON-OPEN",
