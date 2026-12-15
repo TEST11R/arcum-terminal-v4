@@ -62,7 +62,7 @@
     "unsupported_profiles_gated": true
   },
   "native_lifecycle": {
-    "engine_revision": "c79369139058319d808599322df94fa7bd1aa439",
+    "engine_revision": "8cf908cdb58191fc8eaae2d98c18da84b4f1ba90",
     "engine_owned": true,
     "critical_default": "SEALED",
     "critical_immediate_verified_reseal": true,

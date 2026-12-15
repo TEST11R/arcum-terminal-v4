@@ -5,6 +5,7 @@ version = 4
 [[package]]
 name = "amf-contracts"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/arcum-amf?rev=11e70ad36e7e586ab9de1e8e9dd64447a3575960#11e70ad36e7e586ab9de1e8e9dd64447a3575960"
 dependencies = [
  "sha2 0.10.9",
 ]
@@ -12,6 +13,7 @@ dependencies = [
 [[package]]
 name = "amf-core"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/arcum-amf?rev=11e70ad36e7e586ab9de1e8e9dd64447a3575960#11e70ad36e7e586ab9de1e8e9dd64447a3575960"
 dependencies = [
  "amf-contracts",
  "amf-guard",
@@ -27,6 +29,7 @@ dependencies = [
 [[package]]
 name = "amf-guard"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/arcum-amf?rev=11e70ad36e7e586ab9de1e8e9dd64447a3575960#11e70ad36e7e586ab9de1e8e9dd64447a3575960"
 dependencies = [
  "amf-contracts",
  "amf-storage",
@@ -35,14 +38,16 @@ dependencies = [
 [[package]]
 name = "amf-storage"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/arcum-amf?rev=11e70ad36e7e586ab9de1e8e9dd64447a3575960#11e70ad36e7e586ab9de1e8e9dd64447a3575960"
 dependencies = [
  "getrandom 0.2.17",
- "libssdb",
+ "libssdb 0.1.0 (git+https://github.com/TEST11R/arcum-amf?rev=11e70ad36e7e586ab9de1e8e9dd64447a3575960)",
 ]
 
 [[package]]
 name = "anp-core"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/arcum-protocol-build?rev=6f2b655b0bff0efe4d2a24af19ab16c7ff384a91#6f2b655b0bff0efe4d2a24af19ab16c7ff384a91"
 dependencies = [
  "aws-lc-rs",
  "serde_json",
@@ -53,6 +58,7 @@ dependencies = [
 [[package]]
 name = "anp-keys-aws-lc"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/arcum-protocol-build?rev=6f2b655b0bff0efe4d2a24af19ab16c7ff384a91#6f2b655b0bff0efe4d2a24af19ab16c7ff384a91"
 dependencies = [
  "anp-core",
  "argon2",
@@ -66,6 +72,7 @@ dependencies = [
 [[package]]
 name = "anp-transport-quic"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/arcum-protocol-build?rev=6f2b655b0bff0efe4d2a24af19ab16c7ff384a91#6f2b655b0bff0efe4d2a24af19ab16c7ff384a91"
 dependencies = [
  "anp-core",
  "anp-keys-aws-lc",
@@ -86,7 +93,7 @@ dependencies = [
  "ed25519-dalek 2.2.0",
  "hex",
  "libc",
- "libssdb",
+ "libssdb 0.1.0 (git+https://github.com/TEST11R/ssdb-grid?rev=8cf908cdb58191fc8eaae2d98c18da84b4f1ba90)",
  "mh-anp",
  "mh-sdk",
  "serde",
@@ -155,7 +162,7 @@ version = "4.2.3"
 dependencies = [
  "arcum-domain",
  "ed25519-dalek 2.2.0",
- "libssdb",
+ "libssdb 0.1.0 (git+https://github.com/TEST11R/ssdb-grid?rev=8cf908cdb58191fc8eaae2d98c18da84b4f1ba90)",
  "serde",
  "serde_json",
  "thiserror",
@@ -311,9 +318,9 @@ dependencies = [
 
 [[package]]
 name = "block-buffer"
-version = "0.12.1"
+version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
+checksum = "b0f73270c90b44a606fe795a9343b4dcdde2ba004e100a2657480afc6c70dfd7"
 dependencies = [
  "hybrid-array",
 ]
@@ -493,7 +500,7 @@ version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
- "block-buffer 0.12.1",
+ "block-buffer 0.12.2",
  "crypto-common 0.2.2",
 ]
 
@@ -674,14 +681,14 @@ dependencies = [
 
 [[package]]
 name = "getrandom"
-version = "0.4.3"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
+checksum = "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
 dependencies = [
  "cfg-if",
  "js-sys",
  "libc",
- "r-efi 6.0.0",
+ "r-efi 7.2.0",
  "rand_core 0.10.1",
  "wasm-bindgen",
 ]
@@ -928,7 +935,7 @@ version = "0.1.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
 dependencies = [
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "libc",
 ]
 
@@ -952,6 +959,19 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 [[package]]
 name = "libssdb"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/arcum-amf?rev=11e70ad36e7e586ab9de1e8e9dd64447a3575960#11e70ad36e7e586ab9de1e8e9dd64447a3575960"
+dependencies = [
+ "ed25519-dalek 3.0.0",
+ "getrandom 0.3.4",
+ "rustix",
+ "sha2 0.10.9",
+ "zeroize",
+]
+
+[[package]]
+name = "libssdb"
+version = "0.1.0"
+source = "git+https://github.com/TEST11R/ssdb-grid?rev=8cf908cdb58191fc8eaae2d98c18da84b4f1ba90#8cf908cdb58191fc8eaae2d98c18da84b4f1ba90"
 dependencies = [
  "ed25519-dalek 3.0.0",
  "getrandom 0.3.4",
@@ -992,13 +1012,14 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
 name = "memchr"
-version = "2.8.3"
+version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "mh-agent"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/mini-horizon?rev=3fb5ec0e60e94edf2003284c2889fafc0a8bca3d#3fb5ec0e60e94edf2003284c2889fafc0a8bca3d"
 dependencies = [
  "mh-contracts",
 ]
@@ -1006,6 +1027,7 @@ dependencies = [
 [[package]]
 name = "mh-amf"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/mini-horizon?rev=3fb5ec0e60e94edf2003284c2889fafc0a8bca3d#3fb5ec0e60e94edf2003284c2889fafc0a8bca3d"
 dependencies = [
  "amf-contracts",
  "amf-core",
@@ -1016,6 +1038,7 @@ dependencies = [
 [[package]]
 name = "mh-anp"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/mini-horizon?rev=3fb5ec0e60e94edf2003284c2889fafc0a8bca3d#3fb5ec0e60e94edf2003284c2889fafc0a8bca3d"
 dependencies = [
  "anp-core",
  "anp-transport-quic",
@@ -1027,6 +1050,7 @@ dependencies = [
 [[package]]
 name = "mh-central"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/mini-horizon?rev=3fb5ec0e60e94edf2003284c2889fafc0a8bca3d#3fb5ec0e60e94edf2003284c2889fafc0a8bca3d"
 dependencies = [
  "mh-contracts",
  "tokio",
@@ -1035,14 +1059,17 @@ dependencies = [
 [[package]]
 name = "mh-contracts"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/mini-horizon?rev=3fb5ec0e60e94edf2003284c2889fafc0a8bca3d#3fb5ec0e60e94edf2003284c2889fafc0a8bca3d"
 
 [[package]]
 name = "mh-effect"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/mini-horizon?rev=3fb5ec0e60e94edf2003284c2889fafc0a8bca3d#3fb5ec0e60e94edf2003284c2889fafc0a8bca3d"
 
 [[package]]
 name = "mh-host"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/mini-horizon?rev=3fb5ec0e60e94edf2003284c2889fafc0a8bca3d#3fb5ec0e60e94edf2003284c2889fafc0a8bca3d"
 dependencies = [
  "mh-contracts",
 ]
@@ -1050,10 +1077,12 @@ dependencies = [
 [[package]]
 name = "mh-product"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/mini-horizon?rev=3fb5ec0e60e94edf2003284c2889fafc0a8bca3d#3fb5ec0e60e94edf2003284c2889fafc0a8bca3d"
 
 [[package]]
 name = "mh-profile"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/mini-horizon?rev=3fb5ec0e60e94edf2003284c2889fafc0a8bca3d#3fb5ec0e60e94edf2003284c2889fafc0a8bca3d"
 dependencies = [
  "mh-contracts",
 ]
@@ -1061,6 +1090,7 @@ dependencies = [
 [[package]]
 name = "mh-relay"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/mini-horizon?rev=3fb5ec0e60e94edf2003284c2889fafc0a8bca3d#3fb5ec0e60e94edf2003284c2889fafc0a8bca3d"
 dependencies = [
  "mh-contracts",
 ]
@@ -1068,6 +1098,7 @@ dependencies = [
 [[package]]
 name = "mh-sdk"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/mini-horizon?rev=3fb5ec0e60e94edf2003284c2889fafc0a8bca3d#3fb5ec0e60e94edf2003284c2889fafc0a8bca3d"
 dependencies = [
  "amf-contracts",
  "amf-core",
@@ -1093,6 +1124,7 @@ dependencies = [
 [[package]]
 name = "mh-session"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/mini-horizon?rev=3fb5ec0e60e94edf2003284c2889fafc0a8bca3d#3fb5ec0e60e94edf2003284c2889fafc0a8bca3d"
 dependencies = [
  "mh-contracts",
 ]
@@ -1100,6 +1132,7 @@ dependencies = [
 [[package]]
 name = "mh-ssdb"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/mini-horizon?rev=3fb5ec0e60e94edf2003284c2889fafc0a8bca3d#3fb5ec0e60e94edf2003284c2889fafc0a8bca3d"
 dependencies = [
  "amf-storage",
  "mh-contracts",
@@ -1110,6 +1143,7 @@ dependencies = [
 [[package]]
 name = "mh-workload"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/mini-horizon?rev=3fb5ec0e60e94edf2003284c2889fafc0a8bca3d#3fb5ec0e60e94edf2003284c2889fafc0a8bca3d"
 dependencies = [
  "mh-contracts",
 ]
@@ -1117,6 +1151,7 @@ dependencies = [
 [[package]]
 name = "mh-zero"
 version = "0.1.0"
+source = "git+https://github.com/TEST11R/mini-horizon?rev=3fb5ec0e60e94edf2003284c2889fafc0a8bca3d#3fb5ec0e60e94edf2003284c2889fafc0a8bca3d"
 dependencies = [
  "mh-contracts",
 ]
@@ -1260,7 +1295,7 @@ checksum = "0e750cca55fe4f0439a15d0bb529da9651e79993e8e72c61a899a36d462befbe"
 dependencies = [
  "aws-lc-rs",
  "bytes",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "lru-slab",
  "rand 0.10.5",
  "rand_pcg",
@@ -1306,9 +1341,9 @@ checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
 
 [[package]]
 name = "r-efi"
-version = "6.0.0"
+version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rand"
@@ -1328,7 +1363,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
 dependencies = [
  "chacha20",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "rand_core 0.10.1",
 ]
 
@@ -1711,22 +1746,22 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.18"
+version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4288b5bcbc7920c07a1149a35cf9590a2aa808e0bc1eafaade0b80947865fbc4"
+checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
 dependencies = [
  "thiserror-impl",
 ]
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.18"
+version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ebc4ee7f67670e9b64d05fa4253e753e016c6c95ff35b89b7941d6b856dec1d5"
+checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1934,7 +1969,7 @@ version = "1.29.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
 dependencies = [
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "js-sys",
  "serde_core",
  "wasm-bindgen",

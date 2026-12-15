@@ -11,7 +11,7 @@ name = "arcum-connector"
 path = "src/main.rs"
 
 [dependencies]
-mh-sdk = { path = "../../../crates/mh-sdk", optional = true }
+mh-sdk = { git = "https://github.com/TEST11R/mini-horizon", rev = "3fb5ec0e60e94edf2003284c2889fafc0a8bca3d", optional = true }
 tokio = { workspace = true, optional = true, features = ["io-util", "sync", "time"] }
 serde = { workspace = true }
 ed25519-dalek = { workspace = true }
@@ -41,7 +41,7 @@ path = "tests/native_file_fast_browser_flow.rs"
 required-features = ["live"]
 
 [dev-dependencies]
-mh-anp = { path = "../../../crates/mh-anp" }
+mh-anp = { git = "https://github.com/TEST11R/mini-horizon", rev = "3fb5ec0e60e94edf2003284c2889fafc0a8bca3d" }
 arcum-control = { path = "../arcum-control" }
 tokio = { workspace = true }
 libssdb = { workspace = true }

@@ -100,14 +100,14 @@ step build-engine run_cargo build --locked --offline --release --manifest-path "
 export ARCUM_SSDB_BIN="$CARGO_TARGET_DIR/release/ssdb"
 [ -x "$ARCUM_SSDB_BIN" ] || exit 2
 if [ "$build_only" = false ]; then
-    step unit run_cargo test --locked --offline --manifest-path "$v4/Cargo.toml" --workspace
+    step unit run_cargo test --locked --offline --manifest-path "$v4/Cargo.toml" --workspace --features arcum-control/horizon-lab,arcum-connector/horizon-lab
     step mapper run_cargo test --locked --offline --manifest-path "$v4/Cargo.toml" -p arcum-store --features live --test mapper_live -- --test-threads=1
     step store run_cargo test --locked --offline --manifest-path "$v4/Cargo.toml" -p arcum-store --features live --test live -- --test-threads=1
     step control run_cargo test --locked --offline --manifest-path "$v4/Cargo.toml" -p arcum-control --features live --test live -- --test-threads=1
     step mcp run_cargo test --locked --offline --manifest-path "$v4/Cargo.toml" -p arcum-control --features live --test mcp_stdio_live -- --test-threads=1
     step connector run_cargo test --locked --offline --manifest-path "$v4/Cargo.toml" -p arcum-connector --features live --test live -- --test-threads=1
 fi
-step build-terminal run_cargo build --locked --offline --release --manifest-path "$v4/Cargo.toml" --workspace --bins
+step build-terminal run_cargo build --locked --offline --release --manifest-path "$v4/Cargo.toml" --workspace --bins --features arcum-control/horizon-lab,arcum-connector/horizon-lab
 for name in ssdb arcum-operations arcum-admin arcum-connector arcum-mcp arcum-schema arcum-enroll; do
     [ -x "$CARGO_TARGET_DIR/release/$name" ] || { echo "missing binary: $name" >&2; exit 2; }
 done
