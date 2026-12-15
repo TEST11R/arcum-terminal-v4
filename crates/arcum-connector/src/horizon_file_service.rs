@@ -1,0 +1,412 @@
+//! Persistent destination executable for the existing Horizon file carrier.
+//! The private control socket accepts one exact nonce from a locally pinned
+//! authority owner. It is not an authorization API: each operation still
+//! requires a fresh independently signed native-claim proof from the existing
+//! file attestor protocol. The enrolled worker key never leaves this process.
+use crate::{
+    file_authority_channel::{FileAttestorPeer, OneShotProofChannel, OneShotWriteProofChannel},
+    horizon_file::{self, FileDevice, GrantedFileWork},
+    read_worker::{AttestedAuthorityLoader, AuthorityLoader, DeviceSigner, LocalAuthority, WorkerError},
+};
+use arcum_domain::{
+    enrollment::ClaimReceipt, execution_authority::Capability,
+    read_wire::Receipt, typed_read::ReadDispatch,
+};
+use ed25519_dalek::SigningKey;
+use mh_sdk::worker::workflow::application::configured_application_server;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, Read},
+    net::SocketAddr,
+    os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{UnixListener, UnixStream},
+    sync::{mpsc, oneshot, watch},
+};
+use uuid::Uuid;
+
+const MAX_CONTROL: usize = 8192;
+const CONTROL_IO: Duration = Duration::from_secs(5);
+
+fn refused() -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, "destination provisioning refused")
+}
+fn uid() -> u32 { unsafe { libc::geteuid() } }
+fn now() -> io::Result<u64> {
+    SystemTime::now().duration_since(UNIX_EPOCH)
+        .map(|v| v.as_secs()).map_err(|_| refused())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Enrollment {
+    origin: String,
+    ship: Uuid,
+    resource: Uuid,
+    receipt: ClaimReceipt,
+    expires_at: Option<u64>,
+}
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Peer {
+    socket: PathBuf,
+    uid: u32,
+    pid: u32,
+}
+impl Peer {
+    fn valid(&self) -> io::Result<()> {
+        if self.uid == 0 || self.uid == u32::MAX || self.pid == 0
+            || i32::try_from(self.pid).is_err() || !self.socket.is_absolute()
+        {
+            return Err(refused());
+        }
+        Ok(())
+    }
+    fn matches(&self, stream: &UnixStream) -> bool {
+        stream.peer_cred().is_ok_and(|p|
+            p.uid() == self.uid && p.pid().and_then(|pid| u32::try_from(pid).ok()) == Some(self.pid))
+    }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    enrollment_directory: PathBuf,
+    journal: PathBuf,
+    file_root: Option<PathBuf>,
+    write_root: Option<PathBuf>,
+    host_identity: [u8; 32],
+    local: SocketAddr,
+    peer: SocketAddr,
+    identity_directory: PathBuf,
+    passphrase_file: PathBuf,
+    local_pin_hex: String,
+    peer_pin_hex: String,
+    grant_socket: PathBuf,
+    authority_uid: u32,
+    authority_pid: u32,
+    attestor: Peer,
+    attestor_key: [u8; 32],
+}
+
+fn canonical_directory(path: &Path, owners: &[u32]) -> io::Result<()> {
+    if !path.is_absolute() || path.canonicalize()? != path { return Err(refused()); }
+    for p in path.ancestors() {
+        let m = fs::symlink_metadata(p)?;
+        if !m.is_dir() || m.mode() & 0o022 != 0 || !owners.contains(&m.uid()) {
+            return Err(refused());
+        }
+    }
+    Ok(())
+}
+fn private_directory(path: &Path) -> io::Result<()> {
+    canonical_directory(path, &[0, uid()])?;
+    let m = fs::metadata(path)?;
+    if m.uid() != uid() || m.mode() & 0o077 != 0 { return Err(refused()); }
+    Ok(())
+}
+fn open_private(path: &Path, max: usize) -> io::Result<File> {
+    canonical_directory(path.parent().ok_or_else(refused)?, &[0, uid()])?;
+    if !path.is_absolute() || path.canonicalize()? != path { return Err(refused()); }
+    let file = OpenOptions::new().read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+    let m = file.metadata()?;
+    if !m.is_file() || m.uid() != uid() || m.mode() & 0o077 != 0
+        || m.nlink() != 1 || m.len() > max as u64 {
+        return Err(refused());
+    }
+    Ok(file)
+}
+fn private_bytes(path: &Path, max: usize) -> io::Result<Vec<u8>> {
+    let mut result = Vec::new();
+    open_private(path, max)?.take(max as u64 + 1).read_to_end(&mut result)?;
+    if result.len() > max { return Err(refused()); }
+    Ok(result)
+}
+fn enrollment(dir: &Path) -> io::Result<Enrollment> {
+    private_directory(dir)?;
+    let value: Enrollment = serde_json::from_slice(&private_bytes(&dir.join("enrolled.json"), 4096)?)
+        .map_err(|_| refused())?;
+    if value.ship.is_nil() || value.resource.is_nil() || value.receipt.connector.is_nil()
+        || value.receipt.generation_id.is_nil() || value.receipt.generation == 0
+        || value.receipt.public_key == [0; 32] || !value.receipt.ceiling.valid()
+        || value.expires_at.is_none_or(|e| now().is_err() || now().is_ok_and(|t| t >= e))
+    {
+        return Err(refused());
+    }
+    Ok(value)
+}
+fn endpoint_pin(value: &str) -> io::Result<[u8; 48]> {
+    if value.len() != 96 { return Err(refused()); }
+    let bytes: [u8; 48] = hex::decode(value).map_err(|_| refused())?
+        .try_into().map_err(|_| refused())?;
+    if bytes == [0; 48] { return Err(refused()); }
+    Ok(bytes)
+}
+fn overlaps(left: &Path, right: &Path) -> bool {
+    left.starts_with(right) || right.starts_with(left)
+}
+fn capability_allowed(e: &Enrollment, capability: Capability, device: &FileDevice) -> bool {
+    e.receipt.ceiling.capabilities.contains(&capability) && match capability {
+        Capability::FilesRead => device.file_root.is_some(),
+        Capability::FilesWrite => !e.receipt.ceiling.read_only && device.write_root.is_some(),
+        _ => false,
+    }
+}
+
+struct Key(Arc<SigningKey>);
+impl DeviceSigner for Key {
+    fn sign(&mut self, bytes: &[u8]) -> Result<[u8; 64], WorkerError> {
+        Ok(arcum_domain::sign_connector(self.0.as_ref(), bytes))
+    }
+}
+
+/// Only the configured independent proof endpoint can supply live authority.
+/// The grant request is a scheduling envelope, not a signed permission.
+struct Loader {
+    dir: PathBuf,
+    enrolled: Enrollment,
+    capability: Capability,
+    attestor: Peer,
+    attestor_key: [u8; 32],
+    handle: tokio::runtime::Handle,
+}
+impl AuthorityLoader for Loader {
+    fn load(&mut self, dispatch: &ReadDispatch, lease: &[u8; 64], signed: &[u8; 64])
+        -> Result<LocalAuthority, WorkerError>
+    {
+        let current = enrollment(&self.dir).map_err(|_| WorkerError::Authority)?;
+        if current != self.enrolled || dispatch.lease.binding.capability != self.capability {
+            return Err(WorkerError::Authority);
+        }
+        let path = &self.attestor.socket;
+        canonical_directory(path.parent().ok_or(WorkerError::Authority)?,
+            &[0, uid(), self.attestor.uid]).map_err(|_| WorkerError::Authority)?;
+        let info = fs::symlink_metadata(path).map_err(|_| WorkerError::Authority)?;
+        if !info.file_type().is_socket() || info.uid() != self.attestor.uid || info.mode() & 0o007 != 0 {
+            return Err(WorkerError::Authority);
+        }
+        // read_worker invokes this loader in its existing blocking task.
+        // Bound the local connect before handing it to the existing proof wire.
+        let stream = self.handle.block_on(async {
+            tokio::time::timeout(CONTROL_IO, UnixStream::connect(path)).await
+                .map_err(|_| WorkerError::Wire)?.map_err(|_| WorkerError::Wire)
+        })?;
+        if !self.attestor.matches(&stream) { return Err(WorkerError::Authority); }
+        let stream = stream.into_std().map_err(|_| WorkerError::Wire)?;
+        let expected = FileAttestorPeer::new(self.attestor.uid, self.attestor.pid)?;
+        let device_key = current.receipt.public_key;
+        let result = match self.capability {
+            Capability::FilesRead => AttestedAuthorityLoader::new(
+                OneShotProofChannel::from_unix_peer(stream, &expected, CONTROL_IO)?,
+                self.attestor_key, device_key,
+            )?.load(dispatch, lease, signed),
+            Capability::FilesWrite => AttestedAuthorityLoader::new(
+                OneShotWriteProofChannel::from_unix_peer(stream, &expected, CONTROL_IO)?,
+                self.attestor_key, device_key,
+            )?.load(dispatch, lease, signed),
+            _ => Err(WorkerError::Authority),
+        }?;
+        if enrollment(&self.dir).map_err(|_| WorkerError::Authority)? != self.enrolled {
+            return Err(WorkerError::Authority);
+        }
+        Ok(result)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub enum GrantRequest {
+    Run { nonce: Uuid, expires: u64, capability: Capability },
+    Stop,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub enum GrantReply {
+    /// Device operation receipt, NOT independent supervisor closure.
+    Completed(Receipt),
+    RefusedOrUncertain,
+    Stopped,
+}
+async fn read_request(stream: &mut UnixStream) -> io::Result<GrantRequest> {
+    tokio::time::timeout(CONTROL_IO, async {
+        let length = stream.read_u32().await? as usize;
+        if length == 0 || length > MAX_CONTROL { return Err(refused()); }
+        let mut bytes = vec![0; length];
+        stream.read_exact(&mut bytes).await?;
+        serde_json::from_slice(&bytes).map_err(|_| refused())
+    }).await.map_err(|_| refused())?
+}
+async fn reply(stream: &mut UnixStream, value: &GrantReply) -> io::Result<()> {
+    let body = serde_json::to_vec(value).map_err(|_| refused())?;
+    if body.is_empty() || body.len() > MAX_CONTROL { return Err(refused()); }
+    tokio::time::timeout(CONTROL_IO, async {
+        stream.write_u32(body.len() as u32).await?;
+        stream.write_all(&body).await?;
+        stream.shutdown().await
+    }).await.map_err(|_| refused())?
+}
+
+// Clean up only the socket created by this process; never unlink an existing
+// stale or substituted socket during startup.
+struct SocketGuard { path: PathBuf, dev: u64, ino: u64 }
+impl Drop for SocketGuard {
+    fn drop(&mut self) {
+        if fs::symlink_metadata(&self.path).is_ok_and(|m|
+            m.file_type().is_socket() && m.dev() == self.dev && m.ino() == self.ino)
+        {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+fn bind_control(path: &Path) -> io::Result<(UnixListener, SocketGuard)> {
+    let parent = path.parent().ok_or_else(refused)?;
+    canonical_directory(parent, &[0, uid()])?;
+    let info = fs::metadata(parent)?;
+    if info.uid() != uid() || info.mode() & 0o007 != 0 || path.symlink_metadata().is_ok() {
+        return Err(refused());
+    }
+    let listener = UnixListener::bind(path)?;
+    let m = fs::symlink_metadata(path)?;
+    let guard = SocketGuard { path: path.into(), dev: m.dev(), ino: m.ino() };
+    fs::set_permissions(path, fs::Permissions::from_mode(0o660))?;
+    Ok((listener, guard))
+}
+
+async fn grants(
+    listener: UnixListener, owner: Peer, config: &Config, enrolled: &Enrollment,
+    device: &FileDevice, key: Arc<SigningKey>,
+    queue: mpsc::Sender<GrantedFileWork<Loader, Key>>,
+) -> io::Result<()> {
+    loop {
+        let remaining = enrolled.expires_at.ok_or_else(refused)?
+            .checked_sub(now()?).filter(|n| *n > 0).ok_or_else(refused)?;
+        let (mut stream, _) = match tokio::time::timeout(
+            Duration::from_secs(remaining.min(60)), listener.accept(),
+        ).await {
+            Ok(value) => value?,
+            Err(_) => continue,
+        };
+        if !owner.matches(&stream) { continue; }
+        let request = read_request(&mut stream).await?;
+        match request {
+            GrantRequest::Stop => {
+                reply(&mut stream, &GrantReply::Stopped).await?;
+                return Ok(());
+            }
+            GrantRequest::Run { nonce, expires, capability } => {
+                let checked = now()?;
+                if enrollment(&config.enrollment_directory)? != *enrolled
+                    || nonce.is_nil() || expires <= checked || expires > checked.saturating_add(30)
+                    || enrolled.expires_at.is_none_or(|e| expires > e)
+                    || !capability_allowed(enrolled, capability, device)
+                {
+                    reply(&mut stream, &GrantReply::RefusedOrUncertain).await?;
+                    return Err(refused());
+                }
+                let (outcome, result) = oneshot::channel();
+                let loader = Loader {
+                    dir: config.enrollment_directory.clone(), enrolled: enrolled.clone(),
+                    capability, attestor: config.attestor.clone(), attestor_key: config.attestor_key,
+                    handle: tokio::runtime::Handle::current(),
+                };
+                queue.try_send(GrantedFileWork {
+                    nonce, expires, loader, signer: Key(key.clone()), outcome,
+                }).map_err(|_| refused())?;
+                // Never infer success or retry if the result is lost. The
+                // existing carrier finishes an admitted operation on shutdown.
+                match result.await {
+                    Ok(Ok(receipt)) => reply(&mut stream, &GrantReply::Completed(receipt)).await?,
+                    _ => {
+                        reply(&mut stream, &GrantReply::RefusedOrUncertain).await?;
+                        return Err(refused());
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Run the actual configured application listener and its private local
+/// authority queue in one non-root destination process.
+pub async fn serve(path: &Path) -> io::Result<()> {
+    if uid() == 0 { return Err(refused()); }
+    let config: Config = serde_json::from_slice(&private_bytes(path, 65536)?)
+        .map_err(|_| refused())?;
+    let enrolled = enrollment(&config.enrollment_directory)?;
+    private_directory(&config.identity_directory)?;
+    private_directory(&config.journal)?;
+    let owner = Peer { socket: config.grant_socket.clone(), uid: config.authority_uid, pid: config.authority_pid };
+    owner.valid()?;
+    config.attestor.valid()?;
+    if config.host_identity == [0; 32] || config.attestor_key == [0; 32]
+        || config.attestor_key == enrolled.receipt.public_key
+        || config.grant_socket == config.attestor.socket
+        || config.file_root.is_none() && config.write_root.is_none()
+    { return Err(refused()); }
+    let grant_dir = config.grant_socket.parent().ok_or_else(refused)?;
+    let attestor_dir = config.attestor.socket.parent().ok_or_else(refused)?;
+    for root in config.file_root.iter().chain(config.write_root.iter()) {
+        if !root.is_absolute() || root.canonicalize()? != *root || !root.is_dir()
+            || [path, config.enrollment_directory.as_path(), config.identity_directory.as_path(),
+                config.passphrase_file.as_path(), config.journal.as_path(), grant_dir, attestor_dir]
+                .iter().any(|protected| overlaps(root, protected))
+        { return Err(refused()); }
+    }
+    let raw: [u8; 32] = private_bytes(&config.enrollment_directory.join("device.key"), 32)?
+        .try_into().map_err(|_| refused())?;
+    let key = Arc::new(SigningKey::from_bytes(&raw));
+    if key.verifying_key().to_bytes() != enrolled.receipt.public_key { return Err(refused()); }
+    let device = FileDevice {
+        ship: enrolled.ship, resource: enrolled.resource, connector: enrolled.receipt.connector,
+        generation: enrolled.receipt.generation, host_identity: config.host_identity,
+        public_key: enrolled.receipt.public_key, journal: config.journal.clone(),
+        file_root: config.file_root.clone(), write_root: config.write_root.clone(),
+    };
+    if device.file_root.is_some() && !capability_allowed(&enrolled, Capability::FilesRead, &device)
+        || device.write_root.is_some() && !capability_allowed(&enrolled, Capability::FilesWrite, &device)
+    { return Err(refused()); }
+    let (control, _socket_guard) = bind_control(&config.grant_socket)?;
+    let server = configured_application_server(
+        config.local, config.peer, &config.identity_directory, open_private(&config.passphrase_file, 4096)?,
+        endpoint_pin(&config.local_pin_hex)?, endpoint_pin(&config.peer_pin_hex)?,
+    ).map_err(|_| refused())?;
+    let (tx, rx) = horizon_file::grant_queue();
+    let (stop, stopped) = watch::channel(false);
+    let carrier = horizon_file::serve_until_stopped(&server, device.clone(), rx, stopped);
+    let owner_loop = grants(control, owner, &config, &enrolled, &device, key, tx);
+    tokio::pin!(carrier);
+    tokio::pin!(owner_loop);
+    tokio::select! {
+        result = &mut carrier => result.map(|_| ()).map_err(|_| refused()),
+        result = &mut owner_loop => {
+            let _ = stop.send(true);
+            let drained = carrier.await.map(|_| ()).map_err(|_| refused());
+            result.and(drained)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn protected_paths_cannot_be_exported() {
+        assert!(overlaps(Path::new("/data"), Path::new("/data/device/key")));
+        assert!(overlaps(Path::new("/data/device/key"), Path::new("/data/device")));
+        assert!(!overlaps(Path::new("/data/files"), Path::new("/data/device")));
+    }
+    #[test]
+    fn grant_control_accepts_only_bounded_typed_requests() {
+        let grant = GrantRequest::Run {
+            nonce: Uuid::new_v4(), expires: 10, capability: Capability::FilesRead,
+        };
+        assert!(serde_json::from_slice::<GrantRequest>(&serde_json::to_vec(&grant).unwrap()).is_ok());
+        assert!(serde_json::from_str::<GrantRequest>(r#"{"Run":{"nonce":"00000000-0000-0000-0000-000000000001","expires":10,"capability":"FilesRead","root":"/"}}"#).is_err());
+    }
+}

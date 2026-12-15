@@ -633,3 +633,6 @@ pub mod terminal_stream;
 
 #[cfg(feature = "horizon-lab")]
 pub mod horizon_file;
+
+#[cfg(all(feature = "horizon-lab", target_os = "linux"))]
+pub mod horizon_file_service;

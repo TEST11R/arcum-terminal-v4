@@ -5,6 +5,23 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-HORIZON-FILE-DESTINATION-EXECUTABLE",
+      "work": "Compile the Horizon-enabled destination command, validate existing enrollment and root separation, exercise peer UID/PID and scope refusal, real independent attestor, grant submission, repeated native exchanges and controlled shutdown. Independent closure and cross-host orchestration remain separate.",
+      "status": "pending",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-connector",
+        "--features",
+        "horizon-lab",
+        "horizon_file_service"
+      ],
+      "environment": "approved pinned dependency graph; dedicated non-root enrolled destination and independent local authority/attestor",
+      "source_revision": "parent 00ea95a plus persistent destination command"
+    },
+    {
       "id": "T4-SIGNED-RUNTIME-LAUNCH",
       "work": "Verify protected sidecar propagation through signed foreground and managed service; refuse missing/mismatched required providers, local sessions and unsafe sidecars; then run qualified signed release with independent supervisor.",
       "status": "pending",

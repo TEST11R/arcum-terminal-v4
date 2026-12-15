@@ -30,6 +30,25 @@ fn main() -> ExitCode {
 fn run() -> Result<(), String> {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
+        Some("horizon-files") => {
+            let config = args.next().ok_or("horizon-files requires protected CONFIG")?;
+            if args.next().is_some() {
+                return Err("horizon-files requires exactly one CONFIG".into());
+            }
+            #[cfg(all(feature = "horizon-lab", target_os = "linux"))]
+            {
+                let runtime = tokio::runtime::Builder::new_multi_thread()
+                    .enable_all().build().map_err(|_| "destination runtime unavailable")?;
+                runtime.block_on(arcum_connector::horizon_file_service::serve(
+                    std::path::Path::new(&config),
+                )).map_err(|_| "Horizon destination service refused or uncertain".into())
+            }
+            #[cfg(not(all(feature = "horizon-lab", target_os = "linux")))]
+            {
+                let _ = config;
+                Err("horizon-files requires a Horizon-enabled Linux binary".into())
+            }
+        }
         Some("enroll") => enroll(args),
         Some("enroll-stdin") => {
             let token = read_enrollment_ticket(io::stdin().lock())?;

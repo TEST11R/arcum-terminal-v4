@@ -1030,5 +1030,12 @@
     ],
     "requires": "external Auth, matching required_runtimes, protected sidecar and enrolled runtime",
     "production_qualified": false
+  },
+  "horizon_file_destination_executable": {
+    "command": "arcum-connector horizon-files CONFIG",
+    "requires": "existing enrollment, sealed ANP identity, exact local authority owner and independent proof attestor",
+    "local_grant_api": "private pinned Unix control socket",
+    "independent_closure": false,
+    "qualification": "pending"
   }
 }
