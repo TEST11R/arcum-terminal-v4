@@ -49,7 +49,7 @@ def switch(root, state, args):
         binding = state / "release.json"
         active = private_read(binding)
         new = slot(root, args.to_revision)
-        verify_prefix(args.to_bundle, new, args.key, expected_version=args.version,
+        verify_prefix(args.to_bundle, new, args.key, expected_version=args.to_version,
                       expected_source_revision=args.to_revision)
         after = release_binding(new)
         if active not in (before, after):

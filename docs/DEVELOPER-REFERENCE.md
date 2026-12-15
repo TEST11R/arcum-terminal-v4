@@ -620,6 +620,8 @@ The existing File Manager can move a bounded tree between distinct resources usi
 
 ### Signed Bridge single-command user service activation
 
+For offline upgrades and rollbacks, `bridge-install.sh switch` accepts an optional `--to-version` in the same major/minor line as `--version`. The two signed manifests are verified against their respective version and revision pins. The signed compatibility decision, identical engine and schema binaries, and stopped-state checks still apply. See [the installer guide](../installers/ONE-CLICK.md#offline-laboratory-switch-and-rollback).
+
 The explicit `--enable-user-service` option on `bridge-install.sh install` provisions a fresh signed Bridge and requests activation of its dedicated user unit in the same interactive command. It refuses existing unit names and never replaces an existing installation. A failed or uncertain activation preserves state for operator reconciliation. Unexpected listener exit, including status zero, is a supervisor failure; engine shutdown is bounded within the unit stop budget. Existing foreground and prepare-only modes are unchanged. User service manager and external HTTPS remain prerequisites; production and remote execution are not qualified.
 
 

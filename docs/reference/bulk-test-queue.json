@@ -5,6 +5,14 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-SIGNED-PATCH-SWITCH-LIFECYCLE",
+      "work": "Verify stopped native state switches between signed patch releases and back, restarts the intended user unit, and preserves state and the offline backup.",
+      "status": "pending",
+      "command": ["sh", "installers/bridge-install.sh", "switch"],
+      "environment": "isolated Ubuntu with disposable native state, signed format-3 bundle pair and compatible pinned SSDB and schema binaries",
+      "source_revision": "parent d423826839d5f5c34811697cefa9add1696e8f45 plus signed patch switch"
+    },
+    {
       "id": "T4-FILE-READ-WORKER-PIN-20261214",
       "work": "Verify exact enrolled key accepts and wrong or zero worker keys refuse under a live native claim and changed generation.",
       "status": "pending",

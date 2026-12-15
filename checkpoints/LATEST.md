@@ -1,5 +1,12 @@
 # Current continuation — V4-011
 
+Offline signed Bridge switching now verifies an optional destination patch
+version independently of the source version. A disposable format-3 Ed25519
+fixture passed 4.2.3 → 4.2.4, exact retry, rollback, and refusal of an incorrect
+version or a different minor line. The documentation guard passed. The
+fixture used synthetic executables and stopped-state descriptors. Native
+service restart, live state preservation, and deployment remain pending.
+
 The file-read attestor now requires its independently provisioned worker key to match the native claimed job connector key before signing authority evidence. The existing unpinned read-snapshot inspection API remains available; it is not sufficient to provision a worker. Full native and cross-host qualification remains pending.
 
 Staged enrollment now displays the bearer separately from the generated command. The installer prompts with terminal echo disabled when interactive and reads from stdin otherwise; the runner refuses token arguments. These source changes require the matching installer release before use and are not deployed or production-qualified.

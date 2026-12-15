@@ -62,6 +62,7 @@ def main():
         a.add_argument("--revision", required=True)
         if command == "switch":
             a.add_argument("--to-bundle", type=Path, required=True)
+            a.add_argument("--to-version", help="destination version (defaults to --version)")
             a.add_argument("--to-revision", required=True)
             a.add_argument("--pair-signature", type=Path, required=True)
         if command == "install":
@@ -143,7 +144,10 @@ def main():
             state = existing_root(root / "state")
             existing_root(root / "prefix")
             if args.command == "switch":
-                validate_release(args.version, args.to_revision)
+                args.to_version = args.version if args.to_version is None else args.to_version
+                validate_release(args.to_version, args.to_revision)
+                if args.version.split(".")[:2] != args.to_version.split(".")[:2]:
+                    raise ValueError("offline lab switch requires the same major and minor version")
                 switch(root, state, args)
                 return 0
             prefix = existing_root(slot(root, args.revision))

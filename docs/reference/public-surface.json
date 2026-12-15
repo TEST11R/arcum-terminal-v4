@@ -2,6 +2,13 @@
   "name": "arcum-terminal",
   "version": "4.2.3",
   "production": false,
+  "bridge_lab_switch": {
+    "destination_version_flag": "--to-version",
+    "default_destination_version": "--version",
+    "same_major_minor_required": true,
+    "requires_signed_compatibility_and_identical_engine_schema": true,
+    "starts_services": false
+  },
   "staged_file_rollback": {
     "request_fields": [
       "path",

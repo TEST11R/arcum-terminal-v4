@@ -29,13 +29,13 @@ The service command verifies the staged release and state binding before writing
 
 ### Offline laboratory switch and rollback
 
-Stop and disable the current user unit before switching. Keep a consistent offline backup and both signed bundles. Only same-version format 3 builds with the same canonical SSDB and schema binaries are eligible. The trusted release signer must separately approve bidirectional state compatibility. The Ed25519 signature covers ASCII `arcum-lab-reversible-v1` followed by the two lowercase manifest SHA-256 hex digests in ascending order, one field per line with a final LF. Keep signing keys off the installation host.
+Stop and disable the current user unit before switching. Keep a consistent offline backup and both signed bundles. Eligible format 3 builds share the same major and minor version and have identical canonical SSDB and schema binaries. The trusted release signer must separately approve bidirectional state compatibility. The Ed25519 signature covers ASCII `arcum-lab-reversible-v1` followed by the two lowercase manifest SHA-256 hex digests in ascending order, one field per line with a final LF. Keep signing keys off the installation host.
 
 ```sh
-sh installers/bridge-install.sh switch OLD_BUNDLE ROOT TRUSTED_PUBLIC_KEY --version 4.2.3 --revision OLD_SHA --to-bundle NEW_BUNDLE --to-revision NEW_SHA --pair-signature PAIR_SIG
+sh installers/bridge-install.sh switch OLD_BUNDLE ROOT TRUSTED_PUBLIC_KEY --version OLD_VERSION --revision OLD_SHA --to-bundle NEW_BUNDLE --to-version NEW_VERSION --to-revision NEW_SHA --pair-signature PAIR_SIG
 ```
 
-Start using run or generate the user unit using service with NEW_BUNDLE and NEW_SHA. Roll back offline with the same compatibility signature and the two bundles and revisions reversed. The switch only replaces the release binding under the supervisor lock. It retains both prefixes and does not migrate or rewind database contents. If publication is interrupted, repeat the exact switch command before starting services. A staged prefix alone never activates a release.
+Omit `--to-version` for two builds of the same version. Start using `run` or generate the user unit using `service` with `NEW_BUNDLE`, `NEW_VERSION`, and `NEW_SHA`. Roll back offline with the same compatibility signature and the source and destination bundles, versions, and revisions reversed. The switch only replaces the release binding under the supervisor lock. It retains both prefixes and does not migrate or rewind database contents. If publication is interrupted, repeat the exact switch command before starting services. A staged prefix alone never activates a release.
 
 ### Native provider concurrency
 

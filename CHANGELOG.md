@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify separate source and destination patch versions for an explicitly signed offline Bridge switch or rollback.
+
 - Bind file-read attestation to the claimed enrolled worker key.
 
 - Stage private stdin enrollment and separate command/token display; coordinated installer release remains pending.
