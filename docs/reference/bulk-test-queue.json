@@ -5,6 +5,22 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-FRESH-BRIDGE-RUNTIME-INSTALL",
+      "status": "pending",
+      "work": "Verify signed fresh external-Auth Bridge install accepts protected sidecar, persists matching required_runtimes, publishes user unit with sidecar path, refuses local-session or mismatched inputs, and starts actual qualified providers.",
+      "command": [
+        "python3",
+        "-m",
+        "py_compile",
+        "installers/bridge-install.py",
+        "installers/native_bridge.py",
+        "installers/native_lab.py"
+      ],
+      "environment": "srv22075 protected temporary laboratory, no production state touched",
+      "source_revision": "6924a8ac752c3e51bf551d57cbd65dc095c95b66",
+      "evidence": "private sidecar and external-Auth shape smoke passed; signed full installation and actual service activation pending"
+    },
+    {
       "id": "T4-FILE-ROUTE-REVOCATION-ON-OPEN",
       "status": "pending",
       "work": "Compile mounted Horizon File Manager route with retained native registry; verify connector revocation after Bridge startup refuses a new open. Qualify live cross-host grant and independent closure separately.",
