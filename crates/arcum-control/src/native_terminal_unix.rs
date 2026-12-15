@@ -33,6 +33,7 @@ pub struct TerminalRoute {
 pub struct ScopedUnixTerminalRuntime {
     routes: HashMap<Uuid, TerminalRoute>,
     provider: Arc<dyn TerminalAuthorityProvider>,
+    registry: Option<ShipRuntimeRegistry>,
 }
 impl ScopedUnixTerminalRuntime {
     pub fn new(
@@ -74,6 +75,7 @@ impl ScopedUnixTerminalRuntime {
         Ok(Self {
             routes: map,
             provider,
+            registry: None,
         })
     }
     /// Trusted startup for the existing Console carrier. The enrolled
@@ -85,13 +87,14 @@ impl ScopedUnixTerminalRuntime {
         provider: Arc<dyn TerminalAuthorityProvider>,
     ) -> Result<Self, DeliveryError> {
         use arcum_domain::execution_authority::Capability;
-        let runtime = Self::new(routes, provider)?;
+        let mut runtime = Self::new(routes, provider)?;
         for route in runtime.routes.values() {
             if route.worker_key != route.pin.observation_key {
                 return Err(DeliveryError::Transport);
             }
             route.pin.verify_registry(registry, &[Capability::TerminalOpen])?;
         }
+        runtime.registry = Some(registry.clone());
         Ok(runtime)
     }
 
@@ -106,6 +109,12 @@ impl TerminalRuntime for ScopedUnixTerminalRuntime {
     fn open(&self, r: &InventoryResource) -> Result<TerminalChannel, DeliveryError> {
         let route = self.pin(r).ok_or(DeliveryError::Transport)?;
         let p = &route.pin;
+        // Enrollment is mutable after startup. A route that was valid when
+        // mounted must not authorize a new PTY after connector revocation.
+        if let Some(registry) = &self.registry {
+            use arcum_domain::execution_authority::Capability;
+            p.verify_registry(registry, &[Capability::TerminalOpen])?;
+        }
         let a = self.provider.fresh_terminal(r)?;
         let n = SystemTime::now()
             .duration_since(UNIX_EPOCH)

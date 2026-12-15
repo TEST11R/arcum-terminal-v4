@@ -976,7 +976,8 @@
     "console_route": "native enrolled TerminalOpen and same device key",
     "ordinary_binary_activation": false,
     "remote_console_qualified": false,
-    "qualification": "pending"
+    "qualification": "pending",
+    "console_recheck_on_new_open": "current native enrollment and TerminalOpen capability"
   },
   "bridge_disposable_file_read_probe": {
     "path": "scripts/bridge_file_read_probe.py",

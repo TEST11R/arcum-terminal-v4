@@ -5,6 +5,25 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-CONSOLE-ROUTE-REVOCATION-ON-OPEN",
+      "status": "pending",
+      "work": "Compile scoped Console runtime with native registry retained; verify a connector revoked after mount cannot open a new terminal while active sessions still use per-frame authority checks.",
+      "command": [
+        "cargo",
+        "check",
+        "--locked",
+        "--offline",
+        "-p",
+        "arcum-control",
+        "--features",
+        "horizon-lab",
+        "--lib"
+      ],
+      "environment": "srv22075 pinned Rust 1.89 and existing Cargo cache",
+      "source_revision": "working tree based on f01ab167212f0d92206d119bab6b3ad795c031b0",
+      "evidence": "source change only; compile and live revocation check pending"
+    },
+    {
       "id": "T4-NATIVE-SUPERVISOR-EXECUTABLE",
       "status": "pending",
       "work": "Compile and verify ordinary supervisor executable and exact typed independent owner protocol; provision actual owner, live observation, approved grant delivery and closure.",
