@@ -20,8 +20,8 @@
         "--lib"
       ],
       "environment": "srv22075 pinned Rust 1.89 and existing Cargo cache",
-      "source_revision": "working tree based on f01ab167212f0d92206d119bab6b3ad795c031b0",
-      "evidence": "source change only; compile and live revocation check pending"
+      "source_revision": "d69ea11fc13e4d87af31a09f665a849f1571132d",
+      "evidence": "srv22075 console-revoke-open-check-v2.exit = 0; locked offline arcum-control horizon-lab library check completed in 1m43s. Live revocation and cross-host PTY unverified."
     },
     {
       "id": "T4-NATIVE-SUPERVISOR-EXECUTABLE",
