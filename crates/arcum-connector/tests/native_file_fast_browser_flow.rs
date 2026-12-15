@@ -2128,9 +2128,16 @@ fn exercise_terminal_http(path: &Path, fixture: HttpFixture, visibility: Uuid, g
     });
     let (entered, exchange_entered) = mpsc::channel();
     let (resume_exchange, resume) = mpsc::channel();
+    let registry = RouteRegistry::validate(vec![fixture.route.clone()]).unwrap();
+    let native_registry = ShipRuntimeRegistry::open(
+        &registry, fixture.route.scope, &fixture.connection,
+    ).unwrap();
+    // The exact enrolled device and its current terminal capability must match
+    // before the supervisor-backed carrier is mounted.
     let terminal = Arc::new(PausedTerminalRuntime {
-        runtime: ScopedUnixTerminalRuntime::new([TerminalRoute { pin, worker_key }], provider)
-            .unwrap(),
+        runtime: ScopedUnixTerminalRuntime::new_with_registry(
+            &native_registry, [TerminalRoute { pin, worker_key }], provider,
+        ).unwrap(),
         pause: Mutex::new(Some((entered, resume))),
     });
     let session = path.join("sessions.json");

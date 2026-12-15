@@ -210,19 +210,15 @@ impl LaboratoryFileRoutes {
         registry: &ShipRuntimeRegistry,
     ) -> Result<(), DeliveryError> {
         use arcum_domain::execution_authority::Capability;
-        use arcum_store::ship_authority::runtime_registry::RuntimeRoutePin;
         for provider in self.routes.values() {
             let pin = provider.evidence.pin(&provider.resource)
                 .ok_or(DeliveryError::Transport)?;
-            registry.verify_brought_in_runtime_route(&RuntimeRoutePin {
-                resource: &provider.resource,
-                connector: provider.connector,
-                generation: provider.generation,
-                host_identity: pin.independent_host,
-                enrolled_key: provider.device_key,
-                issuer_key: pin.issuer_key,
-                capabilities: &[Capability::FilesRead, Capability::FilesWrite],
-            })?;
+            if !provider.evidence.matches_worker_pin(
+                &provider.resource, provider.connector, provider.generation, &provider.device_key,
+            ) {
+                return Err(DeliveryError::Transport);
+            }
+            pin.verify_registry(registry, &[Capability::FilesRead, Capability::FilesWrite])?;
         }
         Ok(())
     }

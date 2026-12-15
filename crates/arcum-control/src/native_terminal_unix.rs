@@ -7,7 +7,7 @@ use crate::{
     native_terminal::{TerminalChannel, TerminalRuntime, TerminalTransport},
 };
 use arcum_domain::inventory::InventoryResource;
-use arcum_store::ship_authority::runtime_registry::observation_bytes;
+use arcum_store::ship_authority::runtime_registry::{observation_bytes, ShipRuntimeRegistry};
 use std::{
     collections::HashMap,
     io::{self, Read, Write},
@@ -76,6 +76,25 @@ impl ScopedUnixTerminalRuntime {
             provider,
         })
     }
+    /// Trusted startup for the existing Console carrier. The enrolled
+    /// observation and terminal worker keys must be the same device key.
+    /// A files-only enrollment cannot mount a terminal route.
+    pub fn new_with_registry(
+        registry: &ShipRuntimeRegistry,
+        routes: impl IntoIterator<Item = TerminalRoute>,
+        provider: Arc<dyn TerminalAuthorityProvider>,
+    ) -> Result<Self, DeliveryError> {
+        use arcum_domain::execution_authority::Capability;
+        let runtime = Self::new(routes, provider)?;
+        for route in runtime.routes.values() {
+            if route.worker_key != route.pin.observation_key {
+                return Err(DeliveryError::Transport);
+            }
+            route.pin.verify_registry(registry, &[Capability::TerminalOpen])?;
+        }
+        Ok(runtime)
+    }
+
     fn pin(&self, r: &InventoryResource) -> Option<&TerminalRoute> {
         self.routes.get(&r.id).filter(|p| p.pin.resource == *r)
     }

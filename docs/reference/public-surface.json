@@ -3,10 +3,16 @@
   "version": "4.2.3",
   "production": false,
   "bridge_trusted_startup_review": {
-    "required_runtimes": {"files": false, "console": false},
+    "required_runtimes": {
+      "files": false,
+      "console": false
+    },
     "missing_required_provider_refuses_startup": true,
     "factory_requires_external_arcum_auth_configuration": true,
-    "factory_inputs": ["validated Ship ID", "Ship-scoped SSDB registry"],
+    "factory_inputs": [
+      "validated Ship ID",
+      "Ship-scoped SSDB registry"
+    ],
     "ordinary_startup_constructs_providers": false,
     "provider_presence_proves_reachability": false
   },
@@ -963,5 +969,22 @@
     "source": "independently provisioned worker key",
     "binding": "exact native claimed job connector key",
     "production": false
+  },
+  "bridge_scoped_runtime_composition": {
+    "entrypoint": "serve_native_with_horizon_and_scoped_console",
+    "file_route": "native enrolled FilesRead or FilesWrite",
+    "console_route": "native enrolled TerminalOpen and same device key",
+    "ordinary_binary_activation": false,
+    "remote_console_qualified": false,
+    "qualification": "pending"
+  },
+  "bridge_disposable_file_read_probe": {
+    "path": "scripts/bridge_file_read_probe.py",
+    "requires_disposable_lab_confirmation": true,
+    "fixture": "arcum-cross-host-probe.txt",
+    "verifies_tls_and_checks_connector_generation": true,
+    "sends_one_existing_file_read": true,
+    "independent_closure_evidence_required_separately": true,
+    "production_qualified": false
   }
 }

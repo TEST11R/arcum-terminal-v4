@@ -647,6 +647,44 @@ where
     .await
 }
 
+/// Trusted Console provisioning through the existing exact Unix peer carrier.
+/// No browser field can select a socket, worker, signer or process identity.
+#[cfg(target_os = "linux")]
+pub struct ScopedConsoleProvision {
+    pub routes: Vec<crate::native_terminal_unix::TerminalRoute>,
+    pub authority: Arc<dyn crate::native_terminal_unix::TerminalAuthorityProvider>,
+}
+#[cfg(target_os = "linux")]
+impl ScopedConsoleProvision {
+    fn mount(
+        self,
+        registry: &ShipRuntimeRegistry,
+    ) -> io::Result<Arc<dyn crate::native_terminal::TerminalRuntime>> {
+        let runtime = crate::native_terminal_unix::ScopedUnixTerminalRuntime::new_with_registry(
+            registry, self.routes, self.authority,
+        ).map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Console route not enrolled"))?;
+        Ok(Arc::new(runtime))
+    }
+}
+
+/// Mount both exact, native-enrolled runtime sets through the same existing
+/// external-Auth startup path. The Console carrier remains Unix-local to its
+/// independently provisioned supervisor; this is not a qualified remote PTY.
+#[cfg(all(feature = "horizon-lab", target_os = "linux"))]
+pub async fn serve_native_with_horizon_and_scoped_console<F>(path: &Path, provision: F) -> io::Result<()>
+where
+    F: FnOnce(Uuid, ShipRuntimeRegistry) -> io::Result<(
+            Vec<crate::native_files::horizon::LaboratoryFiles>,
+            Option<ScopedConsoleProvision>,
+        )> + Send + 'static,
+{
+    serve_native_with_horizon_runtimes(path, move |ship, registry| {
+        let (files, console) = provision(ship, registry.clone())?;
+        let console = console.map(|value| value.mount(&registry)).transpose()?;
+        Ok((files, console))
+    }).await
+}
+
 async fn serve_native_inner(path: &Path, runtime_startup: RuntimeStartup) -> io::Result<()> {
     let cfg: Config = read_private(path, 262144)?;
     match &runtime_startup {

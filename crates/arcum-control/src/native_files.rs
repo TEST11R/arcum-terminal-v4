@@ -276,6 +276,27 @@ pub mod unix_runtime {
         pub channel: UnixPeerRoute,
     }
 
+    impl RoutePin {
+        /// Shared startup check for the exact brought-in enrollment. This
+        /// supplies neither a grant nor a fresh operation observation.
+        pub fn verify_registry(
+            &self,
+            registry: &ShipRuntimeRegistry,
+            capabilities: &[arcum_domain::execution_authority::Capability],
+        ) -> Result<(), DeliveryError> {
+            use arcum_store::ship_authority::runtime_registry::RuntimeRoutePin;
+            registry.verify_brought_in_runtime_route(&RuntimeRoutePin {
+                resource: &self.resource,
+                connector: self.connector,
+                generation: self.generation,
+                host_identity: self.independent_host,
+                enrolled_key: self.observation_key,
+                issuer_key: self.issuer_key,
+                capabilities,
+            }).map_err(DeliveryError::Claim)
+        }
+    }
+
     pub struct ScopedUnixFileRuntime {
         routes: HashMap<Uuid, RoutePin>,
         trust: Arc<dyn FileAuthorityProvider>,
@@ -311,6 +332,21 @@ pub mod unix_runtime {
                 return Err(DeliveryError::Transport);
             }
             Ok(Self { routes, trust })
+        }
+
+        /// Mount only routes checked against current native enrollment.
+        /// The deployment must still supply independent per-operation authority.
+        pub fn new_with_registry(
+            registry: &ShipRuntimeRegistry,
+            pins: impl IntoIterator<Item = RoutePin>,
+            trust: Arc<dyn FileAuthorityProvider>,
+        ) -> Result<Self, DeliveryError> {
+            use arcum_domain::execution_authority::Capability;
+            let runtime = Self::new(pins, trust)?;
+            for pin in runtime.routes.values() {
+                pin.verify_registry(registry, &[Capability::FilesRead, Capability::FilesWrite])?;
+            }
+            Ok(runtime)
         }
 
         pub(super) fn pin(&self, r: &InventoryResource) -> Option<&RoutePin> {

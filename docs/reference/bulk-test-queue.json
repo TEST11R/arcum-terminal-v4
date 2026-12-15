@@ -5,6 +5,36 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-SCOPED-CONSOLE-NATIVE-STARTUP",
+      "work": "Compile and run existing disposable terminal browser integration with exact native startup constructor. Refuse missing terminal capability, mismatched observation/worker key and stale enrollment. Qualify independently provisioned remote terminal transport separately.",
+      "status": "pending",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-connector",
+        "--features",
+        "live",
+        "--test",
+        "native_file_fast_browser_flow"
+      ],
+      "environment": "authorized native SSDB lab, separate worker and independently managed supervisor",
+      "source_revision": "parent d069c8c plus shared route check and scoped Console startup"
+    },
+    {
+      "id": "T4-ORDINARY-STARTUP-CROSS-HOST-READ",
+      "work": "Start the independently provisioned Bridge and Horizon on distinct lab hosts. Seed the fixed test file only on the destination, perform one authorized read using the probe, and confirm independent closure and host identities from the lab records.",
+      "status": "pending",
+      "command": [
+        "python3",
+        "scripts/bridge_file_read_probe.py",
+        "--help"
+      ],
+      "environment": "disposable TLS Bridge and separately enrolled destination; the help command prints the required lab-specific arguments and does not run a live read",
+      "source_revision": "c918378 plus the disposable acceptance probe"
+    },
+    {
       "id": "T4-HORIZON-NATIVE-ROUTE-ENROLLMENT",
       "work": "Run native route startup pin validation using actual disposable enrollment and binding; reject wrong generation, device key and host identity, replaced/revoked enrollment, inactive resource and missing eligible policy. Verify scope remains independent of operation grants.",
       "status": "pending",
@@ -75,7 +105,18 @@
       "id": "T4-HORIZON-DIAL-ON-DISPATCH",
       "work": "Verify provider construction while the destination is unavailable, bounded initial dispatch, and subsequent reconnect without replay across the designated hosts.",
       "status": "pending",
-      "command": ["cargo", "test", "--locked", "-p", "arcum-control", "--features", "horizon-lab", "pinned_session_reconnects_without_replaying", "--", "--ignored"],
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "--features",
+        "horizon-lab",
+        "pinned_session_reconnects_without_replaying",
+        "--",
+        "--ignored"
+      ],
       "environment": "isolated laboratory ANP identities, followed by native Bridge composition and cross-host qualification",
       "source_revision": "parent ec6995c plus deferred Horizon file dial"
     },
@@ -83,7 +124,11 @@
       "id": "T4-SIGNED-PATCH-SWITCH-LIFECYCLE",
       "work": "Verify stopped native state switches between signed patch releases and back, restarts the intended user unit, and preserves state and the offline backup.",
       "status": "pending",
-      "command": ["sh", "installers/bridge-install.sh", "switch"],
+      "command": [
+        "sh",
+        "installers/bridge-install.sh",
+        "switch"
+      ],
       "environment": "isolated Ubuntu with disposable native state, signed format-3 bundle pair and compatible pinned SSDB and schema binaries",
       "source_revision": "parent d423826839d5f5c34811697cefa9add1696e8f45 plus signed patch switch"
     },
