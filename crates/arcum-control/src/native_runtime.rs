@@ -60,6 +60,8 @@ struct Config {
     commercial: Option<CommercialConfig>,
     observation_master: Option<Uuid>,
     #[serde(default)]
+    required_runtimes: RequiredRuntimes,
+    #[serde(default)]
     terminal_limits: crate::native_bridge::OperationLimits,
     #[serde(
         default = "crate::native_bridge::default_file_limits",
@@ -67,6 +69,29 @@ struct Config {
     )]
     file_limits: crate::native_bridge::OperationLimits,
 }
+/// Startup requirements express operator policy only; they never create a provider.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct RequiredRuntimes {
+    files: bool,
+    console: bool,
+}
+
+impl RequiredRuntimes {
+    fn validate(&self, has_files: bool, has_console: bool) -> io::Result<()> {
+        let missing = match (self.files && !has_files, self.console && !has_console) {
+            (false, false) => return Ok(()),
+            (true, false) => "File Manager",
+            (false, true) => "Console",
+            (true, true) => "File Manager and Console",
+        };
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("required native Bridge runtime not attached: {missing}"),
+        ))
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CommercialConfig {
@@ -541,6 +566,8 @@ async fn serve_native_inner(
     terminal_runtime: Option<Arc<dyn crate::native_terminal::TerminalRuntime>>,
 ) -> io::Result<()> {
     let cfg: Config = read_private(path, 262144)?;
+    cfg.required_runtimes
+        .validate(file_runtime.is_some(), terminal_runtime.is_some())?;
     if !valid_origin(&cfg.https_origin)
         || !cfg.bind.ip().is_loopback()
         || cfg.bind.port() == 0
@@ -751,6 +778,44 @@ async fn serve_native_inner(
     };
     let listener = tokio::net::TcpListener::bind(cfg.bind).await?;
     axum::serve(listener, app).await
+}
+
+#[cfg(test)]
+mod runtime_requirement_tests {
+    use super::*;
+
+    #[test]
+    fn read_only_startup_does_not_require_providers_by_default() {
+        let required: RequiredRuntimes = serde_json::from_str("{}").unwrap();
+        assert!(required.validate(false, false).is_ok());
+    }
+
+    #[test]
+    fn required_providers_must_each_be_attached() {
+        let required: RequiredRuntimes =
+            serde_json::from_str(r#"{"files":true,"console":true}"#).unwrap();
+        for (files, console, expected) in [
+            (false, false, "File Manager and Console"),
+            (false, true, "File Manager"),
+            (true, false, "Console"),
+        ] {
+            let error = required.validate(files, console).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+            assert_eq!(
+                error.to_string(),
+                format!("required native Bridge runtime not attached: {expected}")
+            );
+        }
+        assert!(required.validate(true, true).is_ok());
+    }
+
+    #[test]
+    fn requiring_files_does_not_enable_or_require_console() {
+        let required: RequiredRuntimes = serde_json::from_str(r#"{"files":true}"#).unwrap();
+        assert!(required.validate(true, false).is_ok());
+        assert!(required.validate(false, true).is_err());
+        assert!(serde_json::from_str::<RequiredRuntimes>(r#"{"file":true}"#).is_err());
+    }
 }
 
 #[cfg(test)]
