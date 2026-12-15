@@ -52,7 +52,7 @@
       "id": "T4-PORTABLE-SOURCE-PINNED-RELEASE",
       "status": "pending",
       "work": "Build exact source-pinned Horizon-enabled release binaries and run focused authority and destination tests. Rebuild engine from same SSDB pin and unchanged engine lock. Qualify signed packaging and actual independent authority on both hosts.",
-      "evidence": "8cf908c engine release build and SHA-256 recheck passed; 9f99fa9 release build started as job_e4bb3b20f836; no signed current bundle or live qualification yet.",
+      "evidence": "Exact 9f99fa9 application and 8cf908c engine release builds passed; lab-only signed bundle staged and verified with all seven binaries equal. Operational authority and deployment pending.",
       "source_revision": "e6b327c4fcac18dba08bdbd0400ffffed2ab1d88"
     },
     {
