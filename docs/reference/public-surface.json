@@ -1052,5 +1052,13 @@
     "engine_source_changed": false
   },
   "supervisor_frame_deadline_seconds": 10,
-  "supervisor_partial_io_refreshes_deadline": false
+  "supervisor_partial_io_refreshes_deadline": false,
+  "supervisor_independent_member_approval": {
+    "provider": "native_supervisor::ArcumAuthMemberApproval",
+    "source": "private nonce-scoped exact typed operation approval",
+    "authentication": "existing pinned Arcum Auth introspection on every policy check",
+    "native_policy": "NativeMemberPolicy",
+    "ordinary_service": false,
+    "qualification": "pending"
+  }
 }

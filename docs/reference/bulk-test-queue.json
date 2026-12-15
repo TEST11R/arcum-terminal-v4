@@ -5,6 +5,12 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-SUPERVISOR-LIVE-ARCUM-AUTH-APPROVAL",
+      "status": "pending",
+      "work": "Compile and test the real independent approval adapter, exact nonce and operation binding, credential revocation and expiry, external Auth plus current native membership. Provision actual authority owner, observer and closure separately.",
+      "source_revision": "640e9ab2a9a51c4567b420239f314d325074a928"
+    },
+    {
       "id": "T4-SUPERVISOR-ABSOLUTE-FRAME-DEADLINE",
       "status": "pending",
       "work": "Check partial socket reads cannot extend the supervisor frame deadline; retain existing whole-session deadline and fail-closed custody.",

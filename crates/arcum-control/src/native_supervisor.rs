@@ -350,6 +350,137 @@ where A: Fn(&Lease, &ReadRequest) -> Result<(ShipContext, u64), DeliveryError>
     }
 }
 
+/// Concrete independent Arcum Auth approval source for the native policy.
+/// The supervisor owns its own introspection service credential and a private
+/// directory of exact, independently approved operations. The Bridge socket
+/// never accepts credentials or an approval path. The owner may revoke an
+/// approval by removing it; every policy check reads it again.
+pub struct ArcumAuthMemberApproval {
+    auth: Arc<crate::arcum_auth_identity::ArcumAuth>,
+    approvals: std::path::PathBuf,
+    ship: uuid::Uuid,
+    runtime: tokio::runtime::Handle,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApprovedMemberOperation {
+    lease: Lease,
+    operation: ReadRequest,
+    expires_at: u64,
+    // Kept only in the independent supervisor's private approval directory.
+    access_token: String,
+}
+
+impl ApprovedMemberOperation {
+    fn matches(&self, lease: &Lease, operation: &ReadRequest, checked: u64) -> bool {
+        self.lease == *lease && operation_matches(lease, operation)
+            && self.operation.canonical_bytes().is_ok_and(|approved|
+                operation.canonical_bytes().is_ok_and(|requested| approved == requested))
+            && lease.issued_at <= checked && checked < lease.expires_at
+            && lease.expires_at <= self.expires_at
+    }
+}
+
+impl ArcumAuthMemberApproval {
+    /// Load only operator-owned, protected configuration. Call from the
+    /// independent supervisor, with an existing Tokio runtime for introspection.
+    /// A valid native grant is still required; an approval is not a grant.
+    pub fn configured(
+        auth_config: &std::path::Path,
+        approvals: std::path::PathBuf,
+        ship: uuid::Uuid,
+        runtime: tokio::runtime::Handle,
+    ) -> io::Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let denied = || io::Error::new(io::ErrorKind::PermissionDenied,
+            "independent member approval configuration refused");
+        let uid = rustix::process::geteuid().as_raw();
+        if uid == 0 || ship.is_nil() || !approvals.is_absolute()
+            || approvals.canonicalize()? != approvals {
+            return Err(denied());
+        }
+        for dir in approvals.ancestors() {
+            let m = std::fs::symlink_metadata(dir)?;
+            if !m.is_dir() || m.mode() & 0o022 != 0
+                || (m.uid() != 0 && m.uid() != uid) {
+                return Err(denied());
+            }
+        }
+        let directory = std::fs::metadata(&approvals)?;
+        if directory.uid() != uid || directory.mode() & 0o077 != 0 {
+            return Err(denied());
+        }
+        let cfg: crate::arcum_auth_identity::Config =
+            crate::native_runtime::read_private(auth_config, 65_536)?;
+        // No browser router is mounted by this authority client.
+        let auth = crate::arcum_auth_identity::ArcumAuth::configured(cfg, ship,
+            String::new())?;
+        Ok(Self { auth, approvals, ship, runtime })
+    }
+
+    fn approval(&self, lease: &Lease) -> Result<ApprovedMemberOperation, DeliveryError> {
+        if lease.nonce.is_nil() || lease.binding.ship != self.ship
+            || lease.binding.actor_kind != Actor::Member {
+            return Err(DeliveryError::Signer);
+        }
+        let path = self.approvals.join(format!("{}.json", lease.nonce));
+        crate::native_runtime::read_private(&path, 65_536)
+            .map_err(|_| DeliveryError::Signer)
+    }
+
+    /// Synchronous supervisor worker entrypoint (outside asynchronous task
+    /// execution). Never authenticate a UUID merely because the Bridge asks
+    /// for it. Re-introspect the independent credential for lease and claim.
+    pub fn authenticate(
+        &self,
+        registry: &ShipRuntimeRegistry,
+        lease: &Lease,
+        operation: &ReadRequest,
+    ) -> Result<(ShipContext, u64), DeliveryError> {
+        let approval = self.approval(lease)?;
+        if !approval.matches(lease, operation, now()?) {
+            return Err(DeliveryError::Signer);
+        }
+        // serve_peer is a blocking protocol. Refuse accidental use on an
+        // async executor instead of panicking or blocking its I/O driver.
+        if tokio::runtime::Handle::try_current().is_ok() {
+            return Err(DeliveryError::Transport);
+        }
+        let account = self.runtime.block_on(self.auth.authenticate(&approval.access_token))
+            .map_err(|_| DeliveryError::Signer)?;
+        let current = self.approval(lease)?;
+        let checked = now()?;
+        let deadline = account.expires().min(current.expires_at);
+        if !current.matches(lease, operation, checked)
+            || current.expires_at != approval.expires_at
+            || current.access_token != approval.access_token
+            || account.user() != lease.binding.actor
+            || checked >= deadline || lease.expires_at > deadline {
+            return Err(DeliveryError::Signer);
+        }
+        let ctx = registry.select_member(account.user())?;
+        Ok((ctx, deadline))
+    }
+
+    /// Compose the existing native policy with real independently introspected
+    /// member identity and exact protected approval. Host observation, signer
+    /// custody, remote grant delivery and independent closure are still
+    /// supplied by the supervisor's actual deployment providers.
+    pub fn policy<'a>(
+        &'a self,
+        registry: &'a ShipRuntimeRegistry,
+        catalog: Catalog<'a>,
+        pin: &'a RoutePin,
+    ) -> NativeMemberPolicy<'a, impl Fn(&Lease, &ReadRequest)
+        -> Result<(ShipContext, u64), DeliveryError> + 'a> {
+        NativeMemberPolicy {
+            registry, catalog, pin,
+            authenticate: move |lease, operation| self.authenticate(registry, lease, operation),
+        }
+    }
+}
+
 /// The service accepts only one separately pinned, local non-root Bridge
 /// process and one configured resource. The caller owns the listener and
 /// the real independent provider. No raw signing or alternate routing API.
