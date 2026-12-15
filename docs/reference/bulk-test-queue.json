@@ -5,6 +5,22 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-STARTUP-SSDB-PIN-CHECK",
+      "work": "Verify startup pin mismatch, expiry, rotation and cross-Ship refusal, then qualify the new constructor against pinned native SSDB in an isolated composition.",
+      "status": "pending",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-store",
+        "--lib",
+        "startup_device_pin_rejects_stale_or_foreign_authority"
+      ],
+      "environment": "pinned Rust checkout; database-free predicate test followed by separate native SSDB qualification",
+      "source_revision": "73ac58a plus startup SSDB pin verification"
+    },
+    {
       "id": "T4-HORIZON-SIGNED-REPLY-PIN-MATCH",
       "work": "Reject mismatched enrolled observation/reply keys, resource revisions and connector generations before constructing the laboratory provider; follow with the existing live regression.",
       "status": "pending",

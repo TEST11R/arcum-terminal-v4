@@ -244,7 +244,7 @@ mod tests {
 pub mod unix_runtime {
     use super::*;
     use crate::native_peer_channel::UnixPeerRoute;
-    use arcum_store::ship_authority::runtime_registry::observation_bytes;
+    use arcum_store::ship_authority::runtime_registry::{observation_bytes, StartupDevicePin};
     use std::{collections::HashMap, num::NonZeroU32, sync::Arc};
 
     pub struct AuthorityMaterial {
@@ -311,6 +311,30 @@ pub mod unix_runtime {
                 return Err(DeliveryError::Transport);
             }
             Ok(Self { routes, trust })
+        }
+
+        /// Use this from trusted Bridge deployment composition to reject
+        /// stale file routes before mounting them. Operation-time checks
+        /// remain mandatory even after startup has accepted every pin.
+        pub fn new_with_registry(
+            registry: &ShipRuntimeRegistry,
+            pins: impl IntoIterator<Item = RoutePin>,
+            trust: Arc<dyn FileAuthorityProvider>,
+        ) -> Result<Self, DeliveryError> {
+            let runtime = Self::new(pins, trust)?;
+            for pin in runtime.routes.values() {
+                registry
+                    .verify_startup_device_pin(&StartupDevicePin {
+                        resource: &pin.resource,
+                        connector: pin.connector,
+                        generation: pin.generation,
+                        host_identity: pin.independent_host,
+                        device_key: pin.observation_key,
+                        issuer_key: pin.issuer_key,
+                    })
+                    .map_err(DeliveryError::Claim)?;
+            }
+            Ok(runtime)
         }
 
         fn pin(&self, r: &InventoryResource) -> Option<&RoutePin> {

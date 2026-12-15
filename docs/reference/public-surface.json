@@ -918,6 +918,8 @@
   "horizon_laboratory_provider": {
     "requires_reply_key_to_match_observation_pin": true,
     "requires_exact_resource_connector_generation_pin": true,
+    "trusted_registry_constructor_checks_startup_enrollment": true,
+    "startup_registry_match_grants_execution": false,
     "feature": "horizon-lab",
     "scope": "explicit composition with operator-pinned application session",
     "configured_at_binary_startup": false,

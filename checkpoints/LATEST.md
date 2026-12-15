@@ -1,5 +1,7 @@
 # Current continuation — V4-011
 
+Trusted embedding can now call the SSDB-backed file route constructor so the current brought-in resource, active connector generation, observed host and issuer/device public pins must agree before mounting. The ordinary launcher still does not call this constructor. Rust and real two-host evidence remain pending.
+
 The Horizon file provider startup review now requires a single matching resource, connector generation and enrolled device key for observation and pre-acknowledgement reply validation. Regression execution and cross-host qualification are pending.
 
 Bridge review source `db7dbf449ee06ed9bbcd46c44f3560f98daf9861` adds an external-Auth-gated provider factory using the already opened Ship registry. The optional startup guard rejects absent required providers. Both changes are source-only: the ordinary launcher still does not construct providers, Rust regressions are pending, and live services were not changed. See `T4-BRIDGE-STARTUP-PROVISIONING-REVIEW` in the existing test queue.

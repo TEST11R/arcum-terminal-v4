@@ -1,5 +1,7 @@
 # Developer reference
 
+The trusted `ScopedUnixFileRuntime::new_with_registry` constructor checks each provisioned file pin against a fenced Ship SSDB snapshot before returning a provider. It rejects stale or foreign resource and connector records, key mismatch and expired authority. This is an additional startup check, not a grant or an alternative to the existing independent observation, dispatch signing and closure checks. The legacy laboratory constructor and ordinary Bridge startup are unchanged.
+
 Horizon file provider startup checks that the resource revision, connector, generation and reply key match the scoped enrolled-device observation pin. A mismatch is rejected before transport; the independent operation closure and cross-host release gates remain unchanged.
 
 On the Bridge review branch, private startup configuration can opt into `"required_runtimes": {"files": true, "console": true}`. Both values default to `false`. A missing required provider stops startup before the listener opens; the flags neither create providers nor authorize operations. Trusted embedding code can call `serve_native_with_arcum_auth_runtimes` with its own provider factory. Startup accepts only external Arcum Auth configuration for this path and passes the validated Ship ID and Ship-scoped SSDB registry to the factory, not account credentials. The ordinary `arcum-operations` entry point still does not provision either provider. Provider presence is not proof of peer reachability or cross-host operation.

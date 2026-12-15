@@ -9,6 +9,7 @@ use arcum_domain::{
     common_authority::{
         AllocationPin, Connection, Connector, ExecutionPolicy, Issuer, Subject, Target, Tool,
     },
+    enrollment::Generation,
     execution_authority::{Capability, CurrentAuthority, Lease, MAX_LEASE_SECONDS},
     inventory::{
         validate_inventory, InventoryResource, RelationRule, ResourceRelation, ResourceType,
@@ -150,6 +151,59 @@ impl RuntimeBinding {
         )
     }
 }
+/// An independently provisioned startup pin, not an execution permit.
+pub struct StartupDevicePin<'a> {
+    pub resource: &'a InventoryResource,
+    pub connector: Uuid,
+    pub generation: u64,
+    pub host_identity: [u8; 32],
+    pub device_key: [u8; 32],
+    pub issuer_key: [u8; 32],
+}
+
+fn startup_device_pin_matches(
+    ship: Uuid,
+    pin: &StartupDevicePin<'_>,
+    resource: &Resource,
+    binding: &RuntimeBinding,
+    enrolled: &Generation,
+    now: u64,
+) -> bool {
+    !pin.resource.id.is_nil()
+        && pin.resource.ship_id == ship
+        && pin.resource.revision != 0
+        && pin.resource.resource_type.id == "server"
+        && pin.resource.resource_type.version != 0
+        && resource.active
+        && resource.origin == Origin::BroughtIn
+        && &resource.record == pin.resource
+        && binding.active
+        && binding.ship == ship
+        && binding.resource == pin.resource.id
+        && binding.resource_revision == pin.resource.revision
+        && !pin.connector.is_nil()
+        && binding.connector == pin.connector
+        && pin.generation != 0
+        && binding.generation == pin.generation
+        && pin.host_identity != [0; 32]
+        && binding.host_identity == pin.host_identity
+        && binding.issuer.ship == ship
+        && !binding.issuer.id.is_nil()
+        && binding.issuer.generation != 0
+        && binding.issuer.active
+        && now < binding.issuer.expires
+        && pin.issuer_key != [0; 32]
+        && binding.issuer.public_key == pin.issuer_key
+        && enrolled.active
+        && enrolled.ship == ship
+        && enrolled.resource == pin.resource.id
+        && enrolled.connector == pin.connector
+        && enrolled.generation == pin.generation
+        && pin.device_key != [0; 32]
+        && enrolled.public_key == pin.device_key
+        && enrolled.expires_at.is_none_or(|end| now < end)
+}
+
 /// Catalog inputs must be obtained through independently qualified platform
 /// custody; this lab adapter does not expose catalog publication to Ships.
 pub struct Catalog<'a> {
@@ -292,6 +346,46 @@ impl ShipRuntimeRegistry {
         }
         Ok(Some(r))
     }
+    /// Check a trusted deployment pin against one Ship authority snapshot.
+    /// Returns neither a grant nor signing material. A later dispatch must
+    /// still perform fresh membership, observation and operation checks.
+    pub fn verify_startup_device_pin(&self, pin: &StartupDevicePin<'_>) -> Result<(), StoreError> {
+        let reader = self.reader();
+        let ship = reader.scope.tenant;
+        if pin.resource.ship_id != ship || pin.resource.id.is_nil() {
+            return Err(StoreError::Denied);
+        }
+        let snap = reader.snapshot(reader.scope)?;
+        let id = pin.resource.id;
+        let (resource, revision, state) = self
+            .rows()
+            .read::<Resource>(
+                &snap,
+                &format!("@resource/{id}"),
+                &format!("@resource/{ship}"),
+                "RESOURCE_V1",
+            )?
+            .ok_or(StoreError::Denied)?;
+        if revision != resource.value.record.revision || state != "ACTIVE" {
+            return Err(StoreError::Denied);
+        }
+        let binding = self.binding(&snap, id)?.ok_or(StoreError::Denied)?;
+        let enrolled = super::enrollment::ShipEnrollmentStore(reader.clone())
+            .active_generation(&snap, id)?
+            .ok_or(StoreError::Denied)?;
+        if !startup_device_pin_matches(
+            ship,
+            pin,
+            &resource.value,
+            &binding.value,
+            &enrolled,
+            resolution_time()?,
+        ) {
+            return Err(StoreError::Denied);
+        }
+        self.rows().recheck(&snap)
+    }
+
     /// Add/rename/disable an existing brought-in identity. No host deletion,
     /// no ownership transfer, no unverified rental creation. Resource type is
     /// immutable in this adapter. New revisions fence old leases.
@@ -1339,6 +1433,87 @@ impl ResolvedRead {
 
 pub type OperationQuery<'a> = ReadQuery<'a>;
 pub type ResolvedOperation = ResolvedRead;
+
+#[cfg(test)]
+#[test]
+fn startup_device_pin_rejects_stale_or_foreign_authority() {
+    let ship = Uuid::new_v4();
+    let server = Uuid::new_v4();
+    let connector = Uuid::new_v4();
+    let resource = Resource {
+        active: true,
+        origin: Origin::BroughtIn,
+        record: InventoryResource {
+            id: server,
+            ship_id: ship,
+            name: "lab".into(),
+            revision: 3,
+            resource_type: ResourceType {
+                id: "server".into(),
+                version: 1,
+            },
+        },
+    };
+    let binding = RuntimeBinding {
+        id: Uuid::new_v4(),
+        ship,
+        resource: server,
+        revision: 1,
+        resource_revision: 3,
+        connector,
+        generation: 4,
+        host_identity: [1; 32],
+        issuer: Issuer {
+            id: Uuid::new_v4(),
+            ship,
+            generation: 1,
+            public_key: [2; 32],
+            active: true,
+            expires: 20,
+        },
+        policies: vec![],
+        active: true,
+    };
+    let enrolled = Generation {
+        id: Uuid::new_v4(),
+        ship,
+        resource: server,
+        connector,
+        public_key: [3; 32],
+        generation: 4,
+        revision: 1,
+        ceiling: arcum_domain::enrollment::Ceiling {
+            read_only: true,
+            capabilities: vec![Capability::FilesRead],
+        },
+        active: true,
+        expires_at: Some(15),
+        install_token: None,
+    };
+    let pin = StartupDevicePin {
+        resource: &resource.record,
+        connector,
+        generation: 4,
+        host_identity: [1; 32],
+        device_key: [3; 32],
+        issuer_key: [2; 32],
+    };
+    assert!(startup_device_pin_matches(ship, &pin, &resource, &binding, &enrolled, 14));
+    assert!(!startup_device_pin_matches(ship, &pin, &resource, &binding, &enrolled, 15));
+    assert!(!startup_device_pin_matches(Uuid::new_v4(), &pin, &resource, &binding, &enrolled, 14));
+    let mut stale = binding.clone();
+    stale.resource_revision = 2;
+    assert!(!startup_device_pin_matches(ship, &pin, &resource, &stale, &enrolled, 14));
+    let mut rotated = enrolled.clone();
+    rotated.generation += 1;
+    assert!(!startup_device_pin_matches(ship, &pin, &resource, &binding, &rotated, 14));
+    rotated = enrolled.clone();
+    rotated.public_key = [4; 32];
+    assert!(!startup_device_pin_matches(ship, &pin, &resource, &binding, &rotated, 14));
+    rotated = enrolled;
+    rotated.active = false;
+    assert!(!startup_device_pin_matches(ship, &pin, &resource, &binding, &rotated, 14));
+}
 
 #[cfg(test)]
 #[test]
