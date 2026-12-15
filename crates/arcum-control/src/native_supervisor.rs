@@ -476,7 +476,7 @@ impl ArcumAuthMemberApproval {
         -> Result<(ShipContext, u64), DeliveryError> + 'a> {
         NativeMemberPolicy {
             registry, catalog, pin,
-            authenticate: move |lease, operation| self.authenticate(registry, lease, operation),
+            authenticate: move |lease: &Lease, operation: &ReadRequest| self.authenticate(registry, lease, operation),
         }
     }
 }
