@@ -9,7 +9,7 @@
       "status": "pending",
       "work": "Compile and test the real independent approval adapter, exact nonce and operation binding, credential revocation and expiry, external Auth plus current native membership. Provision actual authority owner, observer and closure separately. Require separate non-root supervisor and Bridge operating identities; run the regression.",
       "source_revision": "640e9ab2a9a51c4567b420239f314d325074a928",
-      "evidence": "Initial cargo check exit 101: inferred closure lifetime generality; explicit argument types correction committed, recheck required."
+      "evidence": "9f99fa9 compile exit 0 and four supervisor unit tests passed; external Auth and independent operation closure unverified."
     },
     {
       "id": "T4-SUPERVISOR-ABSOLUTE-FRAME-DEADLINE",
@@ -52,7 +52,7 @@
       "id": "T4-PORTABLE-SOURCE-PINNED-RELEASE",
       "status": "pending",
       "work": "Build exact source-pinned Horizon-enabled release binaries and run focused authority and destination tests. Rebuild engine from same SSDB pin and unchanged engine lock. Qualify signed packaging and actual independent authority on both hosts.",
-      "evidence": "e6b327c plus committed dependency pins: 227-package lock, cargo check --locked --offline --tests exit 0; no local path overrides.",
+      "evidence": "8cf908c engine release build and SHA-256 recheck passed; 9f99fa9 release build started as job_e4bb3b20f836; no signed current bundle or live qualification yet.",
       "source_revision": "e6b327c4fcac18dba08bdbd0400ffffed2ab1d88"
     },
     {

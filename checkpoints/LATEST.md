@@ -1,5 +1,7 @@
 # Current continuation — V4-011
 
+Verified on srv22075: SSDB-GRID exact compatibility revision 8cf908cdb58191fc8eaae2d98c18da84b4f1ba90 optimized engine build exit 0 and binary SHA-256 rechecked. Terminal 9f99fa93d8f6a289023095a63b68ec87b30e2d6b locked cargo check exit 0, documentation guard passed, focused supervisor suite 4 passed, 0 failed, 0 ignored. This does not verify real external Auth service provisioning. Latest Horizon-enabled release build started as job_e4bb3b20f836; result not yet observed. The previous exact 640e9ab release remains the last verified six-binary build. The attempted native file and PTY fixture launch was blocked by the SSH-MCP execution policy before execution; no new native live test results, no retry through another route. Signed current bundles and operational deployment remain pending. Existing services were not changed.
+
 Initial independent Auth adapter compile (b7f0452) failed on inferred closure lifetime generality; explicit borrowed parameter types correct the compiler-reported boundary. Recheck final source; do not claim a pass before exit 0.
 
 Independent supervisor operating identity: the pinned Bridge peer and supervisor must have distinct non-root UIDs, as well as exact separate PIDs. This prevents a same-UID Bridge from accessing the supervisor's private credential or signing material. Regression added; final compilation and live process provisioning pending.
