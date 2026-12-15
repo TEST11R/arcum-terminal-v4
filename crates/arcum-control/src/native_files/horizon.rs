@@ -79,8 +79,8 @@ impl LaboratoryFiles {
         })
     }
 
-    /// Connect through one operator-pinned client. Later sessions use the same
-    /// client and never replay an uncertain dispatch after a lost response.
+    /// Configure one operator-pinned client. The first dial happens during
+    /// dispatch, so a destination outage cannot block Bridge construction.
     pub async fn from_pinned_client<P: KeyProvider + Send + Sync + 'static>(
         evidence: Arc<super::unix_runtime::ScopedUnixFileRuntime>,
         resource: InventoryResource,
@@ -98,15 +98,20 @@ impl LaboratoryFiles {
         {
             return Err(DeliveryError::Transport);
         }
-        let session = tokio::time::timeout(Duration::from_secs(10), client.connect())
-            .await
-            .map_err(|_| DeliveryError::Transport)?
-            .map_err(|_| DeliveryError::Transport)?;
-        let mut provider = Self::new(
-            evidence, resource, connector, generation, device_key, session, handle,
-        )?;
-        provider.reconnect = Some(client);
-        Ok(provider)
+        Ok(Self {
+            evidence,
+            resource,
+            connector,
+            generation,
+            device_key,
+            session: Arc::new(Mutex::new(SessionSlot {
+                session: None,
+                opened: Instant::now(),
+                completed: 0,
+            })),
+            reconnect: Some(client),
+            handle,
+        })
     }
 }
 impl FileRuntime for LaboratoryFiles {
@@ -226,13 +231,15 @@ impl Write for Exchange {
                 tokio::time::timeout(Duration::from_secs(remaining), async {
                     let mut session = match previous {
                         Some(session) => session,
-                        None => {
+                        None => tokio::time::timeout(
+                            Duration::from_secs(10),
                             self.reconnect
                                 .as_ref()
                                 .ok_or(ApplicationError::Transport)?
-                                .connect()
-                                .await?
-                        }
+                                .connect(),
+                        )
+                        .await
+                        .map_err(|_| ApplicationError::Transport)??,
                     };
                     if now().map_err(|_| ApplicationError::Denied)? >= expires {
                         return Err(ApplicationError::Denied);

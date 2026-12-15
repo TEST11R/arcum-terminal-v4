@@ -1,4 +1,10 @@
 use super::*;
+use crate::{
+    native_files::unix_runtime::{
+        AuthorityMaterial, FileAuthorityProvider, RoutePin, ScopedUnixFileRuntime,
+    },
+    native_peer_channel::UnixPeerRoute,
+};
 use arcum_domain::{
     execution_authority::{Actor, Binding, Capability, Lease},
     inventory::ResourceType,
@@ -10,7 +16,15 @@ use mh_anp::{
     pinned::{DraftIdentity, TlsCredentials},
     ApplicationClient, ApplicationGrant, ApplicationRoute, ApplicationServer,
 };
-use std::io::Write;
+use std::{io::Write, path::PathBuf};
+
+struct UnavailableAuthority;
+
+impl FileAuthorityProvider for UnavailableAuthority {
+    fn fresh(&self, _: &InventoryResource) -> Result<AuthorityMaterial, DeliveryError> {
+        Err(DeliveryError::Signer)
+    }
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires isolated laboratory ANP identities"]
@@ -49,14 +63,6 @@ async fn pinned_session_reconnects_without_replaying() {
         )
         .unwrap(),
     );
-    let (incoming, initial) = tokio::join!(server.accept(), client.connect());
-    let mut initial_incoming = Some(incoming.unwrap());
-    let slot = Arc::new(Mutex::new(SessionSlot {
-        session: Some(initial.unwrap()),
-        opened: Instant::now(),
-        completed: 0,
-    }));
-    let reconnect: Arc<dyn PinnedReconnect> = client;
     let resource = InventoryResource {
         id: Uuid::new_v4(),
         ship_id: Uuid::new_v4(),
@@ -70,6 +76,36 @@ async fn pinned_session_reconnects_without_replaying() {
     let device = SigningKey::from_bytes(&[42; 32]);
     let connector = Uuid::new_v4();
     let generation = 1;
+    let route = RoutePin {
+        resource: resource.clone(),
+        connector,
+        generation,
+        independent_host: [1; 32],
+        observation_key: [2; 32],
+        issuer_key: [3; 32],
+        dispatch_key: [4; 32],
+        channel: UnixPeerRoute::new(
+            PathBuf::from("/unused-test-socket"),
+            1000,
+            Duration::from_secs(1),
+        )
+        .unwrap(),
+    };
+    let authority = ScopedUnixFileRuntime::new([route], Arc::new(UnavailableAuthority)).unwrap();
+    let provider = LaboratoryFiles::from_pinned_client(
+        Arc::new(authority),
+        resource.clone(),
+        connector,
+        generation,
+        device.verifying_key().to_bytes(),
+        client,
+        tokio::runtime::Handle::current(),
+    )
+    .await
+    .unwrap();
+    let slot = provider.session.clone();
+    let reconnect = provider.reconnect.unwrap();
+    assert!(slot.lock().unwrap().session.is_none());
     for index in 0..5 {
         if index == 4 {
             slot.lock().unwrap().opened = Instant::now() - Duration::from_secs(241);
@@ -170,10 +206,7 @@ async fn pinned_session_reconnects_without_replaying() {
             inbound: None,
         };
         let receive = async {
-            let mut incoming = match initial_incoming.take() {
-                Some(s) => s,
-                None => server.accept().await.unwrap(),
-            };
+            let mut incoming = server.accept().await.unwrap();
             let result = incoming.serve_next(grant).await;
             (result, incoming)
         };

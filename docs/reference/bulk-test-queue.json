@@ -5,6 +5,14 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-HORIZON-DIAL-ON-DISPATCH",
+      "work": "Verify provider construction while the destination is unavailable, bounded initial dispatch, and subsequent reconnect without replay across the designated hosts.",
+      "status": "pending",
+      "command": ["cargo", "test", "--locked", "-p", "arcum-control", "--features", "horizon-lab", "pinned_session_reconnects_without_replaying", "--", "--ignored"],
+      "environment": "isolated laboratory ANP identities, followed by native Bridge composition and cross-host qualification",
+      "source_revision": "parent ec6995c plus deferred Horizon file dial"
+    },
+    {
       "id": "T4-SIGNED-PATCH-SWITCH-LIFECYCLE",
       "work": "Verify stopped native state switches between signed patch releases and back, restarts the intended user unit, and preserves state and the offline backup.",
       "status": "pending",

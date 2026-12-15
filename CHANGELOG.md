@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Defer the pinned laboratory file provider's initial Horizon connection until the first dispatch so an offline worker does not block provider construction.
+
 - Verify separate source and destination patch versions for an explicitly signed offline Bridge switch or rollback.
 
 - Bind file-read attestation to the claimed enrolled worker key.

@@ -1,5 +1,13 @@
 # Current continuation — V4-011
 
+The pinned laboratory Horizon file provider defers its initial dial until
+dispatch. The focused loopback regression ran one test and passed with
+fresh laboratory ANP identities. It exercised construction without a session,
+first dispatch, invalid-receipt refusal, fresh-session recovery, and age-based
+rotation. The isolated Rust 1.89.0 composition used the pinned AMF-vendored
+SSDB client for dependency compatibility. The checked-in dependency pins,
+ordinary Bridge provisioning, and release gates are unchanged.
+
 Offline signed Bridge switching now verifies an optional destination patch
 version independently of the source version. A disposable format-3 Ed25519
 fixture passed 4.2.3 → 4.2.4, exact retry, rollback, and refusal of an incorrect
