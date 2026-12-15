@@ -36,7 +36,12 @@ fn session(store: &Directory, tenant: Option<Uuid>, role: &str, expiry: u64) -> 
 }
 
 fn exchange(connection: &Path, token: &str, methods: Vec<Value>) -> Vec<Value> {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_arcum-mcp"))
+    // A staged, independently verified executable can be exercised under a
+    // restricted lab account without exposing the private Cargo target tree.
+    let staged = std::env::var_os("ARCUM_MCP_TEST_BIN");
+    let executable = staged.as_deref().unwrap_or_else(|| std::ffi::OsStr::new(env!("CARGO_BIN_EXE_arcum-mcp")));
+    assert!(Path::new(executable).is_absolute(), "test executable must be absolute");
+    let mut child = Command::new(executable)
         .env("ARCUM_SSDB_CONNECTION", connection)
         .env("ARCUM_MCP_SESSION_TOKEN", token)
         .stdin(Stdio::piped())
