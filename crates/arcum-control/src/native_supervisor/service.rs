@@ -65,7 +65,7 @@ impl DispatchSigner for Signer {
     fn public_key(&self) -> [u8;32] { self.0.verifying_key().to_bytes() }
     fn sign(&mut self, _: &[u8]) -> Result<[u8;64], DeliveryError> { Err(DeliveryError::Signer) }
     fn sign_lease_for(&mut self, lease: &Lease, operation: &ReadRequest) -> Result<[u8;64], DeliveryError> {
-        if !operation_matches(lease, operation) { return Err(DeliveryError::Signer); }
+        if !operation_shape_valid(lease, operation) { return Err(DeliveryError::Signer); }
         Ok(arcum_domain::sign_connector(&self.0, &lease.signing_bytes()))
     }
     fn sign_dispatch(&mut self, dispatch: &ReadDispatch) -> Result<[u8;64], DeliveryError> {

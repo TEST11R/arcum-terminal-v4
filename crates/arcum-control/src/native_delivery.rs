@@ -31,9 +31,11 @@ pub trait DispatchSigner {
         self.sign(&lease.signing_bytes())
     }
     fn sign_lease_for(&mut self, lease: &Lease, operation: &arcum_domain::typed_read::ReadRequest) -> Result<[u8; 64], DeliveryError> {
-        let bytes = operation.canonical_bytes().map_err(|_| DeliveryError::Signer)?;
-        if lease.binding.capability != operation.capability()
-            || lease.binding.operation_digest != arcum_domain::execution_authority::operation_digest(&bytes) {
+        // A lease binds common_authority::request_digest (resource, tool,
+        // connection, policy, grant, job and parameters), not the hash of
+        // parameters alone. The trusted caller must resolve and verify the
+        // exact native CurrentAuthority before requesting this signature.
+        if !valid_lease_operation_shape(lease, operation) {
             return Err(DeliveryError::Signer);
         }
         self.sign_lease(lease)
@@ -42,6 +44,17 @@ pub trait DispatchSigner {
         self.sign(&dispatch.signing_bytes().map_err(|_| DeliveryError::Signer)?)
     }
 }
+/// Structural precheck only. This cannot establish exact authorization:
+/// the complete digest must be reconstructed from native registry state.
+pub(crate) fn valid_lease_operation_shape(
+    lease: &Lease,
+    operation: &arcum_domain::typed_read::ReadRequest,
+) -> bool {
+    lease.binding.capability == operation.capability()
+        && lease.binding.operation_digest != [0; 32]
+        && operation.canonical_bytes().is_ok()
+}
+
 pub trait TerminalObserver {
     /// A trusted supervisor can bind its exact process handle to the signed,
     /// committed dispatch before the first transport write. Failure leaves
@@ -425,6 +438,43 @@ mod closure_tests {
             outcome_signature: vec![],
         };
         (d, reply)
+    }
+
+    #[test]
+    fn typed_signer_accepts_context_bound_digest_but_not_invalid_shape() {
+        struct TestSigner(ed25519_dalek::SigningKey);
+        impl DispatchSigner for TestSigner {
+            fn public_key(&self) -> [u8; 32] {
+                self.0.verifying_key().to_bytes()
+            }
+            fn sign(&mut self, bytes: &[u8]) -> Result<[u8; 64], DeliveryError> {
+                Ok(arcum_domain::sign_connector(&self.0, bytes))
+            }
+        }
+        let (d, _) = fixture();
+        let mut signer = TestSigner(ed25519_dalek::SigningKey::from_bytes(&[7; 32]));
+        assert_ne!(d.lease.binding.operation_digest,
+            arcum_domain::execution_authority::operation_digest(&d.operation.canonical_bytes().unwrap()));
+        let sig = signer.sign_lease_for(&d.lease, &d.operation).unwrap();
+        let current = arcum_domain::execution_authority::CurrentAuthority {
+            binding: d.lease.binding.clone(),
+            issuer_public_key: signer.public_key(),
+            active: true,
+            mode: arcum_domain::execution_authority::Mode::Ready,
+            read_only: true,
+            maintenance_allowed: false,
+            valid_until: d.lease.expires_at,
+            max_lease_seconds: 15,
+        };
+        assert!(arcum_domain::execution_authority::verify_exact_lease(
+            &d.lease, &sig, &current, d.lease.issued_at).is_ok());
+        let mut changed = current;
+        changed.binding.operation_digest = [21; 32];
+        assert!(arcum_domain::execution_authority::verify_exact_lease(
+            &d.lease, &sig, &changed, d.lease.issued_at).is_err());
+        assert!(signer.sign_lease_for(&d.lease, &ReadRequest::TerminalOpen { cols: 80, rows: 24 }).is_err());
+        assert!(signer.sign_lease_for(&d.lease, &ReadRequest::DirectoryList {
+            path: Some("../outside".into()), max_entries: 1 }).is_err());
     }
 
     #[test]

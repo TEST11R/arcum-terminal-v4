@@ -227,7 +227,7 @@ impl DispatchSigner for RemoteSigner {
         Err(DeliveryError::Signer)
     }
     fn sign_lease_for(&mut self, lease: &Lease, operation: &ReadRequest) -> Result<[u8; 64], DeliveryError> {
-        if !self.issuer || !operation_matches(lease, operation) { return Err(DeliveryError::Signer); }
+        if !self.issuer || !operation_shape_valid(lease, operation) { return Err(DeliveryError::Signer); }
         self.request(Request::Lease { lease: lease.clone(), operation: operation.clone() }, &lease.signing_bytes())
     }
     fn sign_dispatch(&mut self, dispatch: &ReadDispatch) -> Result<[u8; 64], DeliveryError> {
@@ -261,10 +261,10 @@ pub trait SupervisorPolicy {
         -> Result<(), DeliveryError>;
 }
 
-fn operation_matches(lease: &Lease, operation: &ReadRequest) -> bool {
-    lease.binding.capability == operation.capability()
-        && operation.canonical_bytes().is_ok_and(|bytes|
-            execution_authority::operation_digest(&bytes) == lease.binding.operation_digest)
+// This is a structural precheck, not authority. NativeMemberPolicy must
+// independently reconstruct the full typed-request digest from SSDB.
+fn operation_shape_valid(lease: &Lease, operation: &ReadRequest) -> bool {
+    crate::native_delivery::valid_lease_operation_shape(lease, operation)
 }
 
 /// Actual native SSDB policy verification for a supervisor session. The
@@ -284,7 +284,7 @@ where A: Fn(&Lease, &ReadRequest) -> Result<(ShipContext, u64), DeliveryError>
 {
     fn member(&self, lease: &Lease, operation: &ReadRequest) -> Result<ShipContext, DeliveryError> {
         let b = &lease.binding;
-        if b.actor_kind != Actor::Member || !operation_matches(lease, operation)
+        if b.actor_kind != Actor::Member || !operation_shape_valid(lease, operation)
             || b.ship != self.pin.resource.ship_id || b.resource != self.pin.resource.id
             || b.resource_revision != self.pin.resource.revision
             || b.connector != self.pin.connector || b.connector_generation != self.pin.generation {
@@ -377,7 +377,7 @@ struct ApprovedMemberOperation {
 
 impl ApprovedMemberOperation {
     fn matches(&self, lease: &Lease, operation: &ReadRequest, checked: u64) -> bool {
-        self.lease == *lease && operation_matches(lease, operation)
+        self.lease == *lease && operation_shape_valid(lease, operation)
             && self.operation.canonical_bytes().is_ok_and(|approved|
                 operation.canonical_bytes().is_ok_and(|requested| approved == requested))
             && lease.issued_at <= checked && checked < lease.expires_at
@@ -558,7 +558,7 @@ pub fn serve_peer(
     };
     let b = &lease.binding;
     let checked = now()?;
-    if !operation_matches(&lease, &operation) || lease.nonce.is_nil() || b.ship != resource.ship_id || b.resource != resource.id
+    if !operation_shape_valid(&lease, &operation) || lease.nonce.is_nil() || b.ship != resource.ship_id || b.resource != resource.id
         || b.resource_revision != resource.revision || b.connector != pin.connector
         || b.connector_generation != pin.generation || !kind.permits(b.capability)
         || lease.issued_at > checked || checked >= lease.expires_at

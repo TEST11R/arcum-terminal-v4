@@ -188,6 +188,8 @@ pub(crate) fn execute_with_job(
             issued_at,
             expires_at: expires,
         };
+        arcum_domain::execution_authority::verify_exact_lease_scope(&lease, current, now()?)
+            .map_err(|_| DeliveryError::Signer)?;
         let sig = c.issuer.sign_lease_for(&lease, r.operation)?;
         verify_exact_lease(&lease, &sig, current, now()?).map_err(|_| DeliveryError::Signer)?;
         Ok((lease, sig))
