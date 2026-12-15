@@ -32,7 +32,8 @@
         "--help"
       ],
       "environment": "disposable TLS Bridge and separately enrolled destination; the help command prints the required lab-specific arguments and does not run a live read",
-      "source_revision": "c918378 plus the disposable acceptance probe"
+      "source_revision": "c918378 plus the disposable acceptance probe",
+      "evidence": "4efc21c: four mocked probe tests passed on srv22075; actual live two-host request and independent closure remain pending."
     },
     {
       "id": "T4-HORIZON-NATIVE-ROUTE-ENROLLMENT",
