@@ -321,10 +321,11 @@ where A: Fn(&Lease, &ReadRequest) -> Result<(ShipContext, u64), DeliveryError>
                 &ctx, dispatch, lease_signature, &self.pin.observation_key)?,
             _ => return Err(DeliveryError::Signer),
         };
-        if snapshot.current.issuer_public_key != self.pin.issuer_key {
+        let (current, _, _, _, _, _, _) = snapshot.into_parts();
+        if current.issuer_public_key != self.pin.issuer_key {
             return Err(DeliveryError::Signer);
         }
-        execution_authority::verify_exact_lease(lease, lease_signature, &snapshot.current, now()?)
+        execution_authority::verify_exact_lease(lease, lease_signature, &current, now()?)
             .map_err(|_| DeliveryError::Signer)
     }
 }
