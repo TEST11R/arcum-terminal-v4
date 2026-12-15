@@ -1026,12 +1026,14 @@
   "signed_bridge_runtime_launch": {
     "option": "--runtime-config",
     "commands": [
+      "install",
       "run",
       "service",
       "native_bridge launch"
     ],
     "requires": "external Auth, matching required_runtimes, protected sidecar and enrolled runtime",
-    "production_qualified": false
+    "production_qualified": false,
+    "fresh_state_required_runtimes": "derived from protected sidecar before new state creation"
   },
   "horizon_file_destination_executable": {
     "command": "arcum-connector horizon-files CONFIG",
