@@ -1,5 +1,7 @@
 # Current continuation — V4-011
 
+Bridge review source `db7dbf449ee06ed9bbcd46c44f3560f98daf9861` adds an external-Auth-gated provider factory using the already opened Ship registry. The optional startup guard rejects absent required providers. Both changes are source-only: the ordinary launcher still does not construct providers, Rust regressions are pending, and live services were not changed. See `T4-BRIDGE-STARTUP-PROVISIONING-REVIEW` in the existing test queue.
+
 The pinned laboratory Horizon file provider defers its initial dial until
 dispatch. The focused loopback regression ran one test and passed with
 fresh laboratory ANP identities. It exercised construction without a session,

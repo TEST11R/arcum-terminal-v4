@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add opt-in required runtimes and an external-Auth-gated provider factory to the Bridge review branch; default startup is unchanged. Runtime and deployment qualification remain pending.
+
 - Defer the pinned laboratory file provider's initial Horizon connection until the first dispatch so an offline worker does not block provider construction.
 
 - Verify separate source and destination patch versions for an explicitly signed offline Bridge switch or rollback.

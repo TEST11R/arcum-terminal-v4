@@ -2,6 +2,14 @@
   "name": "arcum-terminal",
   "version": "4.2.3",
   "production": false,
+  "bridge_trusted_startup_review": {
+    "required_runtimes": {"files": false, "console": false},
+    "missing_required_provider_refuses_startup": true,
+    "factory_requires_external_arcum_auth_configuration": true,
+    "factory_inputs": ["validated Ship ID", "Ship-scoped SSDB registry"],
+    "ordinary_startup_constructs_providers": false,
+    "provider_presence_proves_reachability": false
+  },
   "bridge_lab_switch": {
     "destination_version_flag": "--to-version",
     "default_destination_version": "--version",

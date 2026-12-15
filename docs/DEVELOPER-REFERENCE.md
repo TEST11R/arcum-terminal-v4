@@ -1,5 +1,7 @@
 # Developer reference
 
+On the Bridge review branch, private startup configuration can opt into `"required_runtimes": {"files": true, "console": true}`. Both values default to `false`. A missing required provider stops startup before the listener opens; the flags neither create providers nor authorize operations. Trusted embedding code can call `serve_native_with_arcum_auth_runtimes` with its own provider factory. Startup accepts only external Arcum Auth configuration for this path and passes the validated Ship ID and Ship-scoped SSDB registry to the factory, not account credentials. The ordinary `arcum-operations` entry point still does not provision either provider. Provider presence is not proof of peer reachability or cross-host operation.
+
 The file-read attestor now requires its independently provisioned worker key to match the native claimed job connector key before signing authority evidence. The existing unpinned read-snapshot inspection API remains available; it is not sufficient to provision a worker. Full native and cross-host qualification remains pending.
 
 Staged enrollment now displays the bearer separately from the generated command. The installer prompts with terminal echo disabled when interactive and reads from stdin otherwise; the runner refuses token arguments. These source changes require the matching installer release before use and are not deployed or production-qualified.

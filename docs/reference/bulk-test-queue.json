@@ -5,6 +5,22 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-BRIDGE-STARTUP-PROVISIONING-REVIEW",
+      "work": "Run the startup contract regressions and then verify that ordinary startup mounts independently provisioned providers before the first authorized cross-host file read.",
+      "status": "pending",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "--lib",
+        "runtime_requirement_tests"
+      ],
+      "environment": "authenticated Rust checkout on the Bridge review branch; authorized isolated two-host SSDB and Arcum Auth only for the follow-up runtime acceptance",
+      "source_revision": "db7dbf449ee06ed9bbcd46c44f3560f98daf9861"
+    },
+    {
       "id": "T4-HORIZON-DIAL-ON-DISPATCH",
       "work": "Verify provider construction while the destination is unavailable, bounded initial dispatch, and subsequent reconnect without replay across the designated hosts.",
       "status": "pending",
