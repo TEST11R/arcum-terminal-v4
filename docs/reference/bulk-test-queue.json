@@ -5,6 +5,22 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-HORIZON-TRUSTED-STARTUP-ROUTES",
+      "work": "Compile scoped multi-resource composition and exercise foreign Ship, duplicate resource, stale generation, distinct device key and required provider refusal; verify trusted factory startup with real authority.",
+      "status": "pending",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "--features",
+        "horizon-lab"
+      ],
+      "environment": "authorized isolated Ubuntu laboratory with pinned dependencies and independent authority providers",
+      "source_revision": "parent db7dbf4 plus scoped Horizon startup composition"
+    },
+    {
       "id": "T4-HORIZON-DIAL-ON-DISPATCH",
       "work": "Verify provider construction while the destination is unavailable, bounded initial dispatch, and subsequent reconnect without replay across the designated hosts.",
       "status": "pending",

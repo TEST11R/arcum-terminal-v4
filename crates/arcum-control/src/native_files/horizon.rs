@@ -6,6 +6,7 @@ use mh_sdk::worker::workflow::application::{
     OpenRoute, MAX_APPLICATION_BYTES,
 };
 use std::{
+    collections::HashMap,
     future::Future,
     io::{self, Cursor},
     pin::Pin,
@@ -44,6 +45,28 @@ pub struct LaboratoryFiles {
     handle: tokio::runtime::Handle,
 }
 impl LaboratoryFiles {
+    fn validate_pin(
+        evidence: &super::unix_runtime::ScopedUnixFileRuntime,
+        resource: &InventoryResource,
+        connector: Uuid,
+        generation: u64,
+        device_key: [u8; 32],
+        handle: &tokio::runtime::Handle,
+    ) -> Result<(), DeliveryError> {
+        let pin = evidence.pin(resource).ok_or(DeliveryError::Transport)?;
+        if connector.is_nil()
+            || generation == 0
+            || pin.connector != connector
+            || pin.generation != generation
+            || device_key == [0; 32]
+            || [pin.observation_key, pin.issuer_key, pin.dispatch_key].contains(&device_key)
+            || handle.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread
+        {
+            return Err(DeliveryError::Transport);
+        }
+        Ok(())
+    }
+
     /// The embedding supplies the authenticated, operator-pinned ANP session.
     /// Never select a peer from a browser request.
     pub fn new(
@@ -55,14 +78,7 @@ impl LaboratoryFiles {
         session: ApplicationClientSession,
         handle: tokio::runtime::Handle,
     ) -> Result<Self, DeliveryError> {
-        if !evidence.available(&resource)
-            || connector.is_nil()
-            || generation == 0
-            || device_key == [0; 32]
-            || handle.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread
-        {
-            return Err(DeliveryError::Transport);
-        }
+        Self::validate_pin(&evidence, &resource, connector, generation, device_key, &handle)?;
         Ok(Self {
             evidence,
             resource,
@@ -90,14 +106,20 @@ impl LaboratoryFiles {
         client: Arc<ApplicationClient<P>>,
         handle: tokio::runtime::Handle,
     ) -> Result<Self, DeliveryError> {
-        if !evidence.available(&resource)
-            || connector.is_nil()
-            || generation == 0
-            || device_key == [0; 32]
-            || handle.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread
-        {
-            return Err(DeliveryError::Transport);
-        }
+        Self::configured(evidence, resource, connector, generation, device_key, client, handle)
+    }
+
+    /// Synchronous construction for trusted startup; dial only on dispatch.
+    pub fn configured<P: KeyProvider + Send + Sync + 'static>(
+        evidence: Arc<super::unix_runtime::ScopedUnixFileRuntime>,
+        resource: InventoryResource,
+        connector: Uuid,
+        generation: u64,
+        device_key: [u8; 32],
+        client: Arc<ApplicationClient<P>>,
+        handle: tokio::runtime::Handle,
+    ) -> Result<Self, DeliveryError> {
+        Self::validate_pin(&evidence, &resource, connector, generation, device_key, &handle)?;
         Ok(Self {
             evidence,
             resource,
@@ -158,6 +180,54 @@ impl FileRuntime for LaboratoryFiles {
         })
     }
 }
+/// Exact resource routes supplied by the trusted startup factory for one Ship.
+pub struct LaboratoryFileRoutes {
+    routes: HashMap<Uuid, LaboratoryFiles>,
+}
+
+impl LaboratoryFileRoutes {
+    pub fn new(
+        ship: Uuid,
+        providers: impl IntoIterator<Item = LaboratoryFiles>,
+    ) -> Result<Self, DeliveryError> {
+        if ship.is_nil() {
+            return Err(DeliveryError::Transport);
+        }
+        let mut routes = HashMap::new();
+        for provider in providers {
+            if provider.resource.ship_id != ship
+                || routes.len() >= crate::native_peer_channel::MAX_PINNED_ROUTES
+                || routes.insert(provider.resource.id, provider).is_some()
+            {
+                return Err(DeliveryError::Transport);
+            }
+        }
+        if routes.is_empty() {
+            return Err(DeliveryError::Transport);
+        }
+        Ok(Self { routes })
+    }
+
+    fn route(&self, resource: &InventoryResource) -> Option<&LaboratoryFiles> {
+        self.routes
+            .get(&resource.id)
+            .filter(|provider| provider.resource == *resource)
+    }
+}
+
+impl FileRuntime for LaboratoryFileRoutes {
+    fn available(&self, resource: &InventoryResource) -> bool {
+        self.route(resource)
+            .is_some_and(|provider| provider.available(resource))
+    }
+
+    fn open(&self, resource: &InventoryResource) -> Result<Channel, DeliveryError> {
+        self.route(resource)
+            .ok_or(DeliveryError::Transport)?
+            .open(resource)
+    }
+}
+
 struct Exchange {
     resource: InventoryResource,
     connector: Uuid,
@@ -289,3 +359,77 @@ impl Read for Exchange {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod startup_route_tests {
+    use super::*;
+    use crate::native_files::unix_runtime::{
+        AuthorityMaterial, FileAuthorityProvider, RoutePin, ScopedUnixFileRuntime,
+    };
+    use crate::native_peer_channel::UnixPeerRoute;
+    use arcum_domain::inventory::ResourceType;
+
+    struct NoAuthority;
+    impl FileAuthorityProvider for NoAuthority {
+        fn fresh(&self, _: &InventoryResource) -> Result<AuthorityMaterial, DeliveryError> {
+            Err(DeliveryError::Signer)
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn startup_routes_require_exact_ship_resource_and_generation() {
+        let ship = Uuid::new_v4();
+        let resource = InventoryResource {
+            id: Uuid::new_v4(),
+            ship_id: ship,
+            resource_type: ResourceType { id: "server".into(), version: 1 },
+            name: "lab".into(),
+            revision: 1,
+        };
+        let connector = Uuid::new_v4();
+        let evidence = Arc::new(ScopedUnixFileRuntime::new(
+            [RoutePin {
+                resource: resource.clone(),
+                connector,
+                generation: 2,
+                independent_host: [1; 32],
+                observation_key: [2; 32],
+                issuer_key: [3; 32],
+                dispatch_key: [4; 32],
+                channel: UnixPeerRoute::new(
+                    "/unused-test-socket".into(),
+                    1000,
+                    Duration::from_secs(1),
+                ).unwrap(),
+            }],
+            Arc::new(NoAuthority),
+        ).unwrap());
+        let handle = tokio::runtime::Handle::current();
+        assert!(LaboratoryFiles::validate_pin(&evidence, &resource, connector, 2, [5; 32], &handle).is_ok());
+        assert!(LaboratoryFiles::validate_pin(&evidence, &resource, connector, 1, [5; 32], &handle).is_err());
+        assert!(LaboratoryFiles::validate_pin(&evidence, &resource, Uuid::new_v4(), 2, [5; 32], &handle).is_err());
+        assert!(LaboratoryFiles::validate_pin(&evidence, &resource, connector, 2, [3; 32], &handle).is_err());
+        let provider = || LaboratoryFiles {
+            evidence: evidence.clone(),
+            resource: resource.clone(),
+            connector,
+            generation: 2,
+            device_key: [5; 32],
+            session: Arc::new(Mutex::new(SessionSlot {
+                session: None, opened: Instant::now(), completed: 0,
+            })),
+            reconnect: None,
+            handle: handle.clone(),
+        };
+        assert!(LaboratoryFileRoutes::new(Uuid::new_v4(), [provider()]).is_err());
+        assert!(LaboratoryFileRoutes::new(ship, [provider(), provider()]).is_err());
+        assert!(LaboratoryFileRoutes::new(ship, []).is_err());
+        let routes = LaboratoryFileRoutes::new(ship, [provider()]).unwrap();
+        assert!(routes.route(&resource).is_some());
+        let mut stale = resource.clone();
+        stale.revision += 1;
+        assert!(routes.route(&stale).is_none());
+        assert!(routes.open(&stale).is_err());
+        assert!(!routes.available(&resource));
+    }
+}

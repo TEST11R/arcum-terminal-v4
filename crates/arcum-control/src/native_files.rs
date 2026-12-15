@@ -313,7 +313,7 @@ pub mod unix_runtime {
             Ok(Self { routes, trust })
         }
 
-        fn pin(&self, r: &InventoryResource) -> Option<&RoutePin> {
+        pub(super) fn pin(&self, r: &InventoryResource) -> Option<&RoutePin> {
             self.routes.get(&r.id).filter(|p| p.resource == *r)
         }
 

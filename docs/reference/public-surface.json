@@ -908,6 +908,12 @@
     "production": false
   },
   "horizon_laboratory_provider": {
+    "trusted_startup_composition": {
+      "entrypoint": "serve_native_with_horizon_runtimes",
+      "scope": "one authenticated Ship; exact unique resource pins",
+      "ordinary_binary_activation": false,
+      "qualification": "pending"
+    },
     "feature": "horizon-lab",
     "scope": "explicit composition with operator-pinned application session",
     "configured_at_binary_startup": false,

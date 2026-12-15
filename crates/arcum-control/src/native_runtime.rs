@@ -616,6 +616,34 @@ where
     serve_native_inner(path, RuntimeStartup::Provision(Box::new(provision))).await
 }
 
+/// Mount the explicitly provisioned Horizon file routes for the same Ship
+/// whose external Arcum Auth and registry passed native startup checks.
+/// Console requires its own streaming provider; this does not open release gates.
+#[cfg(all(feature = "horizon-lab", target_os = "linux"))]
+pub async fn serve_native_with_horizon_runtimes<F>(path: &Path, provision: F) -> io::Result<()>
+where
+    F: FnOnce(Uuid, ShipRuntimeRegistry) -> io::Result<(
+            Vec<crate::native_files::horizon::LaboratoryFiles>,
+            Option<Arc<dyn crate::native_terminal::TerminalRuntime>>,
+        )> + Send
+        + 'static,
+{
+    serve_native_with_arcum_auth_runtimes(path, move |ship, registry| {
+        let (providers, console) = provision(ship, registry)?;
+        let files = if providers.is_empty() {
+            None
+        } else {
+            let routes = crate::native_files::horizon::LaboratoryFileRoutes::new(ship, providers)
+                .map_err(|_| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "invalid Horizon file routes")
+                })?;
+            Some(Arc::new(routes) as Arc<dyn crate::native_files::FileRuntime>)
+        };
+        Ok((files, console))
+    })
+    .await
+}
+
 async fn serve_native_inner(path: &Path, runtime_startup: RuntimeStartup) -> io::Result<()> {
     let cfg: Config = read_private(path, 262144)?;
     match &runtime_startup {

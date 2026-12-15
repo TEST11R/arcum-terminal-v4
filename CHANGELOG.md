@@ -1,5 +1,7 @@
 # Changelog
 
+- Horizon Bridge composition candidate: `LaboratoryFiles::configured` constructs a deferred pinned file provider synchronously; constructor pins must match the independently supplied resource, connector and generation, with a distinct device signing key. `LaboratoryFileRoutes` mounts bounded, exact, unique routes for one Ship; `serve_native_with_horizon_runtimes` attaches them through the external Arcum Auth startup factory and accepts a separate Console runtime. No automatic authority provisioning, ordinary executable activation, or production gate closure. Compilation, regression execution and live deployment pending.
+
 ## Unreleased
 
 - Defer the pinned laboratory file provider's initial Horizon connection until the first dispatch so an offline worker does not block provider construction.
