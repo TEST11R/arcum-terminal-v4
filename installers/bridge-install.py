@@ -15,7 +15,7 @@ import native_lab
 from bundle import verify_bundle
 from install import validate_release
 from native_bridge import (issue, private_read, trusted_parent, canonical_uuid,
-                           validate_external_bootstrap)
+                           validate_external_bootstrap, runtime_environment)
 
 
 def fresh_root(path):
@@ -60,6 +60,9 @@ def main():
             a.add_argument(name, type=Path)
         a.add_argument("--version", required=True)
         a.add_argument("--revision", required=True)
+        if command in ("run", "service"):
+            a.add_argument("--runtime-config", type=Path,
+                           help="Protected runtime sidecar for already enrolled state")
         if command == "switch":
             a.add_argument("--to-bundle", type=Path, required=True)
             a.add_argument("--to-version", help="destination version (defaults to --version)")
@@ -155,13 +158,16 @@ def main():
             if args.command == "service":
                 from bridge_service import publish
                 native_lab.verify_state_release(prefix, existing_root(state))
-                print(publish(root, args.bundle, args.key, args.version, args.revision))
+                runtime_environment(state / "bridge.json", prefix, args.runtime_config)
+                print(publish(root, args.bundle, args.key, args.version, args.revision,
+                              runtime_config=args.runtime_config))
                 return 0
         def stop(_sig, _frame):
             raise KeyboardInterrupt
         signal.signal(signal.SIGTERM, stop)
         try:
-            native_lab.managed(prefix, state, root / "pacing")
+            native_lab.managed(prefix, state, root / "pacing",
+                               runtime_config=getattr(args, "runtime_config", None))
         except KeyboardInterrupt:
             pass
         return 0

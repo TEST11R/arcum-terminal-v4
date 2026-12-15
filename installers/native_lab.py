@@ -16,7 +16,8 @@ import subprocess
 import time
 import uuid
 from native_bridge import (trusted_parent, private_read, replace_private,
-                           canonical_uuid, issue, validate_runtime_auth, validate_external_bootstrap)
+                           canonical_uuid, issue, validate_runtime_auth, validate_external_bootstrap,
+                           runtime_environment)
 from bundle import stage, verify_stage, bounded
 from install import lab_manifest
 from install import locked_parent
@@ -197,7 +198,7 @@ def pacing_environment(path):
     return {"ARCUM_SSDB_PACING_DIR": str(path)}
 
 
-def managed(prefix, state, pacing_dir=None):
+def managed(prefix, state, pacing_dir=None, *, runtime_config=None):
     state = trusted_parent(state)
     if state.resolve(strict=True) != state or state.stat().st_uid != os.geteuid() or state.stat().st_mode & 0o077:
         raise ValueError("private state required")
@@ -213,9 +214,11 @@ def managed(prefix, state, pacing_dir=None):
         if cfg.get("sessions") is not None and cfg["sessions"] != str(state / "auth" / "sessions.json"):
             raise ValueError("local session store must belong to this state")
         validate_runtime_auth(state / "bridge.json", prefix)
+        runtime = runtime_environment(state / "bridge.json", prefix, runtime_config)
         with engine_process(prefix, state, lock) as engine:
             binary = prefix / "bin" / "arcum-operations"
-            env = {**NATIVE_ENV, **pacing, "ARCUM_NATIVE_BRIDGE_CONFIG": str(state / "bridge.json")}
+            env = {**NATIVE_ENV, **pacing, **runtime,
+                   "ARCUM_NATIVE_BRIDGE_CONFIG": str(state / "bridge.json")}
             bridge = subprocess.Popen([str(binary)], env=env, stdin=subprocess.DEVNULL,
                                       start_new_session=True, pass_fds=(lock,))
             try:
@@ -245,6 +248,8 @@ def main():
         a.add_argument('--expect-version')
         a.add_argument('--expect-source-revision')
         a.add_argument('--pacing-dir', help='Existing private shared caller pacing directory')
+        a.add_argument('--runtime-config', type=Path,
+                       help='Private independently provisioned runtime sidecar')
         if command == "install":
             a.add_argument("--ship", required=True)
             a.add_argument("--master", required=True)
@@ -267,7 +272,7 @@ def main():
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)
     try:
-        managed(prefix, state, args.pacing_dir)
+        managed(prefix, state, args.pacing_dir, runtime_config=args.runtime_config)
     except KeyboardInterrupt:
         pass
 

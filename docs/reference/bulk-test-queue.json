@@ -5,6 +5,24 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-SIGNED-RUNTIME-LAUNCH",
+      "work": "Verify protected sidecar propagation through signed foreground and managed service; refuse missing/mismatched required providers, local sessions and unsafe sidecars; then run qualified signed release with independent supervisor.",
+      "status": "pending",
+      "command": [
+        "python3",
+        "-B",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "test_native_bridge_auth.py"
+      ],
+      "environment": "srv22075 protected source workspace; actual signed service qualification separate",
+      "source_revision": "parent e00a44d plus signed runtime launcher"
+    },
+    {
       "id": "T4-NATIVE-SUPERVISOR-POLICY",
       "work": "Compile native typed policy adapter and run native SSDB tests for changed operation, stale member/grant/issuer/device, wrong approval callback, missing claim, independent signer and closure. No service qualification until actual independent Auth/AMF callback and observer are deployed.",
       "status": "pending",

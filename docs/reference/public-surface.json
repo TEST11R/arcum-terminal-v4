@@ -1020,5 +1020,15 @@
     "exact_native_claim": true,
     "independent_member_and_approval_callback_required": true,
     "production_service_qualified": false
+  },
+  "signed_bridge_runtime_launch": {
+    "option": "--runtime-config",
+    "commands": [
+      "run",
+      "service",
+      "native_bridge launch"
+    ],
+    "requires": "external Auth, matching required_runtimes, protected sidecar and enrolled runtime",
+    "production_qualified": false
   }
 }

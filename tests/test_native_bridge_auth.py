@@ -9,7 +9,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "installers"))
-from native_bridge import launch, validate_runtime_auth
+from native_bridge import launch, validate_runtime_auth, runtime_environment
 
 
 class NativeBridgeAuthTests(unittest.TestCase):
@@ -58,6 +58,33 @@ class NativeBridgeAuthTests(unittest.TestCase):
         self.assertEqual(argv, [str(binary)])
         self.assertEqual(environment, {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8",
                                        "ARCUM_NATIVE_BRIDGE_CONFIG": str(self.config)})
+
+    def test_runtime_sidecar_is_explicit_and_required(self):
+        self.config_with(arcum_auth=self.external(), required_runtimes={"files": True})
+        sidecar = Path(self.private(self.root / "runtime.json", {"files": [{}], "console": []}))
+        with self.assertRaisesRegex(ValueError, "missing"):
+            runtime_environment(self.config, self.prefix)
+        self.assertEqual(runtime_environment(self.config, self.prefix, sidecar),
+                         {"ARCUM_NATIVE_RUNTIME_CONFIG": str(sidecar)})
+        calls = Mock()
+        with patch("native_bridge.platform.system", return_value="Linux"), \
+                patch("native_bridge.platform.machine", return_value="x86_64"), \
+                patch("native_bridge.verify_stage", calls.verify), \
+                patch("native_bridge.os.execve", calls.exec):
+            launch(self.root / "bundle", self.prefix, self.root / "key", self.config,
+                   runtime_config=sidecar)
+        self.assertEqual(calls.exec.call_args.args[2]["ARCUM_NATIVE_RUNTIME_CONFIG"], str(sidecar))
+        self.private(sidecar, {"files": [], "console": [{}]})
+        with self.assertRaisesRegex(ValueError, "exact required_runtimes"):
+            runtime_environment(self.config, self.prefix, sidecar)
+        self.private(sidecar, {"files": [{}], "console": []})
+        self.config_with(sessions=self.sessions, required_runtimes={"files": True})
+        with self.assertRaisesRegex(ValueError, "external Arcum Auth"):
+            runtime_environment(self.config, self.prefix, sidecar)
+        self.config_with(arcum_auth=self.external(), required_runtimes={"files": True})
+        sidecar.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "private operator-owned"):
+            runtime_environment(self.config, self.prefix, sidecar)
 
     def test_rejects_ambiguous_mode_and_wrong_ship(self):
         with self.assertRaisesRegex(ValueError, "exactly one"):

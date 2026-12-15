@@ -20,13 +20,15 @@ def argument(path, directory=False):
     return str(path)
 
 
-def publish(root, bundle, key, version, revision):
+def publish(root, bundle, key, version, revision, *, runtime_config=None):
     # Keep the supervisor on a stable, protected checkout. Never interpolate
     # account credentials or use a shell to start the service.
     entry = argument(Path(__file__).with_name("bridge-install.py"))
     command = " ".join(("/usr/bin/python3", "-EsB", entry, "run",
                         argument(bundle, True), argument(root, True), argument(key),
                         "--version", version, "--revision", revision))
+    if runtime_config is not None:
+        command += " --runtime-config " + argument(runtime_config)
     unit = f"""[Unit]
 Description=Arcum Bridge {version} (signed laboratory release)
 StartLimitIntervalSec=120

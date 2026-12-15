@@ -35,16 +35,16 @@ def trusted_parent(path):
     return path
 
 
-def private_read(path):
+def private_read(path, max_bytes=MAX_BYTES):
     path = trusted_parent(path)
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as src:
         m = os.fstat(src.fileno())
         if (not stat.S_ISREG(m.st_mode) or m.st_nlink != 1 or m.st_uid != os.geteuid()
-                or m.st_mode & 0o077 or m.st_size > MAX_BYTES):
+                or m.st_mode & 0o077 or m.st_size > max_bytes):
             raise ValueError("private operator-owned file required")
-        raw = src.read(MAX_BYTES + 1)
-        if len(raw) > MAX_BYTES:
+        raw = src.read(max_bytes + 1)
+        if len(raw) > max_bytes:
             raise ValueError("oversized configuration")
     return json.loads(raw)
 
@@ -238,12 +238,50 @@ def validate_runtime_auth(config, prefix):
         private_read(runtime_file(external["ca_certificate_file"]))
 
 
-def launch(bundle, prefix, key, config, *, expected_version=None, expected_source_revision=None):
+def runtime_environment(config, prefix, runtime_config=None):
+    """Only explicit, protected runtime provisioning. Never pass key bytes.
+
+    Require the matching native required_runtimes flags so an older binary or
+    missing provider cannot silently launch a reduced-capability Bridge.
+    The Rust startup still verifies the actual enrolled routes and keys.
+    """
+    cfg = private_read(config)
+    required = cfg.get("required_runtimes", {})
+    if (not isinstance(required, dict) or set(required) - {"files", "console"}
+            or any(type(v) is not bool for v in required.values())):
+        raise ValueError("invalid native runtime requirements")
+    selected = {k: required.get(k, False) for k in ("files", "console")}
+    if runtime_config is None:
+        if any(selected.values()):
+            raise ValueError("required runtime provisioning configuration missing")
+        return {}
+    if cfg.get("sessions") is not None or cfg.get("arcum_auth") is None:
+        raise ValueError("runtime provisioning requires external Arcum Auth")
+    path = Path(runtime_config)
+    if not path.is_absolute():
+        raise ValueError("absolute private runtime configuration required")
+    path = trusted_parent(path)
+    if path == config or path.is_relative_to(prefix):
+        raise ValueError("runtime configuration must remain outside the signed stage")
+    runtime = private_read(path, 1048576)
+    if (not isinstance(runtime, dict) or set(runtime) != {"files", "console"}
+            or any(not isinstance(v, list) or len(v) > 1024
+                   or any(not isinstance(route, dict) for route in v)
+                   for v in runtime.values())
+            or not any(runtime.values())
+            or any(bool(runtime[k]) != selected[k] for k in selected)):
+        raise ValueError("runtime routes must match exact required_runtimes")
+    return {"ARCUM_NATIVE_RUNTIME_CONFIG": str(path)}
+
+
+def launch(bundle, prefix, key, config, *, expected_version=None, expected_source_revision=None,
+           runtime_config=None):
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise ValueError("Linux x86_64 lab required")
     prefix = trusted_parent(prefix)
     config = trusted_parent(config)
     validate_runtime_auth(config, prefix)
+    runtime = runtime_environment(config, prefix, runtime_config)
     pins = dict(expected_version=expected_version, expected_source_revision=expected_source_revision)
     if not prefix.exists() and not prefix.is_symlink():
         stage(bundle, prefix, key, **pins)
@@ -252,7 +290,7 @@ def launch(bundle, prefix, key, config, *, expected_version=None, expected_sourc
     # settings. The signed binary performs native route and config validation.
     binary = prefix / "bin" / "arcum-operations"
     env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8",
-           "ARCUM_NATIVE_BRIDGE_CONFIG": str(config)}
+           "ARCUM_NATIVE_BRIDGE_CONFIG": str(config), **runtime}
     os.execve(binary, [str(binary)], env)
 
 
@@ -275,6 +313,8 @@ def main():
         p.add_argument(name)
     p.add_argument('--expect-version')
     p.add_argument('--expect-source-revision')
+    p.add_argument('--runtime-config', type=Path,
+                   help="Private independently provisioned runtime sidecar")
     a = parser.parse_args()
     if a.action == "init-sessions":
         init(a.path)
@@ -286,7 +326,7 @@ def main():
         print("Revoked sessions:", revoke(a.path, a.ship, a.user))
     else:
         launch(a.bundle, a.prefix, a.key, a.config, expected_version=a.expect_version,
-               expected_source_revision=a.expect_source_revision)
+               expected_source_revision=a.expect_source_revision, runtime_config=a.runtime_config)
 
 
 if __name__ == "__main__":
