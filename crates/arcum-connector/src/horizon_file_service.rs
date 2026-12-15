@@ -132,10 +132,11 @@ fn enrollment(dir: &Path) -> io::Result<Enrollment> {
     private_directory(dir)?;
     let value: Enrollment = serde_json::from_slice(&private_bytes(&dir.join("enrolled.json"), 4096)?)
         .map_err(|_| refused())?;
+    let checked = now()?;
     if value.ship.is_nil() || value.resource.is_nil() || value.receipt.connector.is_nil()
         || value.receipt.generation_id.is_nil() || value.receipt.generation == 0
         || value.receipt.public_key == [0; 32] || !value.receipt.ceiling.valid()
-        || value.expires_at.is_none_or(|e| now().is_err() || now().is_ok_and(|t| t >= e))
+        || value.expires_at.is_none_or(|e| checked >= e)
     {
         return Err(refused());
     }
@@ -320,8 +321,13 @@ async fn grants(
                 }).map_err(|_| refused())?;
                 // Never infer success or retry if the result is lost. The
                 // existing carrier finishes an admitted operation on shutdown.
-                match result.await {
-                    Ok(Ok(receipt)) => reply(&mut stream, &GrantReply::Completed(receipt)).await?,
+                // The peer might never establish the ANP session. Do not
+                // let an unstarted grant keep the local owner blocked past
+                // its absolute deadline. Dropping the result receiver
+                // triggers the existing uncertain/no-retry carrier path.
+                let wait = Duration::from_secs(expires.saturating_sub(checked).saturating_add(2));
+                match tokio::time::timeout(wait, result).await {
+                    Ok(Ok(Ok(receipt))) => reply(&mut stream, &GrantReply::Completed(receipt)).await?,
                     _ => {
                         reply(&mut stream, &GrantReply::RefusedOrUncertain).await?;
                         return Err(refused());
@@ -344,7 +350,9 @@ pub async fn serve(path: &Path) -> io::Result<()> {
     let owner = Peer { socket: config.grant_socket.clone(), uid: config.authority_uid, pid: config.authority_pid };
     owner.valid()?;
     config.attestor.valid()?;
-    if config.host_identity == [0; 32] || config.attestor_key == [0; 32]
+    if owner.uid == uid() || config.attestor.uid == uid()
+        || owner.pid == std::process::id() || config.attestor.pid == std::process::id()
+        || config.host_identity == [0; 32] || config.attestor_key == [0; 32]
         || config.attestor_key == enrolled.receipt.public_key
         || config.grant_socket == config.attestor.socket
         || config.file_root.is_none() && config.write_root.is_none()

@@ -1036,6 +1036,8 @@
     "requires": "existing enrollment, sealed ANP identity, exact local authority owner and independent proof attestor",
     "local_grant_api": "private pinned Unix control socket",
     "independent_closure": false,
-    "qualification": "pending"
+    "qualification": "pending",
+    "separate_worker_uid": true,
+    "grant_result_deadline": "grant expiry plus 2s; timeout closes without retry"
   }
 }
