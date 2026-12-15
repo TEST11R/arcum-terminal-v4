@@ -1,5 +1,7 @@
 # Current continuation — V4-011
 
+Added a disposable Bridge file-read probe for the seeded destination file, expected connector generation and independently recorded digest. The probe's mocked contract tests are separate from the live two-host acceptance run, which remains pending.
+
 Trusted embedding can now call the SSDB-backed file route constructor so the current brought-in resource, active connector generation, observed host and issuer/device public pins must agree before mounting. The ordinary launcher still does not call this constructor. Rust and real two-host evidence remain pending.
 
 The Horizon file provider startup review now requires a single matching resource, connector generation and enrolled device key for observation and pre-acknowledgement reply validation. Regression execution and cross-host qualification are pending.

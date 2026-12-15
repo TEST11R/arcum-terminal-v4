@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a disposable Bridge file-read probe for the seeded destination file, expected connector generation and independently recorded digest. The probe's mocked contract tests are separate from the live two-host acceptance run, which remains pending.
+
 - The trusted `ScopedUnixFileRuntime::new_with_registry` constructor checks each provisioned file pin against a fenced Ship SSDB snapshot before returning a provider. It rejects stale or foreign resource and connector records, key mismatch and expired authority. This is an additional startup check, not a grant or an alternative to the existing independent observation, dispatch signing and closure checks. The legacy laboratory constructor and ordinary Bridge startup are unchanged.
 
 - Horizon file provider startup checks that the resource revision, connector, generation and reply key match the scoped enrolled-device observation pin. A mismatch is rejected before transport; the independent operation closure and cross-host release gates remain unchanged.

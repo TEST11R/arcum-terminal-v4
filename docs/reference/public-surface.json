@@ -2,6 +2,15 @@
   "name": "arcum-terminal",
   "version": "4.2.3",
   "production": false,
+  "bridge_disposable_file_read_probe": {
+    "path": "scripts/bridge_file_read_probe.py",
+    "requires_disposable_lab_confirmation": true,
+    "fixture": "arcum-cross-host-probe.txt",
+    "verifies_tls_and_checks_connector_generation": true,
+    "sends_one_existing_file_read": true,
+    "independent_closure_evidence_required_separately": true,
+    "production_qualified": false
+  },
   "bridge_trusted_startup_review": {
     "required_runtimes": {"files": false, "console": false},
     "missing_required_provider_refuses_startup": true,
