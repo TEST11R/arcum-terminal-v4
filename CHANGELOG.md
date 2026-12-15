@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Horizon file provider startup checks that the resource revision, connector, generation and reply key match the scoped enrolled-device observation pin. A mismatch is rejected before transport; the independent operation closure and cross-host release gates remain unchanged.
+
 - Add opt-in required runtimes and an external-Auth-gated provider factory to the Bridge review branch; default startup is unchanged. Runtime and deployment qualification remain pending.
 
 - Defer the pinned laboratory file provider's initial Horizon connection until the first dispatch so an offline worker does not block provider construction.

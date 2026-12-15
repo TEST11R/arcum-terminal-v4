@@ -55,10 +55,7 @@ impl LaboratoryFiles {
         session: ApplicationClientSession,
         handle: tokio::runtime::Handle,
     ) -> Result<Self, DeliveryError> {
-        if !evidence.available(&resource)
-            || connector.is_nil()
-            || generation == 0
-            || device_key == [0; 32]
+        if !evidence.matches_worker_pin(&resource, connector, generation, &device_key)
             || handle.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread
         {
             return Err(DeliveryError::Transport);
@@ -90,10 +87,7 @@ impl LaboratoryFiles {
         client: Arc<ApplicationClient<P>>,
         handle: tokio::runtime::Handle,
     ) -> Result<Self, DeliveryError> {
-        if !evidence.available(&resource)
-            || connector.is_nil()
-            || generation == 0
-            || device_key == [0; 32]
+        if !evidence.matches_worker_pin(&resource, connector, generation, &device_key)
             || handle.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread
         {
             return Err(DeliveryError::Transport);

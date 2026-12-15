@@ -5,6 +5,24 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-HORIZON-SIGNED-REPLY-PIN-MATCH",
+      "work": "Reject mismatched enrolled observation/reply keys, resource revisions and connector generations before constructing the laboratory provider; follow with the existing live regression.",
+      "status": "pending",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "--lib",
+        "--features",
+        "horizon-lab",
+        "worker_pin_matches_key_generation_connector_and_resource_revision"
+      ],
+      "environment": "authorized pinned Rust composition; this focused test does not require real network identities",
+      "source_revision": "5316e73 plus the exact worker pin check"
+    },
+    {
       "id": "T4-BRIDGE-STARTUP-PROVISIONING-REVIEW",
       "work": "Run the startup contract regressions and then verify that ordinary startup mounts independently provisioned providers before the first authorized cross-host file read.",
       "status": "pending",
