@@ -21,7 +21,7 @@
       ],
       "environment": "srv22075 pinned Rust 1.89 and existing Cargo cache",
       "source_revision": "e99bf7a2abe8ed4239eed3967b8e71188f35f8fc",
-      "evidence": "compile running; live revocation not verified"
+      "evidence": "srv22075 file-route-revoke-check.exit = 0; locked offline arcum-control horizon-lab library check finished in 1m38s in priority-latest worktree with the exact two patched source files. Full published-revision build, live revocation, cross-host grant and independent closure remain unverified."
     },
     {
       "id": "T4-DESTINATION-PERPETUAL-ENROLLMENT",
