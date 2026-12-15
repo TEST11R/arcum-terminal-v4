@@ -5,6 +5,25 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-DESTINATION-DRAIN-RESULT",
+      "status": "pending",
+      "work": "Preserve owner result delivery on carrier exit; acknowledge Stop only after successful drainage, report uncertainty on failed drain. Run lifecycle tests and qualify service shutdown with real destination authority.",
+      "source_revision": "parent a194d29555fb990efacaa19a5be653179200378b plus drain change",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "arcum-connector",
+        "--features",
+        "horizon-lab",
+        "--lib",
+        "horizon_file_service::tests"
+      ],
+      "environment": "srv22075 portable Git graph and existing cache"
+    },
+    {
       "id": "T4-PORTABLE-SOURCE-PINNED-RELEASE",
       "status": "pending",
       "work": "Build exact source-pinned Horizon-enabled release binaries and run focused authority and destination tests. Rebuild engine from same SSDB pin and unchanged engine lock. Qualify signed packaging and actual independent authority on both hosts.",

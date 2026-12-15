@@ -1038,7 +1038,9 @@
     "independent_closure": false,
     "qualification": "pending",
     "separate_worker_uid": true,
-    "grant_result_deadline": "grant expiry plus 2s; timeout closes without retry"
+    "grant_result_deadline": "grant expiry plus 2s; timeout closes without retry",
+    "stop_response": "Stopped only after successful carrier drainage; failed drainage is RefusedOrUncertain",
+    "preserves_pending_owner_reply_on_carrier_exit": true
   },
   "portable_horizon_dependency_graph": {
     "mini_horizon_revision": "3fb5ec0e60e94edf2003284c2889fafc0a8bca3d",

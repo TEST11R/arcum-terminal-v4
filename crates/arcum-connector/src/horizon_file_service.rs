@@ -283,13 +283,20 @@ async fn grants(
     listener: UnixListener, owner: Peer, config: &Config, enrolled: &Enrollment,
     device: &FileDevice, key: Arc<SigningKey>,
     queue: mpsc::Sender<GrantedFileWork<Loader, Key>>,
-) -> io::Result<()> {
+    mut stopped: watch::Receiver<bool>,
+) -> io::Result<Option<UnixStream>> {
     loop {
+        if *stopped.borrow() || stopped.has_changed().is_err() { return Ok(None); }
         let remaining = enrolled.expires_at.ok_or_else(refused)?
             .checked_sub(now()?).filter(|n| *n > 0).ok_or_else(refused)?;
-        let (mut stream, _) = match tokio::time::timeout(
-            Duration::from_secs(remaining.min(60)), listener.accept(),
-        ).await {
+        let accepted = tokio::select! {
+            biased;
+            _ = stopped.changed() => return Ok(None),
+            accepted = tokio::time::timeout(
+                Duration::from_secs(remaining.min(60)), listener.accept(),
+            ) => accepted,
+        };
+        let (mut stream, _) = match accepted {
             Ok(value) => value?,
             Err(_) => continue,
         };
@@ -297,12 +304,13 @@ async fn grants(
         let request = read_request(&mut stream).await?;
         match request {
             GrantRequest::Stop => {
-                reply(&mut stream, &GrantReply::Stopped).await?;
-                return Ok(());
+                // Keep the request open until the carrier has drained.
+                return Ok(Some(stream));
             }
             GrantRequest::Run { nonce, expires, capability } => {
                 let checked = now()?;
-                if enrollment(&config.enrollment_directory)? != *enrolled
+                if *stopped.borrow() || stopped.has_changed().is_err()
+                    || enrollment(&config.enrollment_directory)? != *enrolled
                     || nonce.is_nil() || expires <= checked || expires > checked.saturating_add(30)
                     || enrolled.expires_at.is_none_or(|e| expires > e)
                     || !capability_allowed(enrolled, capability, device)
@@ -386,23 +394,88 @@ pub async fn serve(path: &Path) -> io::Result<()> {
     ).map_err(|_| refused())?;
     let (tx, rx) = horizon_file::grant_queue();
     let (stop, stopped) = watch::channel(false);
-    let carrier = horizon_file::serve_until_stopped(&server, device.clone(), rx, stopped);
-    let owner_loop = grants(control, owner, &config, &enrolled, &device, key, tx);
+    let carrier = horizon_file::serve_until_stopped(&server, device.clone(), rx, stopped.clone());
+    let owner_loop = grants(control, owner, &config, &enrolled, &device, key, tx, stopped);
+    drain_owner_and_carrier(carrier, owner_loop, stop).await
+}
+
+// Retain both futures until completion. In particular, a carrier returning its
+// final result must not cancel the owner's pending delivery of that result.
+async fn drain_owner_and_carrier<C, O>(
+    carrier: C, owner: O, stop: watch::Sender<bool>,
+) -> io::Result<()>
+where
+    C: std::future::Future<Output = Result<u64, horizon_file::HorizonFileError>>,
+    O: std::future::Future<Output = io::Result<Option<UnixStream>>>,
+{
     tokio::pin!(carrier);
-    tokio::pin!(owner_loop);
-    tokio::select! {
-        result = &mut carrier => result.map(|_| ()).map_err(|_| refused()),
-        result = &mut owner_loop => {
+    tokio::pin!(owner);
+    let (drained, owner_result) = tokio::select! {
+        result = &mut carrier => {
             let _ = stop.send(true);
-            let drained = carrier.await.map(|_| ()).map_err(|_| refused());
-            result.and(drained)
+            (result, owner.await)
         }
+        result = &mut owner => {
+            let _ = stop.send(true);
+            (carrier.await, result)
+        }
+    };
+    let request = owner_result?;
+    let result = drained.map(|_| ()).map_err(|_| refused());
+    if let Some(mut stream) = request {
+        let response = if result.is_ok() { GrantReply::Stopped }
+            else { GrantReply::RefusedOrUncertain };
+        reply(&mut stream, &response).await?;
     }
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn carrier_exit_preserves_owner_result_delivery() {
+        let (stop, mut stopped) = watch::channel(false);
+        let delivered = std::sync::atomic::AtomicBool::new(false);
+        let owner = async {
+            stopped.changed().await.unwrap();
+            tokio::task::yield_now().await;
+            delivered.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(None)
+        };
+        drain_owner_and_carrier(async { Ok(1) }, owner, stop).await.unwrap();
+        assert!(delivered.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn stop_acknowledgement_waits_for_drain_and_preserves_failure() {
+        for success in [true, false] {
+            let (mut client, server) = UnixStream::pair().unwrap();
+            let (stop, mut stopped) = watch::channel(false);
+            let (release, released) = oneshot::channel();
+            let carrier = async {
+                stopped.changed().await.unwrap();
+                released.await.unwrap();
+                if success { Ok(1) } else { Err(horizon_file::HorizonFileError::Transport) }
+            };
+            let service = drain_owner_and_carrier(carrier, async { Ok(Some(server)) }, stop);
+            let peer = async {
+                // Stop acceptance alone must not produce a success response.
+                assert!(tokio::time::timeout(Duration::from_millis(20), client.read_u32()).await.is_err());
+                release.send(()).unwrap();
+                let n = client.read_u32().await.unwrap() as usize;
+                assert!(n > 0 && n <= MAX_CONTROL);
+                let mut body = vec![0; n];
+                client.read_exact(&mut body).await.unwrap();
+                let response: GrantReply = serde_json::from_slice(&body).unwrap();
+                assert_eq!(matches!(response, GrantReply::Stopped), success);
+                assert_eq!(matches!(response, GrantReply::RefusedOrUncertain), !success);
+            };
+            let (result, ()) = tokio::join!(service, peer);
+            assert_eq!(result.is_ok(), success);
+        }
+    }
+
     #[test]
     fn protected_paths_cannot_be_exported() {
         assert!(overlaps(Path::new("/data"), Path::new("/data/device/key")));
