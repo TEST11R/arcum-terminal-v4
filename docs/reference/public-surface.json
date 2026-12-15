@@ -977,7 +977,8 @@
     "ordinary_binary_activation": false,
     "remote_console_qualified": false,
     "qualification": "pending",
-    "console_recheck_on_new_open": "current native enrollment and TerminalOpen capability"
+    "console_recheck_on_new_open": "current native enrollment and TerminalOpen capability",
+    "file_recheck_on_new_open": "current native enrollment and FilesRead/FilesWrite capabilities"
   },
   "bridge_disposable_file_read_probe": {
     "path": "scripts/bridge_file_read_probe.py",
