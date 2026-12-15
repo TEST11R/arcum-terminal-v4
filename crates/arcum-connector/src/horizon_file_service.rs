@@ -159,6 +159,11 @@ fn capability_allowed(e: &Enrollment, capability: Capability, device: &FileDevic
         _ => false,
     }
 }
+fn grant_expiry_valid(enrollment_expires: Option<u64>, checked: u64, expires: u64) -> bool {
+    expires > checked
+        && expires <= checked.saturating_add(30)
+        && enrollment_expires.is_none_or(|limit| expires <= limit)
+}
 
 struct Key(Arc<SigningKey>);
 impl DeviceSigner for Key {
@@ -287,8 +292,10 @@ async fn grants(
 ) -> io::Result<Option<UnixStream>> {
     loop {
         if *stopped.borrow() || stopped.has_changed().is_err() { return Ok(None); }
-        let remaining = enrolled.expires_at.ok_or_else(refused)?
-            .checked_sub(now()?).filter(|n| *n > 0).ok_or_else(refused)?;
+        let remaining = match enrolled.expires_at {
+            Some(limit) => limit.checked_sub(now()?).filter(|n| *n > 0).ok_or_else(refused)?,
+            None => 60,
+        };
         let accepted = tokio::select! {
             biased;
             _ = stopped.changed() => return Ok(None),
@@ -311,8 +318,7 @@ async fn grants(
                 let checked = now()?;
                 if *stopped.borrow() || stopped.has_changed().is_err()
                     || enrollment(&config.enrollment_directory)? != *enrolled
-                    || nonce.is_nil() || expires <= checked || expires > checked.saturating_add(30)
-                    || enrolled.expires_at.is_none_or(|e| expires > e)
+                    || nonce.is_nil() || !grant_expiry_valid(enrolled.expires_at, checked, expires)
                     || !capability_allowed(enrolled, capability, device)
                 {
                     reply(&mut stream, &GrantReply::RefusedOrUncertain).await?;
@@ -433,6 +439,14 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn grant_expiry_accepts_perpetual_enrollment_but_never_extends_a_lease() {
+        assert!(grant_expiry_valid(None, 100, 130));
+        assert!(grant_expiry_valid(Some(115), 100, 115));
+        assert!(!grant_expiry_valid(Some(115), 100, 116));
+        assert!(!grant_expiry_valid(None, 100, 131));
+        assert!(!grant_expiry_valid(None, 100, 100));
+    }
     #[tokio::test]
     async fn carrier_exit_preserves_owner_result_delivery() {
         let (stop, mut stopped) = watch::channel(false);
