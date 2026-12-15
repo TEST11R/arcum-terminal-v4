@@ -2128,7 +2128,7 @@ fn exercise_terminal_http(path: &Path, fixture: HttpFixture, visibility: Uuid, g
     });
     let (entered, exchange_entered) = mpsc::channel();
     let (resume_exchange, resume) = mpsc::channel();
-    let registry = RouteRegistry::validate(vec![fixture.route.clone()]).unwrap();
+    let registry = arcum_store::route_registry::RouteRegistry::validate(vec![fixture.route.clone()]).unwrap();
     let native_registry = ShipRuntimeRegistry::open(
         &registry, fixture.route.scope, &fixture.connection,
     ).unwrap();

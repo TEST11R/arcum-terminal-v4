@@ -145,3 +145,7 @@ V4-011: the narrow MAPT-003 laboratory table now requires a reserved durable pol
 - For every implementation write, add an explicit pending check or prerequisite to `docs/reference/bulk-test-queue.json`. Group expensive regression and qualification tests at the end of the batch. Carry unresolved checks forward with their exact source revision, command, environment and evidence status.
 - Preserve all existing acceptance criteria. Deferred does not mean passed, and no unqualified change is a production release. Never disable security, bypass native authority or expose a laboratory transport to make a feature appear complete.
 - Keep branch publication non-forced and verify the expected head; report compile failures, unrun tests and deployment state separately.
+
+## Continuation evidence rule (owner request)
+
+Every development summary must include a self-contained next-builder prompt for both Terminal V4 and Mini Horizon, with exact current branch heads, actual implementation revisions, observed build/test evidence including ignored cases, workspace/log locations, concrete blockers and next unfinished implementation assignments. Verify current heads and logs before resuming. Do not equate gateway status, mocked probes or a source commit with an operational release.

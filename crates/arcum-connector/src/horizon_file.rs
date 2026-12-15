@@ -4,8 +4,8 @@
 use crate::read_worker::{self, AuthorityLoader, Device, DeviceSigner, WorkerError};
 use arcum_domain::read_wire::{self, Receipt};
 use mh_sdk::worker::workflow::application::{
-    ApplicationRoute, ApplicationServerSession, ApplicationStreamGrant, MAX_APPLICATION_BYTES,
-    MAX_APPLICATION_CHUNK,
+    ApplicationRoute, ApplicationServer, ApplicationServerSession, ApplicationStreamGrant,
+    KeyProvider, MAX_APPLICATION_BYTES, MAX_APPLICATION_CHUNK,
 };
 use std::{
     io::Cursor,
@@ -15,6 +15,7 @@ use std::{
 use uuid::Uuid;
 
 /// Locally provisioned paths and identity; never deserialize this from a peer.
+#[derive(Clone)]
 pub struct FileDevice {
     pub ship: Uuid,
     pub resource: Uuid,
@@ -166,6 +167,142 @@ where
     Ok(receipt)
 }
 
+/// One exact work item from the independent local authority owner. The
+/// receiver is private in-process provisioning, never a remote grant API.
+/// Each authority loader and signer is used once and then dropped.
+pub struct GrantedFileWork<L, S> {
+    pub nonce: Uuid,
+    pub expires: u64,
+    pub loader: L,
+    pub signer: S,
+    pub outcome: tokio::sync::oneshot::Sender<Result<Receipt, HorizonFileError>>,
+}
+
+/// Bounded queue for an embedding's independent authority service. A full
+/// queue must be handled by that owner; it does not authorize a second route.
+pub const MAX_PENDING_FILE_GRANTS: usize = 8;
+const MAX_FILE_SESSION_OPERATIONS: usize = 64;
+const FILE_IDLE: Duration = Duration::from_secs(10);
+
+pub fn grant_queue<L, S>() -> (
+    tokio::sync::mpsc::Sender<GrantedFileWork<L, S>>,
+    tokio::sync::mpsc::Receiver<GrantedFileWork<L, S>>,
+) {
+    tokio::sync::mpsc::channel(MAX_PENDING_FILE_GRANTS)
+}
+
+enum SessionEnd {
+    Rotate,
+    Stopped,
+    AuthorityClosed,
+}
+
+/// Drive a persistent, independently configured ANP application listener.
+/// Only the authority owner supplies a grant and its exact expiry, loader
+/// and signer. Requests cannot choose a grant, device, key or file root.
+/// A shutdown request stops admission of new work; it never drops an
+/// in-flight blocking worker future. A refused or uncertain exchange ends
+/// the service and is reported to its owner. No nonce is retried here.
+pub async fn serve_until_stopped<P, L, S>(
+    server: &ApplicationServer<P>,
+    device: FileDevice,
+    mut grants: tokio::sync::mpsc::Receiver<GrantedFileWork<L, S>>,
+    mut stop: tokio::sync::watch::Receiver<bool>,
+) -> Result<u64, HorizonFileError>
+where
+    P: KeyProvider + Send + Sync + 'static,
+    L: AuthorityLoader + Send + 'static,
+    S: DeviceSigner + Send + 'static,
+{
+    if device.ship.is_nil()
+        || device.resource.is_nil()
+        || device.connector.is_nil()
+        || device.generation == 0
+        || device.host_identity == [0; 32]
+        || device.public_key == [0; 32]
+        || !device.journal.is_absolute()
+        || device.file_root.as_ref().is_some_and(|p| !p.is_absolute())
+        || device.write_root.as_ref().is_some_and(|p| !p.is_absolute())
+        || (device.file_root.is_none() && device.write_root.is_none())
+        || grants.max_capacity() > MAX_PENDING_FILE_GRANTS
+    {
+        return Err(HorizonFileError::Denied);
+    }
+    let mut completed = 0u64;
+    loop {
+        if *stop.borrow() || stop.has_changed().is_err() || grants.is_closed() && grants.is_empty() {
+            return Ok(completed);
+        }
+        let mut session = tokio::select! {
+            biased;
+            _ = stop.changed() => {
+                if *stop.borrow() || stop.has_changed().is_err() {
+                    return Ok(completed);
+                }
+                continue;
+            }
+            accepted = server.accept() => accepted.map_err(|_| HorizonFileError::Transport)?,
+        };
+        let result = serve_granted_session(
+            &mut session, &device, &mut grants, &mut stop, &mut completed,
+        ).await;
+        // Close only after the current serve_once future has returned. The
+        // receiver is dropped on any failure, so queued work is not replayed.
+        session.close();
+        match result? {
+            SessionEnd::Rotate => {}
+            SessionEnd::Stopped | SessionEnd::AuthorityClosed => return Ok(completed),
+        }
+    }
+}
+
+async fn serve_granted_session<L, S>(
+    session: &mut ApplicationServerSession,
+    device: &FileDevice,
+    grants: &mut tokio::sync::mpsc::Receiver<GrantedFileWork<L, S>>,
+    stop: &mut tokio::sync::watch::Receiver<bool>,
+    completed: &mut u64,
+) -> Result<SessionEnd, HorizonFileError>
+where
+    L: AuthorityLoader + Send + 'static,
+    S: DeviceSigner + Send + 'static,
+{
+    for _ in 0..MAX_FILE_SESSION_OPERATIONS {
+        if *stop.borrow() || stop.has_changed().is_err() {
+            return Ok(SessionEnd::Stopped);
+        }
+        let next = tokio::select! {
+            biased;
+            _ = stop.changed() => return Ok(SessionEnd::Stopped),
+            work = tokio::time::timeout(FILE_IDLE, grants.recv()) => work,
+        };
+        let work = match next {
+            Err(_) => return Ok(SessionEnd::Rotate),
+            Ok(None) => return Ok(SessionEnd::AuthorityClosed),
+            Ok(Some(work)) => work,
+        };
+        // A revoked local submission is not started. No retry or response
+        // can transfer this work to a different nonce.
+        if *stop.borrow() || stop.has_changed().is_err() {
+            return Ok(SessionEnd::Stopped);
+        }
+        if work.outcome.is_closed() {
+            return Err(HorizonFileError::Denied);
+        }
+        let result = serve_once(
+            session, device.clone(), work.nonce, work.expires, work.loader, work.signer,
+        ).await;
+        let success = result.is_ok();
+        // A lost result receiver is uncertain to the authority owner; never
+        // move on and allow it to infer that the operation was not executed.
+        if work.outcome.send(result).is_err() || !success {
+            return Err(HorizonFileError::Transport);
+        }
+        *completed = completed.checked_add(1).ok_or(HorizonFileError::Denied)?;
+    }
+    Ok(SessionEnd::Rotate)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,6 +363,14 @@ mod tests {
         let mut bytes = Vec::new();
         read_wire::send_dispatch(&mut bytes, &signed).unwrap();
         bytes
+    }
+
+    #[test]
+    fn local_grant_queue_is_bounded() {
+        let (sender, receiver) = grant_queue::<(), ()>();
+        assert_eq!(sender.max_capacity(), MAX_PENDING_FILE_GRANTS);
+        assert_eq!(receiver.max_capacity(), MAX_PENDING_FILE_GRANTS);
+        assert!(receiver.is_empty());
     }
 
     #[test]

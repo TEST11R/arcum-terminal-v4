@@ -5,6 +5,23 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-HORIZON-PERSISTENT-FILE-CARRIER",
+      "work": "Compile persistent file carrier against SDK c8c5bbb; verify repeated authorized exchanges, local grant queue limit, idle rotation, stop during in-flight work, closed result receiver and uncertain no-retry behavior using independent native authority.",
+      "status": "pending",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-connector",
+        "--features",
+        "horizon-lab",
+        "horizon_file"
+      ],
+      "environment": "approved pinned dependency graph on srv22075; separate actual authority and paired ANP identities for integration",
+      "source_revision": "parent c2346d8 plus persistent file carrier"
+    },
+    {
       "id": "T4-SCOPED-CONSOLE-NATIVE-STARTUP",
       "work": "Compile and run existing disposable terminal browser integration with exact native startup constructor. Refuse missing terminal capability, mismatched observation/worker key and stale enrollment. Qualify independently provisioned remote terminal transport separately.",
       "status": "pending",

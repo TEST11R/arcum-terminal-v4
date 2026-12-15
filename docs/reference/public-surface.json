@@ -986,5 +986,14 @@
     "sends_one_existing_file_read": true,
     "independent_closure_evidence_required_separately": true,
     "production_qualified": false
+  },
+  "horizon_file_destination_service": {
+    "entrypoint": "horizon_file::serve_until_stopped",
+    "queue": "independently supplied in-process one-use grants; capacity <= 8",
+    "session_operations": 64,
+    "shutdown": "finish current work; stop new admission",
+    "failure": "close; no retry",
+    "ordinary_service_activation": false,
+    "qualification": "pending"
   }
 }
