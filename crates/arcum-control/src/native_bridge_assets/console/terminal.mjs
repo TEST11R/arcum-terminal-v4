@@ -16,12 +16,13 @@ export async function mountTerminal(host, openTransport, options={}){
   toolbar.className='arcum-pty-toolbar';status.setAttribute('role','status');status.textContent='Connecting to authorized terminal…';close.textContent='Disconnect';close.type='button';viewport.className='arcum-pty-viewport';viewport.style.height='min(60vh, 550px)';toolbar.append(status,close);host.append(toolbar,viewport);
   const term=new Terminal({fontFamily:'ui-monospace, SFMono-Regular, Consolas, monospace',fontSize:14,scrollback:2000,cursorBlink:true,disableStdin:true,allowProposedApi:false,theme:{background:'#09142e',foreground:'#bcf4ff',cursor:'#4af2df',selectionBackground:'#315c9b',black:'#071126',red:'#ff759d',green:'#4af2df',yellow:'#ffdf87',blue:'#65a7ff',magenta:'#d399ff',cyan:'#72f2ff',white:'#d8e9ff',brightBlack:'#37568a'}});
   const fit=new FitAddon();term.loadAddon(fit);term.open(viewport);
+  const lifetime=new AbortController();
   let active=true,channel=null,resizeObserver=null,input=null,binary=null,size=null,queue=Promise.resolve(),queuedInput=0,queuedOutput=0,queuedEvents=0;
   function closeChannel(ch){
     try{Promise.resolve(ch?.close()).catch(()=>{});}catch{}
   }
   function stop(reason='Disconnected'){
-    if(!active)return;active=false;options.signal?.removeEventListener("abort",abort);term.options.disableStdin=true;
+    if(!active)return;active=false;options.signal?.removeEventListener("abort",abort);lifetime.abort();term.options.disableStdin=true;
     status.textContent=typeof reason==='string'?reason.slice(0,160):'Remote terminal closed';
     input?.dispose();binary?.dispose();size?.dispose();resizeObserver?.disconnect();
     close.disabled=true;const old=channel;channel=null;closeChannel(old);
@@ -63,7 +64,7 @@ export async function mountTerminal(host, openTransport, options={}){
   }
   try{
     fitSize();
-    const opened=await openTransport({cols:term.cols,rows:term.rows,onBytes:output,onClose(reason){stop(reason||'Remote terminal closed');}});
+    const opened=await openTransport({cols:term.cols,rows:term.rows,signal:lifetime.signal,onBytes:output,onClose(reason){stop(reason||'Remote terminal closed');}});
     if(!active){closeChannel(opened);return stop;}
     if(!opened||typeof opened.send!=='function'||typeof opened.resize!=='function'||typeof opened.close!=='function'){closeChannel(opened);throw Error('Incomplete transport');}
     channel=opened;
