@@ -63,6 +63,18 @@ pub trait TerminalObserver {
         true
     }
 
+    /// The independent supervisor has both signatures after the exact
+    /// native claim check. An owner that schedules a destination can
+    /// require this authenticated envelope, not an unsigned dispatch.
+    fn bind_authenticated_dispatch(
+        &mut self,
+        dispatch: &ReadDispatch,
+        _lease_signature: &[u8; 64],
+        _dispatch_signature: &[u8; 64],
+    ) -> bool {
+        self.bind_dispatch(dispatch)
+    }
+
     /// Independent evidence, not simply verification of the device signature.
     /// Return false if closure is uncertain. No slot may be released then.
     fn independently_closed(&mut self, dispatch: &ReadDispatch, reply: &SignedReply) -> bool;

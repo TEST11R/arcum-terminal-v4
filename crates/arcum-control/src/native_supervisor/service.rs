@@ -3,6 +3,7 @@
 //! policy verification and typed signing. No browser or worker is the owner.
 use super::*;
 pub mod destination;
+pub mod owner_claim;
 use crate::native_provision::Pin;
 use arcum_domain::{common_authority::Issuer, inventory::{RelationKind, RelationRule, ResourceType}, typed_read::ReadTool};
 use arcum_store::{mapper::{Purpose, RackRoute}, route_registry::RouteRegistry};
@@ -17,7 +18,7 @@ use std::{collections::HashSet, fs, os::unix::{fs::{FileTypeExt, MetadataExt, Pe
 pub enum OwnerRequest {
     Fresh { resource: InventoryResource, kind: AuthorityKind },
     Approve { lease: Lease, operation: ReadRequest },
-    Bind(ReadDispatch),
+    Bind(owner_claim::OwnerClaim),
     Closed { dispatch: ReadDispatch, reply: SignedReply },
 }
 #[derive(Serialize, Deserialize)]
@@ -93,8 +94,18 @@ fn owner_approval(session: &OwnerSession, lease: &Lease, operation: &ReadRequest
 }
 struct Observer(OwnerSession);
 impl TerminalObserver for Observer {
-    fn bind_dispatch(&mut self, dispatch: &ReadDispatch) -> bool {
-        matches!(owner_exchange(&self.0, &OwnerRequest::Bind(dispatch.clone())), Ok(OwnerReply::Accepted))
+    fn bind_dispatch(&mut self, _: &ReadDispatch) -> bool {
+        // No legacy unsigned request for the deployment owner.
+        false
+    }
+    fn bind_authenticated_dispatch(&mut self, dispatch: &ReadDispatch,
+        lease_signature: &[u8;64], dispatch_signature: &[u8;64]) -> bool {
+        let claim = owner_claim::OwnerClaim {
+            dispatch: dispatch.clone(),
+            lease_signature: lease_signature.to_vec(),
+            dispatch_signature: dispatch_signature.to_vec(),
+        };
+        matches!(owner_exchange(&self.0, &OwnerRequest::Bind(claim)), Ok(OwnerReply::Accepted))
     }
     fn independently_closed(&mut self, dispatch: &ReadDispatch, reply: &SignedReply) -> bool {
         matches!(owner_exchange(&self.0, &OwnerRequest::Closed { dispatch: dispatch.clone(), reply: reply.clone() }), Ok(OwnerReply::Accepted))

@@ -589,7 +589,7 @@ pub fn serve_peer(
         return Err(DeliveryError::Unconfirmed);
     };
     if bound != dispatch || now()? >= lease.expires_at
-        || !material.observer.bind_dispatch(&dispatch)
+        || !material.observer.bind_authenticated_dispatch(&dispatch, &signature, &signed)
     {
         return Err(DeliveryError::Unconfirmed);
     }
