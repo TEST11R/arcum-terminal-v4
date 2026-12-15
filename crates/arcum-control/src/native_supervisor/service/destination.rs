@@ -36,6 +36,7 @@ impl DestinationGrantRoute {
     pub fn new(route: UnixPeerRoute, worker_pid: NonZeroU32) -> Self {
         Self { route, worker_pid }
     }
+    pub fn worker_pid(&self) -> NonZeroU32 { self.worker_pid }
     /// Independent local owner must first verify the exact native claim.
     /// No caller-selected endpoint, automatic permission or retry.
     pub fn begin(&self, dispatch: &ReadDispatch) -> Result<PendingDestinationGrant, DeliveryError> {
