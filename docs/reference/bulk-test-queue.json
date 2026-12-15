@@ -5,6 +5,26 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-DESTINATION-PERPETUAL-ENROLLMENT",
+      "status": "pending",
+      "work": "Verify permanent enrollment remains connected and accepts only exact short grants; finite enrollment caps grants at its own expiry. Qualify actual independent owner, attestor and cross-host operation separately.",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "arcum-connector",
+        "--features",
+        "horizon-lab",
+        "--lib",
+        "grant_expiry_accepts_perpetual_enrollment_but_never_extends_a_lease"
+      ],
+      "environment": "srv22075 existing Cargo cache and registry config",
+      "source_revision": "a0945ac3e6f79daf219a38cc5eb4e42a8ffee74a",
+      "evidence": "focused test running; live cross-host operation not verified"
+    },
+    {
       "id": "T4-CONSOLE-ROUTE-REVOCATION-ON-OPEN",
       "status": "pending",
       "work": "Compile scoped Console runtime with native registry retained; verify a connector revoked after mount cannot open a new terminal while active sessions still use per-frame authority checks.",
