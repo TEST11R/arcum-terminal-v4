@@ -1050,5 +1050,7 @@
     "lock_sha256": "ca0a2a345c810e6d383916ba2a6762ab73f1f2aec7fc07141df523fba640f131",
     "qualification": "locked native cargo check passed; signed build and live operation pending",
     "engine_source_changed": false
-  }
+  },
+  "supervisor_frame_deadline_seconds": 10,
+  "supervisor_partial_io_refreshes_deadline": false
 }

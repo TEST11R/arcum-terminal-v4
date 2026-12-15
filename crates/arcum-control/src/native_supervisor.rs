@@ -19,7 +19,7 @@ use arcum_store::ship_authority::runtime_registry::{
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
-    io::{Read, Write},
+    io::{self, Read, Write},
     num::NonZeroU32,
     os::unix::net::UnixStream,
     sync::{Arc, Mutex},
@@ -71,7 +71,7 @@ fn now() -> Result<u64, DeliveryError> {
     SystemTime::now().duration_since(UNIX_EPOCH)
         .map(|time| time.as_secs()).map_err(|_| DeliveryError::Clock)
 }
-fn send<T: Serialize>(io: &mut UnixStream, value: &T) -> Result<(), DeliveryError> {
+fn send<T: Serialize>(io: &mut impl Write, value: &T) -> Result<(), DeliveryError> {
     let bytes = serde_json::to_vec(value).map_err(|_| DeliveryError::Transport)?;
     if bytes.is_empty() || bytes.len() > MAX_FRAME {
         return Err(DeliveryError::Transport);
@@ -80,7 +80,7 @@ fn send<T: Serialize>(io: &mut UnixStream, value: &T) -> Result<(), DeliveryErro
     io.write_all(&bytes).map_err(|_| DeliveryError::Transport)?;
     io.flush().map_err(|_| DeliveryError::Transport)
 }
-fn receive<T: DeserializeOwned>(io: &mut UnixStream) -> Result<T, DeliveryError> {
+fn receive<T: DeserializeOwned>(io: &mut impl Read) -> Result<T, DeliveryError> {
     let mut size = [0; 4];
     io.read_exact(&mut size).map_err(|_| DeliveryError::Transport)?;
     let size = u32::from_be_bytes(size) as usize;
@@ -99,24 +99,44 @@ impl Wire {
     fn new(stream: UnixStream) -> Self {
         Self { stream, end: Instant::now() + MAX_SESSION }
     }
-    fn ready(&self) -> Result<(), DeliveryError> {
-        let remaining = self.end.checked_duration_since(Instant::now())
-            .filter(|d| !d.is_zero()).ok_or(DeliveryError::Clock)?.min(MAX_IO);
-        self.stream.set_read_timeout(Some(remaining)).map_err(|_| DeliveryError::Transport)?;
-        self.stream.set_write_timeout(Some(remaining)).map_err(|_| DeliveryError::Transport)
+    fn frame(&mut self) -> FrameIo<'_> {
+        FrameIo { stream: &mut self.stream, end: self.end.min(Instant::now() + MAX_IO) }
     }
     fn send<T: Serialize>(&mut self, value: &T) -> Result<(), DeliveryError> {
-        self.ready()?;
-        send(&mut self.stream, value)?;
-        self.ready()
+        send(&mut self.frame(), value)
     }
     fn receive<T: DeserializeOwned>(&mut self) -> Result<T, DeliveryError> {
-        self.ready()?;
-        let value = receive(&mut self.stream)?;
-        self.ready()?;
+        receive(&mut self.frame())
+    }
+}
+
+// Socket timeouts apply to individual syscalls, not read_exact/write_all.
+// Recompute the remaining absolute frame budget for every partial transfer so
+// a trickling peer cannot retain signing/closure custody past the deadline.
+struct FrameIo<'a> { stream: &'a mut UnixStream, end: Instant }
+impl FrameIo<'_> {
+    fn transfer<T>(&mut self, f: impl FnOnce(&mut UnixStream) -> io::Result<T>) -> io::Result<T> {
+        let remaining = self.end.checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero()).ok_or(io::ErrorKind::TimedOut)?;
+        self.stream.set_read_timeout(Some(remaining))?;
+        self.stream.set_write_timeout(Some(remaining))?;
+        let value = f(self.stream)?;
+        if Instant::now() >= self.end { return Err(io::ErrorKind::TimedOut.into()); }
         Ok(value)
     }
 }
+impl Read for FrameIo<'_> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        self.transfer(|stream| stream.read(bytes))
+    }
+}
+impl Write for FrameIo<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.transfer(|stream| stream.write(bytes))
+    }
+    fn flush(&mut self) -> io::Result<()> { self.transfer(|stream| stream.flush()) }
+}
+
 type Session = Arc<Mutex<Option<Wire>>>;
 fn exchange(session: &Session, request: &Request) -> Result<Reply, DeliveryError> {
     let mut locked = session.lock().map_err(|_| DeliveryError::Transport)?;
@@ -436,6 +456,24 @@ pub fn serve_peer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn partial_frame_progress_cannot_extend_custody_deadline() {
+        let (mut stream, mut peer) = UnixStream::pair().unwrap();
+        let writer = std::thread::spawn(move || {
+            for _ in 0..30 {
+                if peer.write_all(b"x").is_err() { break; }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let start = Instant::now();
+        let mut framed = FrameIo { stream: &mut stream, end: start + Duration::from_millis(50) };
+        let error = framed.read_exact(&mut [0; 30]).unwrap_err();
+        assert!(matches!(error.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock));
+        assert!(start.elapsed() < Duration::from_millis(250));
+        drop(stream);
+        writer.join().unwrap();
+    }
+
     #[test]
     fn remote_signer_cannot_sign_arbitrary_bytes() {
         let session = Arc::new(Mutex::new(None));

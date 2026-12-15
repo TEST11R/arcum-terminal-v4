@@ -5,6 +5,24 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-SUPERVISOR-ABSOLUTE-FRAME-DEADLINE",
+      "status": "pending",
+      "work": "Check partial socket reads cannot extend the supervisor frame deadline; retain existing whole-session deadline and fail-closed custody.",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "arcum-control",
+        "--features",
+        "horizon-lab",
+        "--lib",
+        "native_supervisor::tests"
+      ],
+      "source_revision": "parent d7cae8dd781afbc638ef3b7f1dff0d2148219848 plus absolute frame deadline"
+    },
+    {
       "id": "T4-DESTINATION-DRAIN-RESULT",
       "status": "pending",
       "work": "Preserve owner result delivery on carrier exit; acknowledge Stop only after successful drainage, report uncertainty on failed drain. Run lifecycle tests and qualify service shutdown with real destination authority.",
