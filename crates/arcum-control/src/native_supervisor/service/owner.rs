@@ -4,7 +4,8 @@
 //! observer must be provisioned by the embedding.
 use super::*;
 use super::{destination::DestinationGrantRoute, owner_claim::OwnerClaim};
-use arcum_domain::read_wire::Receipt;
+mod configured;
+pub use configured::serve;
 
 pub struct FreshFileObservation {
     pub worker_pid: NonZeroU32,
@@ -17,7 +18,10 @@ pub struct FreshFileObservation {
 /// receipt, process existence, or successful transport. No default exists.
 pub trait FileOwnerEvidence {
     fn fresh(&mut self, resource: &InventoryResource) -> Result<FreshFileObservation, DeliveryError>;
-    fn independently_closed(&mut self, dispatch: &ReadDispatch, receipt: &Receipt) -> bool;
+    /// Establish independent custody of the exact signed claim before
+    /// destination scheduling. No default or receipt-only implementation.
+    fn bind_claim(&mut self, claim: &OwnerClaim) -> bool;
+    fn independently_closed(&mut self, dispatch: &ReadDispatch, reply: &SignedReply) -> bool;
 }
 
 pub struct FileOwner<'a> {
@@ -141,6 +145,9 @@ impl FileOwner<'_> {
         // This independently re-introspects the exact credential and resolves
         // the still-current committed claim from native SSDB before queuing.
         claim.authorize(self.pin, kind, &policy, &fresh.observation, &fresh.signature)?;
+        if !evidence.bind_claim(&claim) || now()? >= claim.dispatch.lease.expires_at {
+            return Err(DeliveryError::Unconfirmed);
+        }
         let pending = self.destination.begin(&claim.dispatch)?;
         if now()? >= claim.dispatch.lease.expires_at { return Err(DeliveryError::Clock); }
         wire.send(&OwnerReply::Accepted)?;
@@ -148,10 +155,10 @@ impl FileOwner<'_> {
             return Err(DeliveryError::Unconfirmed);
         };
         if dispatch != claim.dispatch { return Err(DeliveryError::Unconfirmed); }
-        let receipt = pending.device_receipt(&reply, &self.pin.observation_key)?;
+        pending.device_receipt(&reply, &self.pin.observation_key)?;
         // A signed and correlated device receipt still cannot establish
         // independent closure or authorize the native slot to be released.
-        if !evidence.independently_closed(&dispatch, &receipt) {
+        if !evidence.independently_closed(&dispatch, &reply) {
             return Err(DeliveryError::Unconfirmed);
         }
         wire.send(&OwnerReply::Accepted)

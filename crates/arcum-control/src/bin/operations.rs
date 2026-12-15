@@ -3,7 +3,18 @@ use arcum_domain::Panel;
 
 fn main() {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() == Some(std::ffi::OsStr::new("supervisor")) {
+    let command = args.next();
+    if command.as_deref() == Some(std::ffi::OsStr::new("file-owner")) {
+        let config = args.next().expect("file-owner requires protected CONFIG");
+        assert!(args.next().is_none(), "file-owner requires exactly one CONFIG");
+        #[cfg(all(feature = "horizon-lab", target_os = "linux"))]
+        arcum_control::native_supervisor::service::owner::serve(std::path::Path::new(&config))
+            .expect("independent file owner refused or stopped");
+        #[cfg(not(all(feature = "horizon-lab", target_os = "linux")))]
+        { let _ = config; panic!("file-owner requires Horizon-enabled Linux"); }
+        return;
+    }
+    if command.as_deref() == Some(std::ffi::OsStr::new("supervisor")) {
         let config = args.next().expect("supervisor requires protected CONFIG");
         assert!(args.next().is_none(), "supervisor requires exactly one CONFIG");
         #[cfg(all(feature = "horizon-lab", target_os = "linux"))]
