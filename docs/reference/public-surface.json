@@ -1013,5 +1013,12 @@
     "private_signing_keys_in_bridge": false,
     "remote_console_qualified": false,
     "qualification": "pending"
+  },
+  "native_supervisor_native_policy": {
+    "adapter": "NativeMemberPolicy",
+    "typed_operation_before_lease": true,
+    "exact_native_claim": true,
+    "independent_member_and_approval_callback_required": true,
+    "production_service_qualified": false
   }
 }

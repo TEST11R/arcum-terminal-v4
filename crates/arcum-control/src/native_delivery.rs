@@ -30,6 +30,14 @@ pub trait DispatchSigner {
     fn sign_lease(&mut self, lease: &Lease) -> Result<[u8; 64], DeliveryError> {
         self.sign(&lease.signing_bytes())
     }
+    fn sign_lease_for(&mut self, lease: &Lease, operation: &arcum_domain::typed_read::ReadRequest) -> Result<[u8; 64], DeliveryError> {
+        let bytes = operation.canonical_bytes().map_err(|_| DeliveryError::Signer)?;
+        if lease.binding.capability != operation.capability()
+            || lease.binding.operation_digest != arcum_domain::execution_authority::operation_digest(&bytes) {
+            return Err(DeliveryError::Signer);
+        }
+        self.sign_lease(lease)
+    }
     fn sign_dispatch(&mut self, dispatch: &ReadDispatch) -> Result<[u8; 64], DeliveryError> {
         self.sign(&dispatch.signing_bytes().map_err(|_| DeliveryError::Signer)?)
     }

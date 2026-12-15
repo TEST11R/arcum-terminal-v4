@@ -5,6 +5,23 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-NATIVE-SUPERVISOR-POLICY",
+      "work": "Compile native typed policy adapter and run native SSDB tests for changed operation, stale member/grant/issuer/device, wrong approval callback, missing claim, independent signer and closure. No service qualification until actual independent Auth/AMF callback and observer are deployed.",
+      "status": "pending",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "--features",
+        "horizon-lab",
+        "native_supervisor"
+      ],
+      "environment": "approved pinned graph, native SSDB lab and independent authority",
+      "source_revision": "parent ccf0475 plus typed native policy adapter"
+    },
+    {
       "id": "T4-ORDINARY-PROTECTED-RUNTIME-STARTUP",
       "work": "Compile ordinary operations binary with Horizon SDK 055fbbc. Verify protected sidecar, no fallback, wrong Ship, duplicate routes, exact enrollment, pinned supervisor and deferred client. Run actual cross-host operations only with independent authority.",
       "status": "pending",

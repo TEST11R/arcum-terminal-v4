@@ -127,7 +127,7 @@ pub enum Denied { Invalid, Stale, Inactive, Mode, Ceiling, Time, Signature }
 /// not reserve the nonce or fence a remote worker. The execution adapter must
 /// atomically consume the nonce with current revision checks and audit intent
 /// in qualified durable storage, and enforce cancellation/expiry afterward.
-pub fn verify_exact_lease(lease: &Lease, signature: &[u8; 64], current: &CurrentAuthority,
+pub fn verify_exact_lease_scope(lease: &Lease, current: &CurrentAuthority,
     now: u64) -> Result<(), Denied> {
     if !lease.binding.valid() || !current.binding.valid() || lease.nonce.is_nil() {
         return Err(Denied::Invalid);
@@ -143,6 +143,15 @@ pub fn verify_exact_lease(lease: &Lease, signature: &[u8; 64], current: &Current
         now < lease.issued_at || now >= lease.expires_at || lease.expires_at > current.valid_until {
         return Err(Denied::Time);
     }
+    Ok(())
+}
+
+/// Verify both the exact current scope and the independent issuer signature.
+/// The unsigned scope check is only a precondition for a trusted issuer; it
+/// does not admit a job, authorize execution or replace signature verification.
+pub fn verify_exact_lease(lease: &Lease, signature: &[u8; 64], current: &CurrentAuthority,
+    now: u64) -> Result<(), Denied> {
+    verify_exact_lease_scope(lease, current, now)?;
     let key = VerifyingKey::from_bytes(&current.issuer_public_key).map_err(|_| Denied::Signature)?;
     key.verify_strict(&lease.signing_bytes(), &Signature::from_bytes(signature))
         .map_err(|_| Denied::Signature)

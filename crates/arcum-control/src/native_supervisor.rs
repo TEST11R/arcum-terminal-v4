@@ -8,12 +8,15 @@ use crate::{
     native_terminal_unix::TerminalAuthorityProvider,
 };
 use arcum_domain::{
-    execution_authority::{Capability, Lease},
+    execution_authority::{self, Actor, Capability, Lease},
     inventory::InventoryResource,
     read_wire::SignedReply,
-    typed_read::ReadDispatch,
+    ship::ShipContext,
+    typed_read::{ReadDispatch, ReadRequest},
 };
-use arcum_store::ship_authority::runtime_registry::{observation_bytes, HostObservation};
+use arcum_store::ship_authority::runtime_registry::{
+    observation_bytes, Catalog, HostObservation, ReadQuery, ShipRuntimeRegistry,
+};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
     io::{Read, Write},
@@ -45,7 +48,7 @@ impl AuthorityKind {
 #[serde(deny_unknown_fields)]
 enum Request {
     Fresh { resource: InventoryResource, kind: AuthorityKind },
-    Lease(Lease),
+    Lease { lease: Lease, operation: ReadRequest },
     Dispatch(ReadDispatch),
     Bind(ReadDispatch),
     Closed { dispatch: ReadDispatch, reply: SignedReply },
@@ -196,9 +199,13 @@ impl DispatchSigner for RemoteSigner {
         // Never expose an arbitrary-byte signing oracle.
         Err(DeliveryError::Signer)
     }
-    fn sign_lease(&mut self, lease: &Lease) -> Result<[u8; 64], DeliveryError> {
-        if !self.issuer { return Err(DeliveryError::Signer); }
-        self.request(Request::Lease(lease.clone()), &lease.signing_bytes())
+    fn sign_lease(&mut self, _: &Lease) -> Result<[u8; 64], DeliveryError> {
+        // Native policy resolution requires the complete typed operation.
+        Err(DeliveryError::Signer)
+    }
+    fn sign_lease_for(&mut self, lease: &Lease, operation: &ReadRequest) -> Result<[u8; 64], DeliveryError> {
+        if !self.issuer || !operation_matches(lease, operation) { return Err(DeliveryError::Signer); }
+        self.request(Request::Lease { lease: lease.clone(), operation: operation.clone() }, &lease.signing_bytes())
     }
     fn sign_dispatch(&mut self, dispatch: &ReadDispatch) -> Result<[u8; 64], DeliveryError> {
         if self.issuer { return Err(DeliveryError::Signer); }
@@ -223,9 +230,103 @@ impl TerminalObserver for RemoteObserver {
 /// Re-resolve exact enrolled actor/grant/tool/policy and current native claim;
 /// never use a client supplied snapshot as authorization.
 pub trait SupervisorPolicy {
-    fn authorize_lease(&self, lease: &Lease) -> Result<(), DeliveryError>;
-    fn authorize_claim(&self, dispatch: &ReadDispatch, lease_signature: &[u8; 64])
+    fn authorize_lease(&self, lease: &Lease, operation: &ReadRequest,
+        observation: &HostObservation, observation_signature: &[u8; 64])
         -> Result<(), DeliveryError>;
+    fn authorize_claim(&self, dispatch: &ReadDispatch, lease_signature: &[u8; 64],
+        observation: &HostObservation, observation_signature: &[u8; 64])
+        -> Result<(), DeliveryError>;
+}
+
+fn operation_matches(lease: &Lease, operation: &ReadRequest) -> bool {
+    lease.binding.capability == operation.capability()
+        && operation.canonical_bytes().is_ok_and(|bytes|
+            execution_authority::operation_digest(&bytes) == lease.binding.operation_digest)
+}
+
+/// Actual native SSDB policy verification for a supervisor session. The
+/// independent account/approval owner MUST supply a fresh authenticated
+/// member context for this exact lease and operation on every call. The
+/// callback is not derived from the actor UUID in the request. No permissive
+/// default or local fixture account is provided.
+pub struct NativeMemberPolicy<'a, A> {
+    pub registry: &'a ShipRuntimeRegistry,
+    pub catalog: Catalog<'a>,
+    pub pin: &'a RoutePin,
+    pub authenticate: A,
+}
+
+impl<A> NativeMemberPolicy<'_, A>
+where A: Fn(&Lease, &ReadRequest) -> Result<(ShipContext, u64), DeliveryError>
+{
+    fn member(&self, lease: &Lease, operation: &ReadRequest) -> Result<ShipContext, DeliveryError> {
+        let b = &lease.binding;
+        if b.actor_kind != Actor::Member || !operation_matches(lease, operation)
+            || b.ship != self.pin.resource.ship_id || b.resource != self.pin.resource.id
+            || b.resource_revision != self.pin.resource.revision
+            || b.connector != self.pin.connector || b.connector_generation != self.pin.generation {
+            return Err(DeliveryError::Signer);
+        }
+        let (ctx, deadline) = (self.authenticate)(lease, operation)?;
+        let checked = now()?;
+        if ctx.user_id() != b.actor || ctx.ship_id() != b.ship
+            || ctx.membership_id() != b.membership_or_delegation
+            || ctx.membership_revision() != b.authority_revision
+            || ctx.policy_revision() != b.policy_revision
+            || checked >= deadline || lease.expires_at > deadline {
+            return Err(DeliveryError::Signer);
+        }
+        Ok(ctx)
+    }
+}
+
+impl<A> SupervisorPolicy for NativeMemberPolicy<'_, A>
+where A: Fn(&Lease, &ReadRequest) -> Result<(ShipContext, u64), DeliveryError>
+{
+    fn authorize_lease(&self, lease: &Lease, operation: &ReadRequest,
+        observation: &HostObservation, observation_signature: &[u8; 64])
+        -> Result<(), DeliveryError> {
+        let ctx = self.member(lease, operation)?;
+        let b = &lease.binding;
+        let resolved = self.registry.resolve_operation(&ctx, &self.catalog, &ReadQuery {
+            resource: b.resource, tool: b.tool, grant: b.grant, job: b.job, operation,
+            observation, observation_signature, independent_host_identity: self.pin.independent_host,
+            allocation: None, now: now()?,
+        })?;
+        let current = resolved.prepare_member(&ctx)?;
+        if current.issuer_public_key != self.pin.issuer_key {
+            return Err(DeliveryError::Signer);
+        }
+        execution_authority::verify_exact_lease_scope(lease, &current, now()?)
+            .map_err(|_| DeliveryError::Signer)
+    }
+
+    fn authorize_claim(&self, dispatch: &ReadDispatch, lease_signature: &[u8; 64],
+        observation: &HostObservation, observation_signature: &[u8; 64])
+        -> Result<(), DeliveryError> {
+        let lease = &dispatch.lease;
+        let ctx = self.member(lease, &dispatch.operation)?;
+        let b = &lease.binding;
+        let resolved = self.registry.resolve_operation(&ctx, &self.catalog, &ReadQuery {
+            resource: b.resource, tool: b.tool, grant: b.grant, job: b.job, operation: &dispatch.operation,
+            observation, observation_signature, independent_host_identity: self.pin.independent_host,
+            allocation: None, now: now()?,
+        })?;
+        let snapshot = match b.capability {
+            Capability::FilesRead => resolved.claimed_file_read_snapshot_for_worker(
+                &ctx, dispatch, lease_signature, &self.pin.observation_key)?,
+            Capability::FilesWrite => resolved.claimed_file_write_snapshot(
+                &ctx, dispatch, lease_signature, &self.pin.observation_key)?,
+            Capability::TerminalOpen => resolved.claimed_terminal_snapshot(
+                &ctx, dispatch, lease_signature, &self.pin.observation_key)?,
+            _ => return Err(DeliveryError::Signer),
+        };
+        if snapshot.current.issuer_public_key != self.pin.issuer_key {
+            return Err(DeliveryError::Signer);
+        }
+        execution_authority::verify_exact_lease(lease, lease_signature, &snapshot.current, now()?)
+            .map_err(|_| DeliveryError::Signer)
+    }
 }
 
 /// The service accepts only one separately pinned, local non-root Bridge
@@ -277,12 +378,12 @@ pub fn serve_peer(
         issuer: pin.issuer_key,
         dispatcher: pin.dispatch_key,
     })?;
-    let Request::Lease(lease) = wire.receive()? else {
+    let Request::Lease { lease, operation } = wire.receive()? else {
         return Err(DeliveryError::Signer);
     };
     let b = &lease.binding;
     let checked = now()?;
-    if lease.nonce.is_nil() || b.ship != resource.ship_id || b.resource != resource.id
+    if !operation_matches(&lease, &operation) || lease.nonce.is_nil() || b.ship != resource.ship_id || b.resource != resource.id
         || b.resource_revision != resource.revision || b.connector != pin.connector
         || b.connector_generation != pin.generation || !kind.permits(b.capability)
         || lease.issued_at > checked || checked >= lease.expires_at
@@ -290,9 +391,9 @@ pub fn serve_peer(
     {
         return Err(DeliveryError::Signer);
     }
-    policy.authorize_lease(&lease)?;
+    policy.authorize_lease(&lease, &operation, observation, &material.signature)?;
     if now()? >= lease.expires_at { return Err(DeliveryError::Clock); }
-    let signature = material.issuer.sign_lease(&lease)?;
+    let signature = material.issuer.sign_lease_for(&lease, &operation)?;
     arcum_domain::verify_execution_outcome(&pin.issuer_key, &lease.signing_bytes(), &signature)
         .map_err(|_| DeliveryError::Signer)?;
     wire.send(&Reply::Signature(signature.to_vec()))?;
@@ -300,10 +401,10 @@ pub fn serve_peer(
         return Err(DeliveryError::Signer);
     };
     let bytes = dispatch.signing_bytes().map_err(|_| DeliveryError::Signer)?;
-    if dispatch.lease != lease || now()? >= lease.expires_at {
+    if dispatch.lease != lease || dispatch.operation != operation || now()? >= lease.expires_at {
         return Err(DeliveryError::Signer);
     }
-    policy.authorize_claim(&dispatch, &signature)?;
+    policy.authorize_claim(&dispatch, &signature, observation, &material.signature)?;
     if now()? >= lease.expires_at { return Err(DeliveryError::Clock); }
     let signed = material.dispatch.sign_dispatch(&dispatch)?;
     arcum_domain::verify_execution_outcome(&pin.dispatch_key, &bytes, &signed)

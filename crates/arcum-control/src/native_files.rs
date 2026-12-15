@@ -50,6 +50,9 @@ impl DispatchSigner for Signer<'_> {
     fn sign_lease(&mut self, lease: &Lease) -> Result<[u8; 64], DeliveryError> {
         self.0.sign_lease(lease)
     }
+    fn sign_lease_for(&mut self, lease: &Lease, operation: &ReadRequest) -> Result<[u8; 64], DeliveryError> {
+        self.0.sign_lease_for(lease, operation)
+    }
     fn sign_dispatch(&mut self, dispatch: &arcum_domain::typed_read::ReadDispatch) -> Result<[u8; 64], DeliveryError> {
         self.0.sign_dispatch(dispatch)
     }
@@ -185,7 +188,7 @@ pub(crate) fn execute_with_job(
             issued_at,
             expires_at: expires,
         };
-        let sig = c.issuer.sign_lease(&lease)?;
+        let sig = c.issuer.sign_lease_for(&lease, r.operation)?;
         verify_exact_lease(&lease, &sig, current, now()?).map_err(|_| DeliveryError::Signer)?;
         Ok((lease, sig))
     })?;
