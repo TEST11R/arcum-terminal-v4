@@ -238,6 +238,24 @@ def validate_runtime_auth(config, prefix):
         private_read(runtime_file(external["ca_certificate_file"]))
 
 
+def runtime_requirements(runtime_config, prefix, config=None):
+    """Preflight an explicit sidecar without reading key bytes into state."""
+    path = Path(runtime_config)
+    if not path.is_absolute():
+        raise ValueError("absolute private runtime configuration required")
+    path = trusted_parent(path)
+    if path == config or path.is_relative_to(prefix):
+        raise ValueError("runtime configuration must remain outside the signed stage")
+    runtime = private_read(path, 1048576)
+    if (not isinstance(runtime, dict) or set(runtime) != {"files", "console"}
+            or any(not isinstance(v, list) or len(v) > 1024
+                   or any(not isinstance(route, dict) for route in v)
+                   for v in runtime.values())
+            or not any(runtime.values())):
+        raise ValueError("invalid runtime routes")
+    return {k: bool(runtime[k]) for k in ("files", "console")}
+
+
 def runtime_environment(config, prefix, runtime_config=None):
     """Only explicit, protected runtime provisioning. Never pass key bytes.
 
@@ -257,20 +275,9 @@ def runtime_environment(config, prefix, runtime_config=None):
         return {}
     if cfg.get("sessions") is not None or cfg.get("arcum_auth") is None:
         raise ValueError("runtime provisioning requires external Arcum Auth")
-    path = Path(runtime_config)
-    if not path.is_absolute():
-        raise ValueError("absolute private runtime configuration required")
-    path = trusted_parent(path)
-    if path == config or path.is_relative_to(prefix):
-        raise ValueError("runtime configuration must remain outside the signed stage")
-    runtime = private_read(path, 1048576)
-    if (not isinstance(runtime, dict) or set(runtime) != {"files", "console"}
-            or any(not isinstance(v, list) or len(v) > 1024
-                   or any(not isinstance(route, dict) for route in v)
-                   for v in runtime.values())
-            or not any(runtime.values())
-            or any(bool(runtime[k]) != selected[k] for k in selected)):
+    if runtime_requirements(runtime_config, prefix, config) != selected:
         raise ValueError("runtime routes must match exact required_runtimes")
+    path = Path(runtime_config)
     return {"ARCUM_NATIVE_RUNTIME_CONFIG": str(path)}
 
 
