@@ -1,0 +1,5 @@
+# Runtime continuation evidence — 2026-12-15
+
+Exact 71e2abe41cbd40d13afcfd0f8a14448de22ea1c9 configured supervisor binary and test-target compile passed on srv22075, cargo check --locked --offline -p arcum-control --features horizon-lab --bins --tests exit 0 (job_e3678e91755f; actual SSH exit 0). Documentation guard ran before compile. Focused native_supervisor tests started job_6eefac071263; final result pending. The command arcum-operations supervisor CONFIG exists and uses real native SSDB policy, configured Arcum Auth, protected signing keys and independent local owner protocol. Owner implementation, remote grant coordination, independently observed closure, and cross-host Console are not yet provisioned. Earlier verified signed lab bundle is for 9f99fa9, not this newer revision. No production deployment or live authority completion.
+
+`supervisor-service-check.log` and `.exit`; `supervisor-service-tests.log` and `.exit` (pending). Workspace `/data/arcum-lab/terminal-runtime-check.L3cZAHhp/independent-auth`. Existing signed lab package `/data/arcum-lab/terminal-signed-9f99fa9.WfXujrGX/bundle`.

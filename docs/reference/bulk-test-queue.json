@@ -8,7 +8,8 @@
       "id": "T4-NATIVE-SUPERVISOR-EXECUTABLE",
       "status": "pending",
       "work": "Compile and verify ordinary supervisor executable and exact typed independent owner protocol; provision actual owner, live observation, approved grant delivery and closure.",
-      "source_revision": "8e8581b8a675ebabf641b452ffe49ecbb38ece19"
+      "source_revision": "8e8581b8a675ebabf641b452ffe49ecbb38ece19",
+      "evidence": "71e2abe exact binaries/test targets compile exit 0; focused supervisor tests job_6eefac071263 pending; independent owner and actual remote operation unverified."
     },
     {
       "id": "T4-SUPERVISOR-LIVE-ARCUM-AUTH-APPROVAL",
