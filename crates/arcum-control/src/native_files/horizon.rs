@@ -177,6 +177,7 @@ impl FileRuntime for LaboratoryFiles {
 /// Exact resource routes supplied by the trusted startup factory for one Ship.
 pub struct LaboratoryFileRoutes {
     routes: HashMap<Uuid, LaboratoryFiles>,
+    registry: Option<ShipRuntimeRegistry>,
 }
 
 impl LaboratoryFileRoutes {
@@ -199,7 +200,15 @@ impl LaboratoryFileRoutes {
         if routes.is_empty() {
             return Err(DeliveryError::Transport);
         }
-        Ok(Self { routes })
+        Ok(Self { routes, registry: None })
+    }
+
+    /// Operational composition retains the native enrollment registry so a
+    /// route revoked after startup cannot begin another ANP file exchange.
+    pub fn retain_registry(&mut self, registry: &ShipRuntimeRegistry) -> Result<(), DeliveryError> {
+        self.verify_registry(registry)?;
+        self.registry = Some(registry.clone());
+        Ok(())
     }
 
     /// Verify each configured route against current native enrollment and
@@ -237,9 +246,13 @@ impl FileRuntime for LaboratoryFileRoutes {
     }
 
     fn open(&self, resource: &InventoryResource) -> Result<Channel, DeliveryError> {
-        self.route(resource)
-            .ok_or(DeliveryError::Transport)?
-            .open(resource)
+        let provider = self.route(resource).ok_or(DeliveryError::Transport)?;
+        if let Some(registry) = &self.registry {
+            use arcum_domain::execution_authority::Capability;
+            let pin = provider.evidence.pin(resource).ok_or(DeliveryError::Transport)?;
+            pin.verify_registry(registry, &[Capability::FilesRead, Capability::FilesWrite])?;
+        }
+        provider.open(resource)
     }
 }
 
