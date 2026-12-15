@@ -47,6 +47,12 @@ impl DispatchSigner for Signer<'_> {
     fn sign(&mut self, b: &[u8]) -> Result<[u8; 64], DeliveryError> {
         self.0.sign(b)
     }
+    fn sign_lease(&mut self, lease: &Lease) -> Result<[u8; 64], DeliveryError> {
+        self.0.sign_lease(lease)
+    }
+    fn sign_dispatch(&mut self, dispatch: &arcum_domain::typed_read::ReadDispatch) -> Result<[u8; 64], DeliveryError> {
+        self.0.sign_dispatch(dispatch)
+    }
 }
 struct Observer<'a>(&'a mut (dyn TerminalObserver + Send));
 impl TerminalObserver for Observer<'_> {
@@ -179,7 +185,7 @@ pub(crate) fn execute_with_job(
             issued_at,
             expires_at: expires,
         };
-        let sig = c.issuer.sign(&lease.signing_bytes())?;
+        let sig = c.issuer.sign_lease(&lease)?;
         verify_exact_lease(&lease, &sig, current, now()?).map_err(|_| DeliveryError::Signer)?;
         Ok((lease, sig))
     })?;

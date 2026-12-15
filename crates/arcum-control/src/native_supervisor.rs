@@ -1,0 +1,351 @@
+//! Private, typed Bridge-to-supervisor authority session. The web process
+//! receives no signing keys. The independently provisioned service must
+//! enforce native authority and own the actual worker/closure observer.
+use crate::{
+    native_delivery::{DeliveryError, DispatchSigner, TerminalObserver},
+    native_files::unix_runtime::{AuthorityMaterial, FileAuthorityProvider, RoutePin},
+    native_peer_channel::UnixPeerRoute,
+    native_terminal_unix::TerminalAuthorityProvider,
+};
+use arcum_domain::{
+    execution_authority::{Capability, Lease},
+    inventory::InventoryResource,
+    read_wire::SignedReply,
+    typed_read::ReadDispatch,
+};
+use arcum_store::ship_authority::runtime_registry::{observation_bytes, HostObservation};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::{
+    io::{Read, Write},
+    num::NonZeroU32,
+    os::unix::net::UnixStream,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+const MAX_FRAME: usize = 1_048_576;
+const MAX_SESSION: Duration = Duration::from_secs(125);
+const MAX_IO: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AuthorityKind {
+    Files,
+    Console,
+}
+impl AuthorityKind {
+    fn permits(self, capability: Capability) -> bool {
+        match self {
+            Self::Files => matches!(capability, Capability::FilesRead | Capability::FilesWrite),
+            Self::Console => capability == Capability::TerminalOpen,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+enum Request {
+    Fresh { resource: InventoryResource, kind: AuthorityKind },
+    Lease(Lease),
+    Dispatch(ReadDispatch),
+    Bind(ReadDispatch),
+    Closed { dispatch: ReadDispatch, reply: SignedReply },
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+enum Reply {
+    Fresh {
+        worker_pid: u32,
+        observation: HostObservation,
+        signature: Vec<u8>,
+        issuer: [u8; 32],
+        dispatcher: [u8; 32],
+    },
+    Signature(Vec<u8>),
+    Accepted,
+}
+
+fn now() -> Result<u64, DeliveryError> {
+    SystemTime::now().duration_since(UNIX_EPOCH)
+        .map(|time| time.as_secs()).map_err(|_| DeliveryError::Clock)
+}
+fn send<T: Serialize>(io: &mut UnixStream, value: &T) -> Result<(), DeliveryError> {
+    let bytes = serde_json::to_vec(value).map_err(|_| DeliveryError::Transport)?;
+    if bytes.is_empty() || bytes.len() > MAX_FRAME {
+        return Err(DeliveryError::Transport);
+    }
+    io.write_all(&(bytes.len() as u32).to_be_bytes()).map_err(|_| DeliveryError::Transport)?;
+    io.write_all(&bytes).map_err(|_| DeliveryError::Transport)?;
+    io.flush().map_err(|_| DeliveryError::Transport)
+}
+fn receive<T: DeserializeOwned>(io: &mut UnixStream) -> Result<T, DeliveryError> {
+    let mut size = [0; 4];
+    io.read_exact(&mut size).map_err(|_| DeliveryError::Transport)?;
+    let size = u32::from_be_bytes(size) as usize;
+    if size == 0 || size > MAX_FRAME {
+        return Err(DeliveryError::Transport);
+    }
+    let mut body = vec![0; size];
+    io.read_exact(&mut body).map_err(|_| DeliveryError::Transport)?;
+    serde_json::from_slice(&body).map_err(|_| DeliveryError::Transport)
+}
+struct Wire {
+    stream: UnixStream,
+    end: Instant,
+}
+impl Wire {
+    fn new(stream: UnixStream) -> Self {
+        Self { stream, end: Instant::now() + MAX_SESSION }
+    }
+    fn ready(&self) -> Result<(), DeliveryError> {
+        let remaining = self.end.checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero()).ok_or(DeliveryError::Clock)?.min(MAX_IO);
+        self.stream.set_read_timeout(Some(remaining)).map_err(|_| DeliveryError::Transport)?;
+        self.stream.set_write_timeout(Some(remaining)).map_err(|_| DeliveryError::Transport)
+    }
+    fn send<T: Serialize>(&mut self, value: &T) -> Result<(), DeliveryError> {
+        self.ready()?;
+        send(&mut self.stream, value)?;
+        self.ready()
+    }
+    fn receive<T: DeserializeOwned>(&mut self) -> Result<T, DeliveryError> {
+        self.ready()?;
+        let value = receive(&mut self.stream)?;
+        self.ready()?;
+        Ok(value)
+    }
+}
+type Session = Arc<Mutex<Option<Wire>>>;
+fn exchange(session: &Session, request: &Request) -> Result<Reply, DeliveryError> {
+    let mut locked = session.lock().map_err(|_| DeliveryError::Transport)?;
+    let result = (|| {
+        let wire = locked.as_mut().ok_or(DeliveryError::Transport)?;
+        wire.send(request)?;
+        wire.receive()
+    })();
+    // Do not reuse a channel whose reply might have been lost.
+    if result.is_err() {
+        locked.take();
+    }
+    result
+}
+
+/// Concrete deployment provider. Its socket and supervisor PID are configured
+/// by the trusted owner, never selected by browser input. Separate authority
+/// processes can serve file and console scope without exporting their keys.
+pub struct SupervisorAuthorityProvider {
+    route: UnixPeerRoute,
+    supervisor_pid: NonZeroU32,
+}
+impl SupervisorAuthorityProvider {
+    pub fn new(route: UnixPeerRoute, supervisor_pid: NonZeroU32) -> Self {
+        Self { route, supervisor_pid }
+    }
+    fn open(&self, resource: &InventoryResource, kind: AuthorityKind) -> Result<AuthorityMaterial, DeliveryError> {
+        let session = Arc::new(Mutex::new(Some(Wire::new(
+            self.route.open_pinned(Some(self.supervisor_pid))?,
+        ))));
+        let Reply::Fresh { worker_pid, observation, signature, issuer, dispatcher } =
+            exchange(&session, &Request::Fresh { resource: resource.clone(), kind })?
+        else {
+            return Err(DeliveryError::Signer);
+        };
+        if observation.ship != resource.ship_id || observation.resource != resource.id
+            || issuer == [0; 32] || dispatcher == [0; 32] || issuer == dispatcher
+        {
+            return Err(DeliveryError::Signer);
+        }
+        Ok(AuthorityMaterial {
+            worker_pid: NonZeroU32::new(worker_pid).ok_or(DeliveryError::Signer)?,
+            observation,
+            signature: signature.try_into().map_err(|_| DeliveryError::Signer)?,
+            issuer: Box::new(RemoteSigner { session: session.clone(), key: issuer, issuer: true }),
+            dispatch: Box::new(RemoteSigner { session: session.clone(), key: dispatcher, issuer: false }),
+            observer: Box::new(RemoteObserver(session)),
+        })
+    }
+}
+impl FileAuthorityProvider for SupervisorAuthorityProvider {
+    fn fresh(&self, resource: &InventoryResource) -> Result<AuthorityMaterial, DeliveryError> {
+        self.open(resource, AuthorityKind::Files)
+    }
+}
+impl TerminalAuthorityProvider for SupervisorAuthorityProvider {
+    fn fresh_terminal(&self, resource: &InventoryResource) -> Result<AuthorityMaterial, DeliveryError> {
+        self.open(resource, AuthorityKind::Console)
+    }
+}
+struct RemoteSigner {
+    session: Session,
+    key: [u8; 32],
+    issuer: bool,
+}
+impl RemoteSigner {
+    fn request(&self, request: Request, bytes: &[u8]) -> Result<[u8; 64], DeliveryError> {
+        let Reply::Signature(value) = exchange(&self.session, &request)? else {
+            return Err(DeliveryError::Signer);
+        };
+        let signature: [u8; 64] = value.try_into().map_err(|_| DeliveryError::Signer)?;
+        arcum_domain::verify_execution_outcome(&self.key, bytes, &signature)
+            .map_err(|_| DeliveryError::Signer)?;
+        Ok(signature)
+    }
+}
+impl DispatchSigner for RemoteSigner {
+    fn public_key(&self) -> [u8; 32] { self.key }
+    fn sign(&mut self, _: &[u8]) -> Result<[u8; 64], DeliveryError> {
+        // Never expose an arbitrary-byte signing oracle.
+        Err(DeliveryError::Signer)
+    }
+    fn sign_lease(&mut self, lease: &Lease) -> Result<[u8; 64], DeliveryError> {
+        if !self.issuer { return Err(DeliveryError::Signer); }
+        self.request(Request::Lease(lease.clone()), &lease.signing_bytes())
+    }
+    fn sign_dispatch(&mut self, dispatch: &ReadDispatch) -> Result<[u8; 64], DeliveryError> {
+        if self.issuer { return Err(DeliveryError::Signer); }
+        self.request(Request::Dispatch(dispatch.clone()),
+            &dispatch.signing_bytes().map_err(|_| DeliveryError::Signer)?)
+    }
+}
+struct RemoteObserver(Session);
+impl TerminalObserver for RemoteObserver {
+    fn bind_dispatch(&mut self, dispatch: &ReadDispatch) -> bool {
+        matches!(exchange(&self.0, &Request::Bind(dispatch.clone())), Ok(Reply::Accepted))
+    }
+    fn independently_closed(&mut self, dispatch: &ReadDispatch, reply: &SignedReply) -> bool {
+        matches!(exchange(&self.0, &Request::Closed {
+            dispatch: dispatch.clone(), reply: reply.clone(),
+        }), Ok(Reply::Accepted))
+    }
+}
+
+/// Mandatory independent policy hooks, implemented by the authority owner.
+/// A scoped socket or valid shape does not authorize a lease or a dispatch.
+/// Re-resolve exact enrolled actor/grant/tool/policy and current native claim;
+/// never use a client supplied snapshot as authorization.
+pub trait SupervisorPolicy {
+    fn authorize_lease(&self, lease: &Lease) -> Result<(), DeliveryError>;
+    fn authorize_claim(&self, dispatch: &ReadDispatch, lease_signature: &[u8; 64])
+        -> Result<(), DeliveryError>;
+}
+
+/// The service accepts only one separately pinned, local non-root Bridge
+/// process and one configured resource. The caller owns the listener and
+/// the real independent provider. No raw signing or alternate routing API.
+pub fn serve_peer(
+    stream: UnixStream,
+    bridge_uid: u32,
+    bridge_pid: NonZeroU32,
+    pin: &RoutePin,
+    kind: AuthorityKind,
+    policy: &dyn SupervisorPolicy,
+    fresh: impl FnOnce(&InventoryResource) -> Result<AuthorityMaterial, DeliveryError>,
+) -> Result<(), DeliveryError> {
+    let peer = rustix::net::sockopt::socket_peercred(&stream)
+        .map_err(|_| DeliveryError::Transport)?;
+    if bridge_uid == 0 || peer.uid.as_raw() != bridge_uid
+        || u32::try_from(peer.pid.as_raw_pid()).ok() != Some(bridge_pid.get())
+    {
+        return Err(DeliveryError::Transport);
+    }
+    let mut wire = Wire::new(stream);
+    let Request::Fresh { resource, kind: requested } = wire.receive()? else {
+        return Err(DeliveryError::Signer);
+    };
+    if resource != pin.resource || requested != kind {
+        return Err(DeliveryError::Signer);
+    }
+    let mut material = fresh(&resource)?;
+    let observation = &material.observation;
+    let checked = now()?;
+    if observation.id.is_nil() || observation.ship != resource.ship_id
+        || observation.resource != resource.id || observation.connector != pin.connector
+        || observation.generation != pin.generation || observation.host_identity != pin.independent_host
+        || observation.observed_at > checked || checked - observation.observed_at > 5
+        || checked >= observation.expires || material.issuer.public_key() != pin.issuer_key
+        || material.dispatch.public_key() != pin.dispatch_key
+        || pin.issuer_key == pin.dispatch_key || pin.observation_key == pin.issuer_key
+        || pin.observation_key == pin.dispatch_key
+    {
+        return Err(DeliveryError::Signer);
+    }
+    arcum_domain::verify_execution_outcome(&pin.observation_key,
+        &observation_bytes(observation), &material.signature).map_err(|_| DeliveryError::Signer)?;
+    wire.send(&Reply::Fresh {
+        worker_pid: material.worker_pid.get(),
+        observation: observation.clone(),
+        signature: material.signature.to_vec(),
+        issuer: pin.issuer_key,
+        dispatcher: pin.dispatch_key,
+    })?;
+    let Request::Lease(lease) = wire.receive()? else {
+        return Err(DeliveryError::Signer);
+    };
+    let b = &lease.binding;
+    let checked = now()?;
+    if lease.nonce.is_nil() || b.ship != resource.ship_id || b.resource != resource.id
+        || b.resource_revision != resource.revision || b.connector != pin.connector
+        || b.connector_generation != pin.generation || !kind.permits(b.capability)
+        || lease.issued_at > checked || checked >= lease.expires_at
+        || lease.expires_at > observation.expires
+    {
+        return Err(DeliveryError::Signer);
+    }
+    policy.authorize_lease(&lease)?;
+    if now()? >= lease.expires_at { return Err(DeliveryError::Clock); }
+    let signature = material.issuer.sign_lease(&lease)?;
+    arcum_domain::verify_execution_outcome(&pin.issuer_key, &lease.signing_bytes(), &signature)
+        .map_err(|_| DeliveryError::Signer)?;
+    wire.send(&Reply::Signature(signature.to_vec()))?;
+    let Request::Dispatch(dispatch) = wire.receive()? else {
+        return Err(DeliveryError::Signer);
+    };
+    let bytes = dispatch.signing_bytes().map_err(|_| DeliveryError::Signer)?;
+    if dispatch.lease != lease || now()? >= lease.expires_at {
+        return Err(DeliveryError::Signer);
+    }
+    policy.authorize_claim(&dispatch, &signature)?;
+    if now()? >= lease.expires_at { return Err(DeliveryError::Clock); }
+    let signed = material.dispatch.sign_dispatch(&dispatch)?;
+    arcum_domain::verify_execution_outcome(&pin.dispatch_key, &bytes, &signed)
+        .map_err(|_| DeliveryError::Signer)?;
+    wire.send(&Reply::Signature(signed.to_vec()))?;
+    let Request::Bind(bound) = wire.receive()? else {
+        return Err(DeliveryError::Unconfirmed);
+    };
+    if bound != dispatch || now()? >= lease.expires_at
+        || !material.observer.bind_dispatch(&dispatch)
+    {
+        return Err(DeliveryError::Unconfirmed);
+    }
+    wire.send(&Reply::Accepted)?;
+    // A Console transport currently lacks a qualified independent final
+    // receipt. EOF is uncertainty; no successful close is synthesized.
+    let Request::Closed { dispatch: closed, reply } = wire.receive()? else {
+        return Err(DeliveryError::Unconfirmed);
+    };
+    if closed != dispatch || reply.verify(&dispatch, &pin.observation_key, now()?).is_err()
+        || !material.observer.independently_closed(&dispatch, &reply)
+    {
+        return Err(DeliveryError::Unconfirmed);
+    }
+    wire.send(&Reply::Accepted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn remote_signer_cannot_sign_arbitrary_bytes() {
+        let session = Arc::new(Mutex::new(None));
+        let mut signer = RemoteSigner { session, key: [1; 32], issuer: true };
+        assert!(matches!(signer.sign(b"arbitrary"), Err(DeliveryError::Signer)));
+    }
+    #[test]
+    fn private_frame_refuses_oversize_and_wrong_message() {
+        let (mut a, mut b) = UnixStream::pair().unwrap();
+        a.write_all(&((MAX_FRAME as u32) + 1).to_be_bytes()).unwrap();
+        assert!(receive::<Request>(&mut b).is_err());
+        assert!(!AuthorityKind::Files.permits(Capability::TerminalOpen));
+        assert!(!AuthorityKind::Console.permits(Capability::FilesWrite));
+    }
+}

@@ -5,6 +5,21 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-TYPED-SUPERVISOR-AUTHORITY",
+      "work": "Compile typed signer and supervisor carrier; test pinned peer refusal, malformed/oversized frames, wrong scope, exact lease/claim ordering, independent policy denial, closure failure and real native authority backend. No ordinary startup or production qualification until service is provisioned.",
+      "status": "pending",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "native_supervisor"
+      ],
+      "environment": "approved pinned Rust dependency graph on srv22075, isolated native SSDB and independently provisioned supervisor process",
+      "source_revision": "parent 434aab8 plus typed supervisor authority"
+    },
+    {
       "id": "T4-HORIZON-PERSISTENT-FILE-CARRIER",
       "work": "Compile persistent file carrier against SDK c8c5bbb; verify repeated authorized exchanges, local grant queue limit, idle rotation, stop during in-flight work, closed result receiver and uncertain no-retry behavior using independent native authority.",
       "status": "pending",

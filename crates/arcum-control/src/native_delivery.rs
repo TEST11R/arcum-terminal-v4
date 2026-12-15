@@ -3,6 +3,7 @@
 //! records independently verified terminal results. Transport, signing custody
 //! and the independent observer are injected by trusted deployment code.
 use arcum_domain::{
+    execution_authority::Lease,
     read_wire::{self, SignedDispatch, SignedReply},
     ship::ShipContext,
     typed_read::ReadDispatch,
@@ -23,6 +24,15 @@ use uuid::Uuid;
 pub trait DispatchSigner {
     fn public_key(&self) -> [u8; 32];
     fn sign(&mut self, bytes: &[u8]) -> Result<[u8; 64], DeliveryError>;
+
+    /// Typed signing allows independent authority services to validate the
+    /// exact lease or claimed operation, rather than expose a byte signer.
+    fn sign_lease(&mut self, lease: &Lease) -> Result<[u8; 64], DeliveryError> {
+        self.sign(&lease.signing_bytes())
+    }
+    fn sign_dispatch(&mut self, dispatch: &ReadDispatch) -> Result<[u8; 64], DeliveryError> {
+        self.sign(&dispatch.signing_bytes().map_err(|_| DeliveryError::Signer)?)
+    }
 }
 pub trait TerminalObserver {
     /// A trusted supervisor can bind its exact process handle to the signed,
@@ -77,7 +87,7 @@ fn deliver(
     let bytes = dispatch
         .signing_bytes()
         .map_err(|_| DeliveryError::Signer)?;
-    let signature = signer.sign(&bytes)?;
+    let signature = signer.sign_dispatch(&dispatch)?;
     let key = signer.public_key();
     arcum_domain::verify_execution_outcome(&key, &bytes, &signature)
         .map_err(|_| DeliveryError::Signer)?;
@@ -179,7 +189,7 @@ pub fn send_terminal_open_member(
     let bytes = dispatch
         .signing_bytes()
         .map_err(|_| DeliveryError::Signer)?;
-    let signature = signer.sign(&bytes)?;
+    let signature = signer.sign_dispatch(&dispatch)?;
     arcum_domain::verify_execution_outcome(&key, &bytes, &signature)
         .map_err(|_| DeliveryError::Signer)?;
     if !bind_worker(&dispatch) {

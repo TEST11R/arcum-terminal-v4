@@ -70,6 +70,12 @@ impl DispatchSigner for Signer<'_> {
     fn sign(&mut self, bytes: &[u8]) -> Result<[u8; 64], DeliveryError> {
         self.0.sign(bytes)
     }
+    fn sign_lease(&mut self, lease: &Lease) -> Result<[u8; 64], DeliveryError> {
+        self.0.sign_lease(lease)
+    }
+    fn sign_dispatch(&mut self, dispatch: &arcum_domain::typed_read::ReadDispatch) -> Result<[u8; 64], DeliveryError> {
+        self.0.sign_dispatch(dispatch)
+    }
 }
 fn now() -> Result<u64, DeliveryError> {
     SystemTime::now()
@@ -210,7 +216,7 @@ impl Session {
                 issued_at,
                 expires_at,
             };
-            let sig = c.issuer.sign(&lease.signing_bytes())?;
+            let sig = c.issuer.sign_lease(&lease)?;
             verify_exact_lease(&lease, &sig, current, now()?).map_err(|_| DeliveryError::Signer)?;
             Ok((lease, sig))
         })?;

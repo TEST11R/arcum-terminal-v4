@@ -995,5 +995,15 @@
     "failure": "close; no retry",
     "ordinary_service_activation": false,
     "qualification": "pending"
+  },
+  "independent_supervisor_authority": {
+    "provider": "native_supervisor::SupervisorAuthorityProvider",
+    "server": "native_supervisor::serve_peer",
+    "transport": "local Unix UID and exact PID pin",
+    "raw_signing": false,
+    "requires_independent_policy": true,
+    "requires_real_closure": true,
+    "ordinary_activation": false,
+    "qualification": "pending"
   }
 }
