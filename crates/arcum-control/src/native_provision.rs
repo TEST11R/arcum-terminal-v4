@@ -1,0 +1,200 @@
+//! Protected ordinary Bridge startup. All destinations are operator pins,
+//! not request input. The supervisor owns authority and private signing keys.
+use crate::{
+    native_delivery::DeliveryError,
+    native_files::{horizon::LaboratoryFiles, unix_runtime::{AuthorityMaterial, RoutePin, ScopedUnixFileRuntime}},
+    native_peer_channel::{UnixPeerRoute, MAX_PINNED_ROUTES},
+    native_runtime::{self, ScopedConsoleProvision},
+    native_supervisor::SupervisorAuthorityProvider,
+    native_terminal_unix::{TerminalAuthorityProvider, TerminalRoute},
+};
+use arcum_domain::inventory::InventoryResource;
+use arcum_store::ship_authority::runtime_registry::ShipRuntimeRegistry;
+use mh_sdk::worker::workflow::application::configured_application_client;
+use serde::Deserialize;
+use std::{collections::{HashMap, HashSet}, io, net::SocketAddr, num::NonZeroU32,
+    path::{Path, PathBuf}, sync::Arc, time::Duration};
+use uuid::Uuid;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Peer {
+    socket: PathBuf,
+    uid: u32,
+    timeout_ms: u64,
+}
+impl Peer {
+    fn route(self) -> io::Result<UnixPeerRoute> {
+        UnixPeerRoute::new(self.socket, self.uid, Duration::from_millis(self.timeout_ms))
+            .map_err(refused)
+    }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Supervisor {
+    peer: Peer,
+    pid: NonZeroU32,
+}
+impl Supervisor {
+    fn provider(self) -> io::Result<Arc<SupervisorAuthorityProvider>> {
+        Ok(Arc::new(SupervisorAuthorityProvider::new(self.peer.route()?, self.pid)))
+    }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pin {
+    resource: InventoryResource,
+    connector: Uuid,
+    generation: u64,
+    independent_host: [u8; 32],
+    observation_key: [u8; 32],
+    issuer_key: [u8; 32],
+    dispatch_key: [u8; 32],
+    worker_channel: Peer,
+}
+impl Pin {
+    fn route(self, ship: Uuid) -> io::Result<RoutePin> {
+        if self.resource.ship_id != ship { return Err(invalid()); }
+        Ok(RoutePin {
+            resource: self.resource,
+            connector: self.connector,
+            generation: self.generation,
+            independent_host: self.independent_host,
+            observation_key: self.observation_key,
+            issuer_key: self.issuer_key,
+            dispatch_key: self.dispatch_key,
+            channel: self.worker_channel.route()?,
+        })
+    }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileRoute {
+    pin: Pin,
+    supervisor: Supervisor,
+    local: SocketAddr,
+    peer: SocketAddr,
+    server_name: String,
+    identity_directory: PathBuf,
+    passphrase_file: PathBuf,
+    local_pin_hex: String,
+    peer_pin_hex: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConsoleRoute {
+    pin: Pin,
+    supervisor: Supervisor,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    files: Vec<FileRoute>,
+    console: Vec<ConsoleRoute>,
+}
+
+fn invalid() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, "invalid native runtime provisioning")
+}
+fn refused(_: DeliveryError) -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, "native runtime provisioning refused")
+}
+fn endpoint_pin(hex: &str) -> io::Result<[u8; 48]> {
+    if hex.len() != 96 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(invalid());
+    }
+    let bytes: [u8; 48] = hex::decode(hex).map_err(|_| invalid())?
+        .try_into().map_err(|_| invalid())?;
+    if bytes == [0; 48] { return Err(invalid()); }
+    Ok(bytes)
+}
+
+struct ConsoleProviders(HashMap<Uuid, (InventoryResource, Arc<SupervisorAuthorityProvider>)>);
+impl TerminalAuthorityProvider for ConsoleProviders {
+    fn fresh_terminal(&self, resource: &InventoryResource) -> Result<AuthorityMaterial, DeliveryError> {
+        let (exact, provider) = self.0.get(&resource.id).ok_or(DeliveryError::Transport)?;
+        if exact != resource { return Err(DeliveryError::Transport); }
+        provider.fresh_terminal(resource)
+    }
+}
+
+fn provision(config: Config, ship: Uuid, registry: ShipRuntimeRegistry)
+    -> io::Result<(Vec<LaboratoryFiles>, Option<ScopedConsoleProvision>)>
+{
+    if config.files.len() > MAX_PINNED_ROUTES || config.console.len() > MAX_PINNED_ROUTES
+        || (config.files.is_empty() && config.console.is_empty()) {
+        return Err(invalid());
+    }
+    let mut resources = HashSet::new();
+    let mut identities = HashSet::new();
+    let mut endpoints = HashSet::new();
+    let mut files = Vec::new();
+    for file in config.files {
+        let pin = file.pin.route(ship)?;
+        if !resources.insert(pin.resource.id) || !endpoints.insert(file.local)
+            || !file.identity_directory.is_absolute()
+            || file.identity_directory.canonicalize()? != file.identity_directory
+            || !identities.insert(file.identity_directory.clone())
+        {
+            return Err(invalid());
+        }
+        let resource = pin.resource.clone();
+        let connector = pin.connector;
+        let generation = pin.generation;
+        let key = pin.observation_key;
+        let evidence = Arc::new(ScopedUnixFileRuntime::new_with_registry(
+            &registry, [pin], file.supervisor.provider()?,
+        ).map_err(refused)?);
+        let passphrase = native_runtime::open_private(&file.passphrase_file, 4096)?;
+        let client = configured_application_client(
+            file.local, file.peer, file.server_name, &file.identity_directory,
+            passphrase, endpoint_pin(&file.local_pin_hex)?, endpoint_pin(&file.peer_pin_hex)?,
+        ).map_err(|_| invalid())?;
+        files.push(LaboratoryFiles::configured(
+            evidence, resource, connector, generation, key, Arc::new(client),
+            tokio::runtime::Handle::try_current().map_err(|_| invalid())?,
+        ).map_err(refused)?);
+    }
+    let mut console_routes = Vec::new();
+    let mut providers = HashMap::new();
+    for console in config.console {
+        let pin = console.pin.route(ship)?;
+        if providers.insert(pin.resource.id, (pin.resource.clone(), console.supervisor.provider()?)).is_some() {
+            return Err(invalid());
+        }
+        let worker_key = pin.observation_key;
+        console_routes.push(TerminalRoute { pin, worker_key });
+    }
+    let console = if console_routes.is_empty() { None } else {
+        Some(ScopedConsoleProvision {
+            routes: console_routes,
+            authority: Arc::new(ConsoleProviders(providers)),
+        })
+    };
+    Ok((files, console))
+}
+
+/// Called by the existing operations binary. The protected sidecar is read
+/// only inside the accepted external Auth/scoped SSDB provisioning callback.
+/// An invalid configuration aborts startup rather than falling back to demo.
+pub async fn serve(bridge: &Path, runtime: &Path) -> io::Result<()> {
+    let runtime = runtime.to_path_buf();
+    native_runtime::serve_native_with_horizon_and_scoped_console(bridge, move |ship, registry| {
+        let config: Config = native_runtime::read_private(&runtime, 1_048_576)?;
+        provision(config, ship, registry)
+    }).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pins_and_configuration_are_strict() {
+        assert!(endpoint_pin(&"01".repeat(48)).is_ok());
+        assert!(endpoint_pin(&"00".repeat(48)).is_err());
+        assert!(endpoint_pin(&"01".repeat(47)).is_err());
+        assert!(endpoint_pin(&"zz".repeat(48)).is_err());
+        assert!(serde_json::from_str::<Config>(r#"{"files":[],"console":[],"fallback":true}"#).is_err());
+        assert!(serde_json::from_str::<Config>(r#"{"files":[]}"#).is_err());
+    }
+}

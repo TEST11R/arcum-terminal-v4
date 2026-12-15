@@ -139,7 +139,7 @@ fn bad() -> io::Error {
 }
 /// The trusted operator must own/control the full directory chain. Reject
 /// symlinks, writable parents, non-private files and replacement during open.
-pub(crate) fn read_private<T: serde::de::DeserializeOwned>(path: &Path, max: u64) -> io::Result<T> {
+pub(crate) fn open_private(path: &Path, max: u64) -> io::Result<File> {
     if !path.is_absolute() || path.canonicalize()? != path {
         return Err(bad());
     }
@@ -165,8 +165,12 @@ pub(crate) fn read_private<T: serde::de::DeserializeOwned>(path: &Path, max: u64
     {
         return Err(bad());
     }
+    if actual.len() > max { return Err(bad()); }
+    Ok(f)
+}
+pub(crate) fn read_private<T: serde::de::DeserializeOwned>(path: &Path, max: u64) -> io::Result<T> {
     let mut bytes = Vec::new();
-    f.take(max + 1).read_to_end(&mut bytes)?;
+    open_private(path, max)?.take(max + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > max {
         return Err(bad());
     }

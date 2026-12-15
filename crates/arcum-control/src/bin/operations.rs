@@ -8,11 +8,26 @@ async fn main() {
         return;
     }
     if let Some(path) = std::env::var_os("ARCUM_NATIVE_BRIDGE_CONFIG") {
-        arcum_control::native_runtime::serve_native(std::path::Path::new(&path))
-            .await
-            .expect("native Bridge listener");
+        let path = std::path::Path::new(&path);
+        if let Some(provision) = std::env::var_os("ARCUM_NATIVE_RUNTIME_CONFIG") {
+            #[cfg(all(feature = "horizon-lab", target_os = "linux"))]
+            arcum_control::native_provision::serve(path, std::path::Path::new(&provision))
+                .await
+                .expect("configured native Bridge listener");
+            #[cfg(not(all(feature = "horizon-lab", target_os = "linux")))]
+            {
+                let _ = provision;
+                panic!("configured runtime requires the Horizon-enabled Linux binary");
+            }
+        } else {
+            arcum_control::native_runtime::serve_native(path)
+                .await
+                .expect("native Bridge listener");
+        }
         return;
     }
+    assert!(std::env::var_os("ARCUM_NATIVE_RUNTIME_CONFIG").is_none(),
+        "runtime provisioning requires ARCUM_NATIVE_BRIDGE_CONFIG");
     let bind = std::env::var("ARCUM_OPERATIONS_BIND").unwrap_or_else(|_| "127.0.0.1:8080".into());
     let bind = bind.parse().expect("ARCUM_OPERATIONS_BIND");
     let mut state = AppState {

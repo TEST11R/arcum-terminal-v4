@@ -356,3 +356,5 @@ pub mod native_terminal_unix;
 pub mod native_peer_channel;
 #[cfg(target_os = "linux")]
 pub mod native_supervisor;
+#[cfg(all(feature = "horizon-lab", target_os = "linux"))]
+pub mod native_provision;

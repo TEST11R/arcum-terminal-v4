@@ -1005,5 +1005,13 @@
     "requires_real_closure": true,
     "ordinary_activation": false,
     "qualification": "pending"
+  },
+  "native_runtime_config": {
+    "environment": "ARCUM_NATIVE_RUNTIME_CONFIG",
+    "requires": "ARCUM_NATIVE_BRIDGE_CONFIG; horizon-lab Linux; external Arcum Auth",
+    "scope": "protected operator-sidecar; native enrolled file and Console routes",
+    "private_signing_keys_in_bridge": false,
+    "remote_console_qualified": false,
+    "qualification": "pending"
   }
 }
