@@ -1,5 +1,7 @@
 # Changelog
 
+- Independent supervisor operating identity: the pinned Bridge peer and supervisor must have distinct non-root UIDs, as well as exact separate PIDs. This prevents a same-UID Bridge from accessing the supervisor's private credential or signing material. Regression added; final compilation and live process provisioning pending.
+
 - Independent Arcum Auth member approval integration: `ArcumAuthMemberApproval` uses the existing pinned HTTPS introspection implementation from a separately provisioned non-root supervisor. Exact nonce-scoped approved lease and typed operation come only from its private operator-owned approval directory. It re-introspects the actual credential at each lease/claim policy check, rereads approval after introspection, selects the current native member, refuses mismatched actors or expired approvals, and composes the existing NativeMemberPolicy. No browser-supplied credential/approval path, automatic approvals, synthetic identity or independent closure. This is a concrete approval source for the supervisor embedding; the authority-owner producer, host observer, grant coordinator and ordinary supervisor service still require deployment integration. New Rust compile and live external Auth test pending.
 
 Supervisor socket frames now share one absolute ten-second I/O deadline, bounded by the existing session deadline. Partial reads or writes cannot refresh that budget and retain signer/closure custody indefinitely. Native policy, independent providers and production gates remain required. Regression pending.

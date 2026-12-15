@@ -1059,6 +1059,7 @@
     "authentication": "existing pinned Arcum Auth introspection on every policy check",
     "native_policy": "NativeMemberPolicy",
     "ordinary_service": false,
-    "qualification": "pending"
+    "qualification": "pending",
+    "distinct_non_root_uid": true
   }
 }

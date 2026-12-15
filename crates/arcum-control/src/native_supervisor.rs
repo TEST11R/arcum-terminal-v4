@@ -481,6 +481,10 @@ impl ArcumAuthMemberApproval {
     }
 }
 
+fn independent_peer(supervisor_uid: u32, bridge_uid: u32) -> bool {
+    supervisor_uid != 0 && bridge_uid != 0 && supervisor_uid != bridge_uid
+}
+
 /// The service accepts only one separately pinned, local non-root Bridge
 /// process and one configured resource. The caller owns the listener and
 /// the real independent provider. No raw signing or alternate routing API.
@@ -495,7 +499,13 @@ pub fn serve_peer(
 ) -> Result<(), DeliveryError> {
     let peer = rustix::net::sockopt::socket_peercred(&stream)
         .map_err(|_| DeliveryError::Transport)?;
-    if bridge_uid == 0 || peer.uid.as_raw() != bridge_uid
+    // A same-UID Bridge could read the supervisor's protected approval
+    // credentials or signing material. Exact peer PID alone is insufficient
+    // custody isolation. Require separate non-root operating identities.
+    let supervisor_uid = rustix::process::geteuid().as_raw();
+    if !independent_peer(supervisor_uid, bridge_uid)
+        || bridge_pid.get() == std::process::id()
+        || peer.uid.as_raw() != bridge_uid
         || u32::try_from(peer.pid.as_raw_pid()).ok() != Some(bridge_pid.get())
     {
         return Err(DeliveryError::Transport);
@@ -587,6 +597,14 @@ pub fn serve_peer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn independent_supervisor_rejects_root_and_shared_operating_identity() {
+        assert!(independent_peer(1001, 1002));
+        assert!(!independent_peer(1001, 1001));
+        assert!(!independent_peer(0, 1002));
+        assert!(!independent_peer(1001, 0));
+    }
+
     #[test]
     fn partial_frame_progress_cannot_extend_custody_deadline() {
         let (mut stream, mut peer) = UnixStream::pair().unwrap();
