@@ -399,8 +399,11 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
             throw Error('Source file differs from the original upload.');
           }
           state.digest=digest;state.verified=true;
-          if(!state.persistent)state.persistent=saveUpload(state);
         }
+        // Even a verified file must retain its transfer ID before the first
+        // remote write; a storage error must not strand an invisible upload.
+        if(!saveUpload(state))throw Error('Cannot save upload recovery. Enable browser session storage and resume. No new upload write submitted.');
+        state.persistent=true;
         const status=await uploadStep(state,{step:'status'});
         let received=status.received;
         if(!Number.isSafeInteger(received)||received<0||received>size)throw Error('Invalid upload offset');
@@ -428,7 +431,7 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
         if(!active||seq!==serial)return;
         if(state.paused){message.textContent='Upload paused';return;}
         state.publishing=true;
-        if(state.persistent&&!saveUpload(state)){
+        if(!saveUpload(state)){
           state.publishing=false;
           throw Error('Cannot record publication safely. Retry after browser storage is available.');
         }
@@ -469,8 +472,12 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
       const reply=await uploadStep(stagedUpload,{step:'abort'});
       if(typeof reply.discarded!=='boolean')throw Error('Discard unconfirmed');
       const publishing=stagedUpload.publishing;
+      if(publishing&&!reply.discarded){
+        message.textContent='No staging was discarded. Publication may already exist. Reconcile publication before clearing recovery.';
+        return;
+      }
       clearUpload();
-      message.textContent=publishing?'Staging discarded. Check the destination for an earlier publication.':'Upload discarded';
+      message.textContent=reply.discarded?(publishing?'Staging discarded. Check the destination for an earlier publication.':'Upload discarded'):'No staged upload found.';
     });}
     async function submitCreate(p,bytes){if(bytes.length>2048)throw Error('New files are limited to 2 KiB.');const hash=await digest(bytes);if(!active)return;await request('FileCreate',{operation:'file_create',path:p,length:bytes.length,content_digest:hash},bytes);}
     async function createBytes(p,bytes){return run(async seq=>{await submitCreate(p,bytes);await mutationDone(seq,'File created.');});}
