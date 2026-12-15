@@ -637,11 +637,11 @@ where
         let files = if providers.is_empty() {
             None
         } else {
-            let routes = crate::native_files::horizon::LaboratoryFileRoutes::new(ship, providers)
+            let mut routes = crate::native_files::horizon::LaboratoryFileRoutes::new(ship, providers)
                 .map_err(|_| {
                     io::Error::new(io::ErrorKind::InvalidInput, "invalid Horizon file routes")
                 })?;
-            routes.verify_registry(&registry).map_err(|_| {
+            routes.retain_registry(&registry).map_err(|_| {
                 io::Error::new(io::ErrorKind::PermissionDenied, "Horizon route not enrolled")
             })?;
             Some(Arc::new(routes) as Arc<dyn crate::native_files::FileRuntime>)
