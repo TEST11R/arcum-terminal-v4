@@ -15,7 +15,7 @@ name = "arcum-admin"
 path = "src/bin/admin.rs"
 
 [dependencies]
-mh-sdk = { git = "https://github.com/TEST11R/mini-horizon", rev = "3fb5ec0e60e94edf2003284c2889fafc0a8bca3d", optional = true }
+mh-sdk = { git = "https://github.com/TEST11R/mini-horizon", rev = "94aede14a6b00b9d42fd7569878f3ed474ca3e03", optional = true }
 arcum-domain = { path = "../arcum-domain" }
 arcum-fleet = { path = "../arcum-fleet" }
 arcum-infra = { path = "../arcum-infra" }
@@ -34,7 +34,7 @@ reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-
 uuid = { workspace = true }
 
 [dev-dependencies]
-mh-anp = { git = "https://github.com/TEST11R/mini-horizon", rev = "3fb5ec0e60e94edf2003284c2889fafc0a8bca3d" }
+mh-anp = { git = "https://github.com/TEST11R/mini-horizon", rev = "94aede14a6b00b9d42fd7569878f3ed474ca3e03" }
 rcgen = "=0.13.2"
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
 arcum-updater = { path = "../arcum-updater" }

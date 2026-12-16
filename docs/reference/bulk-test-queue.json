@@ -1103,6 +1103,19 @@
         "--features",
         "live"
       ]
+    },
+    {
+      "id": "T4-MINI94-OWNER-QUALIFICATION",
+      "status": "executed-local",
+      "work": "Qualify locked Mini Horizon 94aede14 integration pins, named owner receiver and configured-owner tests, optimized operations binary and repository documentation checks. Runtime startup and cross-host acceptance remain open.",
+      "command": [
+        "sh",
+        "scripts/verify-docs.sh"
+      ],
+      "source_revision": "3fc6bf513bbdec0c1962a8bb291c65ed3d783978",
+      "result": "four named owner tests passed; optimized arcum-operations built; documentation verification passed",
+      "evidence": "checkpoints/evidence/mini94-owner-build.json",
+      "note": "Independent owner startup, observation, closure and cross-host execution remain unqualified."
     }
   ],
   "source_revision": "8ba7ead3ce36d34e84fbd26a02d6895939e95aa0",

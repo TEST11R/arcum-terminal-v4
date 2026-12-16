@@ -1,0 +1,45 @@
+{
+  "terminal_base": "3fc6bf513bbdec0c1962a8bb291c65ed3d783978",
+  "mini_revision": "94aede14a6b00b9d42fd7569878f3ed474ca3e03",
+  "amf_revision": "7de558f1e154516609ca80a6eebb870ed09536de",
+  "rust": "1.89.0",
+  "profile": "release",
+  "locked": true,
+  "offline": true,
+  "commands": [
+    {
+      "command": "cargo tree --locked --offline -p arcum-control --features horizon-lab -i mh-sdk",
+      "exit": 0
+    },
+    {
+      "command": "cargo test --release --locked --offline -p arcum-control --features horizon-lab --lib native_supervisor::service::owner -- --test-threads=1",
+      "exit": 0,
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "tests": [
+        "configured_owner_requires_distinct_nonroot_processes",
+        "owner_approval_sequence_requires_exact_four_reads",
+        "owner_rejects_same_uid_and_unsigned_bind_wire",
+        "claim_requires_exact_scope_and_both_signatures"
+      ]
+    },
+    {
+      "command": "cargo build --release --locked --offline -p arcum-control --features horizon-lab --bin arcum-operations",
+      "exit": 0
+    },
+    {
+      "command": "sh scripts/verify-docs.sh",
+      "exit": 0
+    }
+  ],
+  "binary_sha256": "42de6bffea864739973c5b0e6dcb93028085d93243e796a396e3df1c434cb21a",
+  "qualification": {
+    "operational_startup": false,
+    "independent_observation": false,
+    "independent_closure": false,
+    "cross_host": false,
+    "production": false
+  },
+  "note": "Laboratory build uses a directory registry overlay of locked dependencies. No native authorization or protocol gate changed."
+}
