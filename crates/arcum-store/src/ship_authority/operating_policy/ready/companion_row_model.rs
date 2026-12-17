@@ -668,3 +668,5 @@ fn ready_companion_model_denies_boolean_or_fabricated_authority() {
     w.confirmed_request = Uuid::from_u128(99);
     assert!(matches!(one_frame(&b, &w, 6), Err(StoreError::Denied)));
 }
+
+mod native_wire_codec_prep;
