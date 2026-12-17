@@ -2,6 +2,16 @@
 //! process must establish real operation custody at Bind and independently
 //! observe closure. Its protected Unix socket is not a worker receipt relay.
 use super::*;
+use super::super::operation_approval::PinnedApprover;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Approver {
+    socket: PathBuf,
+    uid: u32,
+    pid: NonZeroU32,
+    approval_key: [u8; 32],
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,10 +30,11 @@ struct Config {
     tools: Vec<ReadTool>,
     issuers: Vec<Issuer>,
     auth_config: PathBuf,
-    approvals: PathBuf,
+    approvals: Option<PathBuf>,
+    operation_approver: Option<Approver>,
 }
 
-fn distinct_identities(uids: [u32;5], pids: [NonZeroU32;3], own_pid: u32) -> bool {
+fn distinct_identities(uids: &[u32], pids: &[NonZeroU32], own_pid: u32) -> bool {
     !uids.iter().any(|u| *u == 0 || *u == u32::MAX)
         && uids.iter().collect::<HashSet<_>>().len() == uids.len()
         && pids.iter().all(|p| p.get() != own_pid && i32::try_from(p.get()).is_ok())
@@ -92,8 +103,8 @@ impl FileOwnerEvidence for PinnedEvidence {
 pub fn serve(path: &Path) -> io::Result<()> {
     let cfg: Config = crate::native_runtime::read_private(path, 262144)?;
     if !distinct_identities(
-        [uid(),cfg.bridge_uid,cfg.supervisor_uid,cfg.worker.uid,cfg.evidence.uid],
-        [cfg.supervisor_pid,cfg.worker.pid,cfg.evidence.pid], std::process::id())
+        &[uid(),cfg.bridge_uid,cfg.supervisor_uid,cfg.worker.uid,cfg.evidence.uid],
+        &[cfg.supervisor_pid,cfg.worker.pid,cfg.evidence.pid], std::process::id())
         || cfg.socket == cfg.worker.socket || cfg.socket == cfg.evidence.socket
         || cfg.worker.socket == cfg.evidence.socket
         || cfg.route.scope.purpose != Purpose::TenantAuthority
@@ -120,8 +131,31 @@ pub fn serve(path: &Path) -> io::Result<()> {
     let registry = ShipRuntimeRegistry::open(&routes,scope,&cfg.connection).map_err(|_| refused())?;
     pin.verify_registry(&registry,&[Capability::FilesRead,Capability::FilesWrite]).map_err(|_| refused())?;
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(1).build()?;
-    let approvals = ArcumAuthMemberApproval::configured(
-        &cfg.auth_config,cfg.approvals,scope.tenant,runtime.handle().clone())?;
+    // One explicit source. An unavailable or refusing approver must never
+    // switch to the protected file source or ask the ordinary Bridge.
+    let approvals = match (cfg.approvals, cfg.operation_approver) {
+        (Some(directory), None) => ArcumAuthMemberApproval::configured(
+            &cfg.auth_config, directory, scope.tenant, runtime.handle().clone())?,
+        (None, Some(approver)) => {
+            if !distinct_identities(
+                &[uid(), cfg.bridge_uid, cfg.supervisor_uid, cfg.worker.uid,
+                    cfg.evidence.uid, approver.uid],
+                &[cfg.supervisor_pid, cfg.worker.pid, cfg.evidence.pid, approver.pid],
+                std::process::id(),
+            ) || [&cfg.socket, &cfg.worker.socket, &cfg.evidence.socket]
+                .into_iter().any(|socket| socket == &approver.socket)
+                || keys.contains(&approver.approval_key)
+            {
+                return Err(refused());
+            }
+            let provider = PinnedApprover::new(approver.socket, approver.uid, approver.pid,
+                approver.approval_key)?;
+            ArcumAuthMemberApproval::with_source(
+                &cfg.auth_config, ApprovalSource::Pinned(provider), scope.tenant,
+                runtime.handle().clone())?
+        }
+        _ => return Err(refused()),
+    };
     let destination = DestinationGrantRoute::new(
         UnixPeerRoute::new(cfg.worker.socket,cfg.worker.uid,MAX_IO).map_err(|_| refused())?,cfg.worker.pid);
     let evidence_route = UnixPeerRoute::new(cfg.evidence.socket,cfg.evidence.uid,MAX_IO).map_err(|_| refused())?;
@@ -148,11 +182,14 @@ mod tests {
     #[test]
     fn configured_owner_requires_distinct_nonroot_processes() {
         let p = |n| NonZeroU32::new(n).unwrap();
-        assert!(distinct_identities([1001,1002,1003,1004,1005],[p(2),p(3),p(4)],1));
-        assert!(!distinct_identities([1001,1002,1003,1004,1004],[p(2),p(3),p(4)],1));
-        assert!(!distinct_identities([1001,0,1003,1004,1005],[p(2),p(3),p(4)],1));
-        assert!(!distinct_identities([1001,1002,1003,1004,1005],[p(2),p(3),p(3)],1));
-        assert!(!distinct_identities([1001,1002,1003,1004,1005],[p(1),p(3),p(4)],1));
-        assert!(!distinct_identities([1001,1002,1003,1004,u32::MAX],[p(2),p(3),p(4)],1));
+        assert!(distinct_identities(&[1001,1002,1003,1004,1005],&[p(2),p(3),p(4)],1));
+        assert!(!distinct_identities(&[1001,1002,1003,1004,1004],&[p(2),p(3),p(4)],1));
+        assert!(!distinct_identities(&[1001,0,1003,1004,1005],&[p(2),p(3),p(4)],1));
+        assert!(!distinct_identities(&[1001,1002,1003,1004,1005],&[p(2),p(3),p(3)],1));
+        assert!(!distinct_identities(&[1001,1002,1003,1004,1005],&[p(1),p(3),p(4)],1));
+        assert!(!distinct_identities(&[1001,1002,1003,1004,u32::MAX],&[p(2),p(3),p(4)],1));
+        assert!(distinct_identities(&[1001,1002,1003,1004,1005,1006],&[p(2),p(3),p(4),p(5)],1));
+        assert!(!distinct_identities(&[1001,1002,1003,1004,1005,1003],&[p(2),p(3),p(4),p(5)],1));
+        assert!(!distinct_identities(&[1001,1002,1003,1004,1005,1006],&[p(2),p(3),p(4),p(4)],1));
     }
 }

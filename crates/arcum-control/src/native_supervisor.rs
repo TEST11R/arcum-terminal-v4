@@ -360,9 +360,17 @@ where A: Fn(&Lease, &ReadRequest) -> Result<(ShipContext, u64), DeliveryError>
 /// approval by removing it; every policy check reads it again.
 pub struct ArcumAuthMemberApproval {
     auth: Arc<crate::arcum_auth_identity::ArcumAuth>,
-    approvals: Option<std::path::PathBuf>,
+    approvals: ApprovalSource,
     ship: uuid::Uuid,
     runtime: tokio::runtime::Handle,
+}
+
+enum ApprovalSource {
+    Directory(std::path::PathBuf),
+    #[cfg(feature = "horizon-lab")]
+    Pinned(service::operation_approval::PinnedApprover),
+    #[cfg(feature = "horizon-lab")]
+    Delegated,
 }
 
 #[derive(Deserialize)]
@@ -414,22 +422,42 @@ impl ArcumAuthMemberApproval {
         if directory.uid() != uid || directory.mode() & 0o077 != 0 {
             return Err(denied());
         }
+        Self::with_source(auth_config, ApprovalSource::Directory(approvals), ship, runtime)
+    }
+
+    fn with_source(
+        auth_config: &std::path::Path,
+        approvals: ApprovalSource,
+        ship: uuid::Uuid,
+        runtime: tokio::runtime::Handle,
+    ) -> io::Result<Self> {
+        if rustix::process::geteuid().is_root() || ship.is_nil() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         let cfg: crate::arcum_auth_identity::Config =
             crate::native_runtime::read_private(auth_config, 65_536)?;
         // No browser router is mounted by this authority client.
         let auth = crate::arcum_auth_identity::ArcumAuth::configured(cfg, ship,
             String::new())?;
-        Ok(Self { auth, approvals: Some(approvals), ship, runtime })
+        Ok(Self { auth, approvals, ship, runtime })
     }
 
-    fn approval(&self, lease: &Lease) -> Result<ApprovedMemberOperation, DeliveryError> {
+    fn approval(&self, lease: &Lease, operation: &ReadRequest) -> Result<ApprovedMemberOperation, DeliveryError> {
         if lease.nonce.is_nil() || lease.binding.ship != self.ship
-            || lease.binding.actor_kind != Actor::Member {
+            || lease.binding.actor_kind != Actor::Member || !operation_shape_valid(lease, operation) {
             return Err(DeliveryError::Signer);
         }
-        let path = self.approvals.as_ref().ok_or(DeliveryError::Signer)?.join(format!("{}.json", lease.nonce));
-        crate::native_runtime::read_private(&path, 65_536)
-            .map_err(|_| DeliveryError::Signer)
+        match &self.approvals {
+            ApprovalSource::Directory(directory) => {
+                let path = directory.join(format!("{}.json", lease.nonce));
+                crate::native_runtime::read_private(&path, 65_536)
+                    .map_err(|_| DeliveryError::Signer)
+            }
+            #[cfg(feature = "horizon-lab")]
+            ApprovalSource::Pinned(approver) => approver.get(lease, operation),
+            #[cfg(feature = "horizon-lab")]
+            ApprovalSource::Delegated => Err(DeliveryError::Signer),
+        }
     }
 
     /// Synchronous supervisor worker entrypoint (outside asynchronous task
@@ -441,7 +469,7 @@ impl ArcumAuthMemberApproval {
         lease: &Lease,
         operation: &ReadRequest,
     ) -> Result<(ShipContext, u64), DeliveryError> {
-        self.authenticate_using(registry, lease, operation, || self.approval(lease))
+        self.authenticate_using(registry, lease, operation, || self.approval(lease, operation))
     }
 
     fn authenticate_using(

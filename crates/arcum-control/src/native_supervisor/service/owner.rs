@@ -119,9 +119,9 @@ impl FileOwner<'_> {
                         || lease.nonce.is_nil() || lease.issued_at > checked || checked >= lease.expires_at
                         || lease.expires_at > fresh.observation.expires
                     { return Err(DeliveryError::Signer); }
-                    // Read only the independently supplied exact protected
-                    // approval. Never derive a credential from the requested actor.
-                    let approval = self.approvals.approval(&lease)?;
+                    // Re-read the configured independent authority. A nonce
+                    // identifies the lease; it cannot supply the credential.
+                    let approval = self.approvals.approval(&lease, &operation)?;
                     if !approval.matches(&lease, &operation, now()?) {
                         return Err(DeliveryError::Signer);
                     }
