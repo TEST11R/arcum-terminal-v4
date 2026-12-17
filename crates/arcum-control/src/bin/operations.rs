@@ -5,6 +5,18 @@ fn main() {
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
     #[cfg(all(feature = "horizon-lab", target_os = "linux"))]
+    if command.as_deref() == Some(std::ffi::OsStr::new("file-owner-control")) {
+        let Some(config) = args.next() else { std::process::exit(2) };
+        if args.next().is_some() { std::process::exit(2); }
+        if arcum_control::native_supervisor::service::owner::remote::serve(
+            std::path::Path::new(&config),
+        ).is_err() {
+            eprintln!("private owner control refused or uncertain");
+            std::process::exit(1);
+        }
+        return;
+    }
+    #[cfg(all(feature = "horizon-lab", target_os = "linux"))]
     if command.as_deref() == Some(std::ffi::OsStr::new("file-scoped-observer")) {
         let Some(config) = args.next() else { std::process::exit(2) };
         let mut child = || args.next()?.into_string().ok()?.parse::<u32>().ok();

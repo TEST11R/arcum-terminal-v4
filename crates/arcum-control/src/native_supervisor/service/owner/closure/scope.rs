@@ -48,7 +48,7 @@ const CGROUP2_MAGIC: u64 = 0x6367_7270;
 const PROC_MAGIC: u64 = 0x9fa0;
 const MAX_WAIT: Duration = Duration::from_secs(5);
 
-pub(super) fn identified_read(dispatch: &ReadDispatch) -> bool {
+pub(in super::super) fn identified_read(dispatch: &ReadDispatch) -> bool {
     match &dispatch.operation {
         ReadRequest::FileStat { .. } => true,
         ReadRequest::FileRead {

@@ -20,8 +20,9 @@ struct Config {
     bridge_uid: u32,
     supervisor_uid: u32,
     supervisor_pid: NonZeroU32,
-    worker: Owner,
-    evidence: Owner,
+    worker: Option<Owner>,
+    evidence: Option<Owner>,
+    remote_control: Option<remote::Outbound>,
     #[serde(default)]
     closure_mode: ClosureMode,
     // Required only for an explicitly signed owner, before binding its listener.
@@ -46,14 +47,14 @@ fn closure_configured(mode: ClosureMode, key: Option<&[u8; 32]>, other_keys: &[[
     }
 }
 
-fn distinct_identities(uids: &[u32], pids: &[NonZeroU32], own_pid: u32) -> bool {
+pub(super) fn distinct_identities(uids: &[u32], pids: &[NonZeroU32], own_pid: u32) -> bool {
     !uids.iter().any(|u| *u == 0 || *u == u32::MAX)
         && uids.iter().collect::<HashSet<_>>().len() == uids.len()
         && pids.iter().all(|p| p.get() != own_pid && i32::try_from(p.get()).is_ok())
         && pids.iter().collect::<HashSet<_>>().len() == pids.len()
 }
 
-struct PinnedEvidence {
+pub(super) struct PinnedEvidence {
     route: UnixPeerRoute,
     pid: NonZeroU32,
     closure_key: Option<[u8; 32]>,
@@ -63,6 +64,18 @@ struct PinnedEvidence {
     bound: Option<ReadDispatch>,
 }
 impl PinnedEvidence {
+    pub(super) fn new(peer:&Owner, closure_key:Option<[u8;32]>, worker_key:[u8;32]) -> Result<Self,DeliveryError> {
+        Ok(Self{route:UnixPeerRoute::new(peer.socket.clone(),peer.uid,MAX_IO)?,pid:peer.pid,closure_key,
+            worker_key,wire:None,fresh_resource:None,bound:None})
+    }
+
+    pub(super) fn finish(&mut self,dispatch:&ReadDispatch,reply:&SignedReply)->Result<OwnerReply,DeliveryError>{
+        if self.bound.take().as_ref()!=Some(dispatch){return Err(DeliveryError::Unconfirmed);}
+        let evidence=self.exchange(&OwnerRequest::Closed{dispatch:dispatch.clone(),reply:reply.clone()});
+        self.wire.take();
+        evidence
+    }
+
     fn exchange(&mut self, request: &OwnerRequest) -> Result<OwnerReply, DeliveryError> {
         let result = (|| {
             let wire = self.wire.as_mut().ok_or(DeliveryError::Transport)?;
@@ -109,11 +122,7 @@ impl FileOwnerEvidence for PinnedEvidence {
     }
 
     fn independently_closed(&mut self, dispatch: &ReadDispatch, reply: &SignedReply) -> bool {
-        if self.bound.take().as_ref() != Some(dispatch) { return false; }
-        let evidence = self.exchange(&OwnerRequest::Closed {
-            dispatch: dispatch.clone(), reply: reply.clone(),
-        });
-        self.wire.take(); // single operation, no replay on uncertain outcome
+        let evidence = self.finish(dispatch,reply);
         match (self.closure_key, evidence) {
             (Some(key), Ok(OwnerReply::Closure(proof))) =>
                 now().is_ok_and(|checked|
@@ -131,11 +140,22 @@ impl FileOwnerEvidence for PinnedEvidence {
 /// listener is local; cross-host destination control is a separate carrier.
 pub fn serve(path: &Path) -> io::Result<()> {
     let cfg: Config = crate::native_runtime::read_private(path, 262144)?;
-    if !distinct_identities(
-        &[uid(),cfg.bridge_uid,cfg.supervisor_uid,cfg.worker.uid,cfg.evidence.uid],
-        &[cfg.supervisor_pid,cfg.worker.pid,cfg.evidence.pid], std::process::id())
-        || cfg.socket == cfg.worker.socket || cfg.socket == cfg.evidence.socket
-        || cfg.worker.socket == cfg.evidence.socket
+    let mut uids = vec![uid(),cfg.bridge_uid,cfg.supervisor_uid];
+    let mut pids = vec![cfg.supervisor_pid];
+    let mut sockets = vec![&cfg.socket];
+    let destination = match (&cfg.worker,&cfg.evidence,&cfg.remote_control) {
+        (Some(worker),Some(evidence),None) => {
+            uids.extend([worker.uid,evidence.uid]);
+            pids.extend([worker.pid,evidence.pid]);
+            sockets.extend([&worker.socket,&evidence.socket]);
+            Some(DestinationGrantRoute::new(UnixPeerRoute::new(worker.socket.clone(),worker.uid,MAX_IO)
+                .map_err(|_|refused())?,worker.pid))
+        }
+        (None,None,Some(_)) if cfg.closure_mode==ClosureMode::Signed => None,
+        _=>return Err(refused()),
+    };
+    if !distinct_identities(&uids,&pids,std::process::id())
+        || sockets.iter().collect::<HashSet<_>>().len()!=sockets.len()
         || cfg.route.scope.purpose != Purpose::TenantAuthority
         || cfg.types.is_empty() || cfg.types.len()>128 || cfg.relations.len()>256
         || cfg.tools.iter().count()>256 || cfg.issuers.len()>32
@@ -168,13 +188,10 @@ pub fn serve(path: &Path) -> io::Result<()> {
         (Some(directory), None) => ArcumAuthMemberApproval::configured(
             &cfg.auth_config, directory, scope.tenant, runtime.handle().clone())?,
         (None, Some(approver)) => {
-            if !distinct_identities(
-                &[uid(), cfg.bridge_uid, cfg.supervisor_uid, cfg.worker.uid,
-                    cfg.evidence.uid, approver.uid],
-                &[cfg.supervisor_pid, cfg.worker.pid, cfg.evidence.pid, approver.pid],
-                std::process::id(),
-            ) || [&cfg.socket, &cfg.worker.socket, &cfg.evidence.socket]
-                .into_iter().any(|socket| socket == &approver.socket)
+            uids.push(approver.uid);
+            pids.push(approver.pid);
+            if !distinct_identities(&uids,&pids,std::process::id())
+                || sockets.contains(&&approver.socket)
                 || keys.contains(&approver.approval_key)
                 || cfg.closure_key.as_ref() == Some(&approver.approval_key)
             {
@@ -188,22 +205,41 @@ pub fn serve(path: &Path) -> io::Result<()> {
         }
         _ => return Err(refused()),
     };
-    let destination = DestinationGrantRoute::new(
-        UnixPeerRoute::new(cfg.worker.socket,cfg.worker.uid,MAX_IO).map_err(|_| refused())?,cfg.worker.pid);
-    let evidence_route = UnixPeerRoute::new(cfg.evidence.socket,cfg.evidence.uid,MAX_IO).map_err(|_| refused())?;
     let catalog = Catalog {types:&types,relations:&relations,tools:&cfg.tools,issuers:&cfg.issuers};
     let owner = FileOwner {
         pin:&pin,registry:&registry,catalog:&catalog,approvals:&approvals,
-        destination:&destination,closure_mode:cfg.closure_mode,
+        destination:destination.as_ref(),closure_mode:cfg.closure_mode,
         supervisor_uid:cfg.supervisor_uid,supervisor_pid:cfg.supervisor_pid,
     };
     let (listener,_guard) = bind(&cfg.socket)?;
+    if let Some(control)=cfg.remote_control {
+        let key=cfg.closure_key.ok_or_else(refused)?;
+        listener.set_nonblocking(true)?;
+        let end=Instant::now()+Duration::from_secs(90);
+        let mut client=None;
+        for _ in 0..2 {
+            let stream=loop {
+                if Instant::now()>=end {return Err(refused());}
+                match listener.accept() {
+                    Ok((s,_))=>break s,
+                    Err(e) if e.kind()==io::ErrorKind::WouldBlock=>std::thread::sleep(Duration::from_millis(5)),
+                    Err(e)=>return Err(e),
+                }
+            };
+            stream.set_nonblocking(false)?;
+            owner.check_supervisor(&stream).map_err(|_|refused())?;
+            if client.is_none() {
+                client=Some(remote::Client::connect(&control,&runtime,&pin,key)?);
+            }
+            owner.serve_remote(stream,client.as_mut().ok_or_else(refused)?).map_err(|_|refused())?;
+        }
+        return Ok(());
+    }
+    let local=destination.as_ref().ok_or_else(refused)?;
+    let peer=cfg.evidence.as_ref().ok_or_else(refused)?;
     for stream in listener.incoming() {
-        let mut evidence = PinnedEvidence {
-            route:evidence_route.clone(),pid:cfg.evidence.pid,wire:None,fresh_resource:None,bound:None,
-            closure_key:cfg.closure_key,worker_key:pin.observation_key,
-        };
-        if owner.serve_peer(stream?,&mut evidence).is_err() {
+        let mut evidence=PinnedEvidence::new(peer,cfg.closure_key,pin.observation_key).map_err(|_|refused())?;
+        if owner.serve_checked(stream?,&mut evidence,local.worker_pid(),Some(local)).is_err() {
             eprintln!("independent file owner session refused or uncertain");
         }
     }

@@ -5,6 +5,7 @@
 use super::*;
 use super::{destination::DestinationGrantRoute, owner_claim::OwnerClaim};
 mod configured;
+pub mod remote;
 pub mod closure;
 pub use configured::serve;
 
@@ -25,12 +26,12 @@ pub trait FileOwnerEvidence {
     fn independently_closed(&mut self, dispatch: &ReadDispatch, reply: &SignedReply) -> bool;
 }
 
-pub struct FileOwner<'a> {
+pub struct FileOwner<'a, D = &'a DestinationGrantRoute> {
     pub pin: &'a RoutePin,
     pub registry: &'a ShipRuntimeRegistry,
     pub catalog: &'a Catalog<'a>,
     pub approvals: &'a ArcumAuthMemberApproval,
-    pub destination: &'a DestinationGrantRoute,
+    pub destination: D,
     pub closure_mode: ClosureMode,
     pub supervisor_uid: u32,
     pub supervisor_pid: NonZeroU32,
@@ -74,15 +75,38 @@ impl FileOwner<'_> {
     /// owns the protected listener and actual observation/closure provider.
     pub fn serve_peer(&self, stream: UnixStream, evidence: &mut dyn FileOwnerEvidence)
         -> Result<(), DeliveryError> {
-        let peer = rustix::net::sockopt::socket_peercred(&stream)
+        self.serve_checked(stream,evidence,self.destination.worker_pid(),Some(self.destination))
+    }
+}
+
+impl FileOwner<'_,Option<&DestinationGrantRoute>> {
+    fn serve_remote(&self, stream: UnixStream, client: &mut remote::Client<'_>) -> Result<(), DeliveryError> {
+        if self.destination.is_some() || self.closure_mode != ClosureMode::Signed {
+            return Err(DeliveryError::Signer);
+        }
+        let worker = client.worker_pid;
+        self.serve_checked(stream,client,worker,None)
+    }
+}
+
+impl<D> FileOwner<'_,D> {
+
+    fn check_supervisor(&self,stream:&UnixStream)->Result<(),DeliveryError>{
+        let peer = rustix::net::sockopt::socket_peercred(stream)
             .map_err(|_| DeliveryError::Transport)?;
         if !independent_peer(uid(), self.supervisor_uid)
             || self.supervisor_pid.get() == std::process::id()
             || peer.uid.as_raw() != self.supervisor_uid
             || u32::try_from(peer.pid.as_raw_pid()).ok() != Some(self.supervisor_pid.get())
         { return Err(DeliveryError::Transport); }
+        Ok(())
+    }
+
+    fn serve_checked(&self, stream: UnixStream, evidence:&mut dyn FileOwnerEvidence, worker:NonZeroU32, local:Option<&DestinationGrantRoute>)
+        -> Result<(), DeliveryError> {
+        self.check_supervisor(&stream)?;
         let mut wire = Wire::new(stream);
-        let result = self.session(&mut wire, evidence);
+        let result = self.session(&mut wire, evidence, worker, local);
         if result.is_err() {
             // A refusal never replays a queued grant or asserts closure.
             let _ = wire.send(&OwnerReply::Refused);
@@ -90,7 +114,7 @@ impl FileOwner<'_> {
         result
     }
 
-    fn session(&self, wire: &mut Wire, evidence: &mut dyn FileOwnerEvidence)
+    fn session(&self, wire: &mut Wire, evidence: &mut dyn FileOwnerEvidence, worker:NonZeroU32, local:Option<&DestinationGrantRoute>)
         -> Result<(), DeliveryError> {
         let OwnerRequest::Fresh { resource, kind, closure_mode } = wire.receive()? else {
             return Err(DeliveryError::Signer);
@@ -102,7 +126,7 @@ impl FileOwner<'_> {
         }
         self.pin.verify_registry(self.registry, &[Capability::FilesRead, Capability::FilesWrite])?;
         let fresh = evidence.fresh(&resource)?;
-        if fresh.worker_pid != self.destination.worker_pid()
+        if fresh.worker_pid != worker
             || !observation_valid(self.pin, &fresh, now()?) {
             return Err(DeliveryError::Signer);
         }
@@ -152,14 +176,16 @@ impl FileOwner<'_> {
         if !evidence.bind_claim(&claim) || now()? >= claim.dispatch.lease.expires_at {
             return Err(DeliveryError::Unconfirmed);
         }
-        let pending = self.destination.begin(&claim.dispatch)?;
+        // Remote Bind already waited for exact RunConfirmed queue acceptance.
+        // Only the concrete pinned client can enter the remote branch.
+        let pending = local.map(|route|route.begin(&claim.dispatch)).transpose()?;
         if now()? >= claim.dispatch.lease.expires_at { return Err(DeliveryError::Clock); }
         wire.send(&OwnerReply::Accepted)?;
         let OwnerRequest::Closed { dispatch, reply } = wire.receive()? else {
             return Err(DeliveryError::Unconfirmed);
         };
         if dispatch != claim.dispatch { return Err(DeliveryError::Unconfirmed); }
-        pending.device_receipt(&reply, &self.pin.observation_key)?;
+        if let Some(pending) = pending { pending.device_receipt(&reply, &self.pin.observation_key)?; }
         // A signed and correlated device receipt still cannot establish
         // independent closure or authorize the native slot to be released.
         if !evidence.independently_closed(&dispatch, &reply) {
