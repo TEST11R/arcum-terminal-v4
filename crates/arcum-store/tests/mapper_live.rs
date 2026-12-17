@@ -1764,3 +1764,149 @@ fn native_current_claimed_file_authority_for(write: bool, terminal: bool) {
         "PASS SSDB claimed snapshot; substituted dispatch, forged lease and cancelled job denied"
     );
 }
+
+// Actual, isolated canonical SSDB fixture. It grants no real app or Ship access.
+#[test]
+fn native_v2_app_link_and_resource_grant_are_independent() {
+    use arcum_store::{
+        route_registry::RouteRegistry,
+        ship_authority::{
+            runtime_registry::ShipRuntimeRegistry,
+            v2_application_link::{V2ApplicationLink, V2ApplicationPin, V2ResourceGrant, V2ResourceGrantPin},
+            FENCE_ID, MEMBERSHIP_COLUMNS, MEMBERSHIP_TABLE,
+        },
+    };
+    use libssdb::client::Change;
+    use std::num::{NonZeroU32, NonZeroU64};
+
+    let bin = PathBuf::from(std::env::var_os("ARCUM_SSDB_BIN").expect("ARCUM_SSDB_BIN"));
+    let parent = PathBuf::from(std::env::var_os("ARCUM_MAP_LAB").expect("ARCUM_MAP_LAB"))
+        .join(format!("v2a-{}", &Uuid::new_v4().simple().to_string()[..8]));
+    fs::create_dir(&parent).unwrap();
+    let db = parent.join("db");
+    let dbs = db.to_str().unwrap();
+    run(&bin, &["init", dbs]);
+    for name in ["own", "other"] {
+        let mut args = vec!["enroll".into(), dbs.to_owned(), name.into(), "private".into()];
+        args.extend(ENROLL_POLICY.iter().map(|(k, v)| format!("{k}={v}")));
+        run(&bin, &args.iter().map(String::as_str).collect::<Vec<_>>());
+        let mut table = vec!["table", dbs, name, "create", MEMBERSHIP_TABLE];
+        table.extend(MEMBERSHIP_COLUMNS);
+        run(&bin, &table);
+    }
+    let mut engine = Engine {
+        bin: bin.clone(),
+        db: db.clone(),
+        process: Some(Command::new(&bin).args(["serve", dbs])
+            .stdout(Stdio::null()).stderr(Stdio::from(fs::File::create(parent.join("engine.log")).unwrap()))
+            .spawn().unwrap()),
+    };
+    let own_connection = db.join("apps/own/connection");
+    let other_connection = db.join("apps/other/connection");
+    let a = Endpoint::read(&own_connection).unwrap();
+    let b = Endpoint::read(&other_connection).unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    while !a.socket.exists() || !b.socket.exists() {
+        assert!(engine.process.as_mut().unwrap().try_wait().unwrap().is_none());
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let ship = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let ra = route(ship, &a);
+    let rb = route(other, &b);
+    let routes = RouteRegistry::validate(vec![ra, rb]).unwrap();
+    let own = ShipRuntimeRegistry::open(&routes, ra.scope, &own_connection).unwrap();
+    let other_registry = ShipRuntimeRegistry::open(&routes, rb.scope, &other_connection).unwrap();
+    assert!(ShipRuntimeRegistry::open(&routes, ra.scope, &other_connection).is_err());
+
+    let app = V2ApplicationPin {
+        tenant: "lab.tenant".into(),
+        client: "lab.terminal".into(),
+        publisher: "lab.publisher".into(),
+        oauth_client: "fixture-oauth".into(),
+        manifest_version: (NonZeroU32::MIN, 0, 0),
+        manifest_fingerprint: [1; 32],
+        release_manifest_sha256: [2; 32],
+        deployment_revision: NonZeroU64::new(4).unwrap(),
+    };
+    let resource = V2ResourceGrantPin {
+        grant: Uuid::new_v4(), capability: "native.snapshot".into(), operation: "read".into(),
+        resource_scope: "fixture.device".into(), device: Uuid::new_v4(), connector: Uuid::new_v4(),
+        connector_generation: NonZeroU64::new(9).unwrap(), grant_revision: NonZeroU64::MIN,
+    };
+    let link=V2ApplicationLink { ship, row_revision: NonZeroU64::MIN, pin: app.clone() };
+    let grant=V2ResourceGrant { ship, application: app.clone(), resource: resource.clone() };
+    let link_json=serde_json::to_string(&link).unwrap();
+    let grant_json=serde_json::to_string(&grant).unwrap();
+    let link_key=format!("@v2-app-link/{}",app.client);
+    let grant_key=format!("@v2-resource-grant/{}",resource.grant);
+    let link_owner=format!("@v2-app-links/{ship}");
+    let grant_owner=format!("@v2-resource-grants/{ship}");
+    let ship_text=ship.to_string();
+    let other_text=other.to_string();
+    let own_master=Uuid::new_v4().to_string();
+    let own_member=Uuid::new_v4().to_string();
+    let other_master=Uuid::new_v4().to_string();
+    let other_member=Uuid::new_v4().to_string();
+    let active_fence=[
+        ScalarRef::Text(FENCE_ID), ScalarRef::Text(&ship_text), ScalarRef::Text("5"),
+        ScalarRef::Text("FENCE"), ScalarRef::Text("ACTIVE"), ScalarRef::Integer(1),
+    ];
+    let table=Session::open(&own_connection).unwrap().bind(MEMBERSHIP_TABLE).unwrap();
+    // Start with the link alone; it must not grant access.
+    table.commit(*Uuid::new_v4().as_bytes(), &[
+        Change::Insert { row: 1, values: &active_fence },
+        Change::Insert { row: 2, values: &[
+            ScalarRef::Text(&own_member), ScalarRef::Text(&ship_text), ScalarRef::Text(&own_master),
+            ScalarRef::Text("MASTER"), ScalarRef::Text("ACTIVE"), ScalarRef::Integer(1),
+        ]},
+        Change::Insert { row: 3, values: &[
+            ScalarRef::Text(&link_key),ScalarRef::Text(&link_owner),ScalarRef::Text(&link_json),
+            ScalarRef::Text("MINI_HORIZON_V2_APP_LINK_V1"),ScalarRef::Text("ACTIVE"),ScalarRef::Integer(1),
+        ]},
+    ]).unwrap();
+    let other_table=Session::open(&other_connection).unwrap().bind(MEMBERSHIP_TABLE).unwrap();
+    other_table.commit(*Uuid::new_v4().as_bytes(), &[
+        Change::Insert { row: 1, values: &[
+            ScalarRef::Text(FENCE_ID), ScalarRef::Text(&other_text), ScalarRef::Text("3"),
+            ScalarRef::Text("FENCE"), ScalarRef::Text("ACTIVE"), ScalarRef::Integer(1),
+        ]},
+        Change::Insert { row: 2, values: &[
+            ScalarRef::Text(&other_member), ScalarRef::Text(&other_text), ScalarRef::Text(&other_master),
+            ScalarRef::Text("MASTER"), ScalarRef::Text("ACTIVE"), ScalarRef::Integer(1),
+        ]},
+    ]).unwrap();
+    assert_eq!(own.read_v2_application_link(&app).unwrap(),link);
+    assert!(own.read_v2_resource_grant(&app,&resource).is_err());
+    assert!(other_registry.read_v2_application_link(&app).is_err());
+    let fence_version=match table.read(*Uuid::new_v4().as_bytes(),1,&[0]).unwrap(){
+        Outcome::Data{version,..}=>version, other=>panic!("expected fence: {other:?}")
+    };
+    table.commit(*Uuid::new_v4().as_bytes(), &[
+        Change::Update { row: 1, version:fence_version, values:&active_fence },
+        Change::Insert { row: 4, values: &[
+            ScalarRef::Text(&grant_key),ScalarRef::Text(&grant_owner),ScalarRef::Text(&grant_json),
+            ScalarRef::Text("MINI_HORIZON_V2_RESOURCE_GRANT_V1"),ScalarRef::Text("ACTIVE"),ScalarRef::Integer(1),
+        ]},
+    ]).unwrap();
+    assert_eq!(own.read_v2_resource_grant(&app,&resource).unwrap(),NonZeroU64::MIN);
+    let mut wrong=resource.clone();
+    wrong.connector_generation=NonZeroU64::MIN;
+    assert!(own.read_v2_resource_grant(&app,&wrong).is_err());
+    let grant_version=match table.read(*Uuid::new_v4().as_bytes(),4,&[0]).unwrap(){
+        Outcome::Data{version,..}=>version, other=>panic!("expected grant: {other:?}")
+    };
+    let fence_version=match table.read(*Uuid::new_v4().as_bytes(),1,&[0]).unwrap(){
+        Outcome::Data{version,..}=>version, other=>panic!("expected fence: {other:?}")
+    };
+    table.commit(*Uuid::new_v4().as_bytes(), &[
+        Change::Update { row: 1, version:fence_version, values:&active_fence },
+        Change::Update { row: 4, version:grant_version, values:&[
+            ScalarRef::Text(&grant_key),ScalarRef::Text(&grant_owner),ScalarRef::Text(&grant_json),
+            ScalarRef::Text("MINI_HORIZON_V2_RESOURCE_GRANT_V1"),ScalarRef::Text("REVOKED"),ScalarRef::Integer(1),
+        ]},
+    ]).unwrap();
+    assert!(own.read_v2_resource_grant(&app,&resource).is_err());
+    assert_eq!(own.read_v2_application_link(&app).unwrap(),link);
+}
