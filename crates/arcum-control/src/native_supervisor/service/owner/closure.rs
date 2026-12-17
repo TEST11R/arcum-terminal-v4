@@ -5,6 +5,7 @@ use super::*;
 pub mod scope;
 #[cfg(target_os = "linux")]
 pub mod session;
+pub mod upload_confirmation;
 use crate::native_delivery::LocalWorkerClosure;
 use arcum_domain::execution_authority::operation_digest;
 

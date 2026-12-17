@@ -13,6 +13,12 @@
   const toolFor=(v,kind)=>v.tools.find(t=>t.operation===kind&&t.availability==='candidate'&&t.grants.length>0);
   function decode(bytes){if(!Array.isArray(bytes)||bytes.some(b=>!Number.isInteger(b)||b<0||b>255))throw Error('Invalid file response');return Uint8Array.from(bytes);}
   const json=bytes=>JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+  const MAX_SMALL_COPY_BYTES=2048;
+  function confirmedCopy(result,upload=null){
+    return Number.isSafeInteger(result?.copied_bytes)&&result.copied_bytes>=0&&
+      (upload===null?result.copied_bytes<=MAX_SMALL_COPY_BYTES:result.upload===upload)&&
+      !Object.hasOwn(result,'source_removal')&&!Object.hasOwn(result,'removal_job');
+  }
 function folderMoveActions(record, validPath) {
   const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
   const identity=v=>Array.isArray(v)&&v.length===32&&v.some(n=>n!==0)&&v.every(n=>Number.isInteger(n)&&n>=0&&n<=255);
@@ -558,7 +564,7 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
             destination:{...endpoint,tool:upload.id,grant:upload.grants[0],path:entry.to},
             stat:{tool:sourceStat.id,grant:sourceStat.grants[0]},upload:id
           });
-          if(result.upload!==id||!Number.isSafeInteger(result.copied_bytes)||result.copied_bytes<0){
+          if(!confirmedCopy(result,id)){
             throw Error('File copy outcome could not be confirmed.');
           }
           files++;
@@ -624,12 +630,14 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
       const form=make('form',undefined,'fm-create');
       const actionLabel=make('label','Action');
       const action=make('select');
-      for(const [value,label] of (folderMoving?[['move','Move folder']]:[['copy','Copy file'],['move','Move file']])){
-        if(value==='move'&&((!folderMoving&&folder)||!canMove()))continue;
+      const fixedAction=folderMoving?'move':folder?'copy':initialMode;
+      const chosenAction=()=>fixedAction??action.value;
+      for(const [value,label] of [['copy',folder?'Copy folder':'Copy file'],['move',folder?'Move folder':'Move file']]){
+        if((fixedAction&&value!==fixedAction)||(value==='move'&&!canMove()))continue;
         const option=make('option',label);option.value=value;action.append(option);
       }
-      action.value=folderMoving?'move':folder?'copy':initialMode??'copy';
-      actionLabel.hidden=Boolean(initialMode);
+      action.value=fixedAction??'copy';
+      actionLabel.hidden=Boolean(fixedAction);
       actionLabel.append(action);
       const targetLabel=make('label','Destination resource');
       const target=make('select');target.required=true;
@@ -647,9 +655,9 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
       resumeId.pattern='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
       resumeId.spellcheck=false;resumeId.autocomplete='off';
       resumeLabel.append(resumeId);resumeLabel.hidden=folder;resumeId.disabled=folder;
-      const submit=make('button',action.value==='move'?'Move file':'Copy file');submit.type='submit';
+      const submit=make('button');submit.type='submit';
       const impact=make('p','');
-      const updateAction=()=>{const moving=action.value==='move';submit.textContent=resuming?'Resume move':folderMoving?'Move folder':folder?'Copy folder':moving?'Move file':'Copy file';impact.textContent=folderMoving?'Files move individually, then confirmed-empty source folders are removed. Recovery is retained in this browser tab. Uncertain directory mutations require manual inspection.':moving?'The source file will be removed after the destination copy is confirmed.':'';};
+      const updateAction=()=>{const moving=chosenAction()==='move';submit.textContent=resuming?'Resume move':folderMoving?'Move folder':folder?'Copy folder':moving?'Move file':'Copy file';impact.textContent=folderMoving?'Files move individually, then confirmed-empty source folders are removed. Recovery is retained in this browser tab. Uncertain directory mutations require manual inspection.':moving?'The source file will be removed after the destination copy is confirmed.':folder?'Copies to new paths without removing the source.':'Copies to a new path without removing the source. A destination that only supports basic file creation is limited to 2 KiB.';};
       action.addEventListener('change',updateAction);updateAction();
       const cancel=make('button','Cancel');cancel.type='button';
       const copyStatus=make('p','', 'fm-status');copyStatus.setAttribute('role','status');
@@ -670,7 +678,7 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
         catch(error){copyStatus.textContent=error.message;return;}
         const resource=destinations.find(item=>item.id===target.value);
         if(!resource)return;
-        const moving=action.value==='move',previous=folder?'':resumeId.value.toLowerCase();
+        const moving=chosenAction()==='move',previous=folder?'':resumeId.value.toLowerCase();
         const stat=toolFor(view,'FileStat'),removeTool=moving&&toolFor(view,'FileRemove');
         if(moving&&(!stat||!removeTool))return;
         run(async seq=>{
@@ -714,7 +722,7 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
             const create=eligible&&toolFor(destinationView,'FileCreate');
             const stream=eligible&&stat&&toolFor(destinationView,'FileUpload');
             const write=stream||create;
-            if(!write)throw Error('File creation is unavailable on the selected resource.');
+            if(!write)throw Error('The selected resource has no eligible file create or upload operation.');
             if(previous&&!stream)throw Error('Resuming requires a streaming transfer on the selected resource.');
             if(stream)uploadId=previous||global.crypto.randomUUID();
             copyStatus.textContent=moving?'Moving…':'Copying…';
@@ -730,8 +738,12 @@ async function executeFolderMove(record, actions, save, perform, keepGoing, prog
             const route='/v4/ship/files/'+(moving?'move':'copy')+(stream?'-stream':'');
             const result=await post(route,request);
             if(!active||seq!==serial)return;
-            if(!Number.isInteger(result?.copied_bytes)||result.copied_bytes<0||(stream?result.upload!==uploadId:result.copied_bytes>2048)||
-              (moving&&!['confirmed','unconfirmed'].includes(result.source_removal)))throw Error('Transfer outcome could not be confirmed.');
+            const confirmed=moving
+              ?Number.isSafeInteger(result?.copied_bytes)&&result.copied_bytes>=0&&
+                (stream?result.upload===uploadId:result.copied_bytes<=MAX_SMALL_COPY_BYTES)&&
+                ['confirmed','unconfirmed'].includes(result.source_removal)
+              :confirmedCopy(result,uploadId);
+            if(!confirmed)throw Error('Transfer outcome could not be confirmed.');
             dialog.close();
             if(moving){
               const notice=result.source_removal==='confirmed'

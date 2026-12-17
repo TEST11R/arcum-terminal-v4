@@ -10,7 +10,7 @@ const asset=await readFile(new URL('../../crates/arcum-control/src/native_bridge
 const source={resource:{id:'source'},tools:['DirectoryList','FileRead','FileStat','FileRemove'].map(operation=>({id:'s-'+operation,operation,availability:'candidate',grants:['g-'+operation]}))};
 const destination={resource:{id:'dest'},file_manager:true,tools:[{id:'d-create',operation:'FileCreate',availability:'candidate',grants:['d-grant']}]};
 const calls=[];
-let mode='copy', entries=['a.txt'], deny=false, stream=false, folderMode=false, delayFolderCopy=false,duplicateFolder=false;
+let mode='copy', entries=['a.txt'], deny=false, stream=false, folderMode=false, delayFolderCopy=false,duplicateFolder=false,readOnlyTarget=false;
 const folderCalls=[];
 const previousTransfer='1e4dfd57-258a-456b-9564-7ef42a4fb23d';
 const json=(res,v)=>res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(v));
@@ -21,7 +21,12 @@ const server=createServer(async(req,res)=>{
   if(u.pathname==='/files.js')return res.writeHead(200,{'Content-Type':'text/javascript'}).end(asset);
   if(u.pathname==='/v4/ship/workspace'){
    assert.equal(req.method,'GET');assert.equal(u.searchParams.get('grant'),'visibility');assert.equal(u.searchParams.get('resource'),'dest');
-   calls.push('workspace');if(deny)return res.writeHead(403).end();return json(res,stream?{...destination,tools:[...destination.tools,{id:"d-upload",operation:"FileUpload",availability:"candidate",grants:["g-upload"]},{id:"d-mkdir",operation:"DirectoryCreate",availability:"candidate",grants:["g-mkdir"]}]}:destination);
+   calls.push('workspace');if(deny)return res.writeHead(403).end();
+   if(readOnlyTarget)return json(res,{...destination,tools:[
+    {...destination.tools[0],availability:"provider_unavailable"},
+    {id:"d-read",operation:"FileRead",availability:"candidate",grants:["g-d-read"]}
+   ]});
+   return json(res,stream?{...destination,tools:[...destination.tools,{id:"d-upload",operation:"FileUpload",availability:"candidate",grants:["g-upload"]},{id:"d-mkdir",operation:"DirectoryCreate",availability:"candidate",grants:["g-mkdir"]}]}:destination);
   }
   assert.equal(req.method,'POST');let body='';for await(const part of req)body+=part;
   const q=JSON.parse(body);
@@ -68,7 +73,7 @@ const server=createServer(async(req,res)=>{
    else assert.equal(q.resume,undefined);
    if(moving)assert.deepEqual(q.remove,{tool:'s-FileRemove',grant:'g-FileRemove'});
    else assert.equal(q.remove,undefined);
-   return json(res,{copied_bytes:2061,upload:q.upload,...(moving?{source_removal:'unconfirmed'}:{})});
+   return json(res,{copied_bytes:2061,upload:q.upload,...(moving?{source_removal:'unconfirmed'}:mode==='copy-removal-job'?{removal_job:'unexpected'}:{})});
   }
   assert.ok(['/v4/ship/files/copy','/v4/ship/files/move'].includes(u.pathname));
   const moving=u.pathname.endsWith('/move');calls.push(moving?'move':'copy');
@@ -79,6 +84,7 @@ const server=createServer(async(req,res)=>{
   if(mode==='timeout'){await new Promise(resolve=>setTimeout(resolve,600));return json(res,{copied_bytes:3,source_removal:'unconfirmed'});}
   if(mode==='failed')return res.writeHead(503).end();
   if(mode==='malformed')return json(res,{copied_bytes:3,source_removal:'invalid'});
+  if(mode==='copy-removal')return json(res,{copied_bytes:3,source_removal:'confirmed'});
   if(mode==='confirmed'){entries=[];return json(res,{copied_bytes:3,source_removal:'confirmed'});}
   if(mode==='partial')return json(res,{copied_bytes:3,source_removal:'unconfirmed'});
   return json(res,{copied_bytes:3});
@@ -154,7 +160,43 @@ try{
  await click('dialog button','Cancel');
  await closed();await status('Folder copy stopped.');
  assert.deepEqual(folderCalls,[['mkdir','folder'],['copy','folder/a.txt']]);
+ // A direct Copy does not contain the Move choice. Even changing the hidden
+ // field cannot turn an explicit Copy command into a source removal request.
+ folderMode=false;stream=false;mode='copy';entries=['a.txt'];
+ await page.reload({waitUntil:'networkidle0'});
+ const copyCount=()=>calls.filter(x=>x==='copy').length;
+ const streamCount=()=>calls.filter(x=>x==='stream').length;
+ const moveCount=()=>calls.filter(x=>x==='move'||x==='move-stream').length;
+ const originalCopies=copyCount(),originalStreams=streamCount(),originalMoves=moveCount();
+ await select();await open(false);
+ assert.deepEqual(await page.$$eval('dialog select:not([required]) option',els=>els.map(e=>e.value)),['copy']);
+ assert.match(await page.$eval('dialog form',e=>e.textContent),/without removing the source.*2 KiB/);
+ await page.$eval('dialog select:not([required])',select=>{
+  select.add(new Option('Move','move'));select.value='move';select.dispatchEvent(new Event('change'));
+ });
+ await send();await closed();await status('Copied to Destination.');
+ assert.equal(copyCount(),originalCopies+1);assert.equal(moveCount(),originalMoves);
+
+ // A read-ready V2 target can show matching write grants without a qualified
+ // write provider. Do not submit either legacy transfer route against it.
+ readOnlyTarget=true;
+ await select();await open(false);await send();await status('no transfer submitted');
+ assert.match(await page.$eval('dialog .fm-status',e=>e.textContent),/no eligible file create or upload/);
+ assert.equal(copyCount(),originalCopies+1);assert.equal(streamCount(),originalStreams);
+ await click('dialog button','Cancel');await closed();readOnlyTarget=false;
+
+ // Neither transfer path accepts removal-marked replies as a confirmed copy.
+ // A failed acknowledgement never resends the POST.
+ mode='copy-removal';
+ await open(false);await send();await closed();await status('Transfer outcome could not be confirmed');
+ assert.equal(await page.$$eval('.fm-entry',els=>els.length),0);
+ assert.equal(copyCount(),originalCopies+2);assert.equal(moveCount(),originalMoves);
+ await click('.fm-toolbar button','Refresh');await select();
+ stream=true;mode='copy-removal-job';
+ await open(false);await send();await closed();await status('Transfer outcome could not be confirmed');
+ assert.equal(await page.$$eval('.fm-entry',els=>els.length),0);
+ assert.equal(streamCount(),originalStreams+1);assert.equal(moveCount(),originalMoves);
  assert.deepEqual(errors,[]);
- console.log('PASS transfer browser: copy, context cancellation, destination denial, exact grants, partial move, uncertain POST, malformed receipt, timeout without replay, confirmed move, one listing refresh, missing move grants, paginated recursive folder copy and cancellation between files.');
+ console.log('PASS transfer browser: copy, context cancellation, destination denial, exact grants, partial move, uncertain POST, malformed receipt, timeout without replay, confirmed move, one listing refresh, missing move grants, paginated recursive folder copy, cancellation between files, fixed Copy intent, read-only V2 destination denial and unexpected removal receipt refusal.');
 }finally{if(browser)await browser.close();server.closeAllConnections();await new Promise(r=>server.close(r));}
 
