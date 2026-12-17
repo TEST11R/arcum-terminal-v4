@@ -348,6 +348,8 @@ pub mod native_enrollment;
 mod native_observation;
 
 pub mod native_files;
+#[cfg(feature = "mini-horizon-v2-client")]
+pub mod native_v2;
 pub mod native_terminal;
 #[cfg(target_os = "linux")]
 pub mod native_terminal_unix;

@@ -72,8 +72,40 @@ pub struct BridgeCatalog {
     pub tools: Vec<ReadTool>,
     pub issuers: Vec<Issuer>,
 }
+type FileProvider = Arc<dyn crate::native_files::FileRuntime>;
+
+enum FileBackend {
+    Compatibility(arcum_infra::Compatibility<FileProvider>),
+    #[cfg(feature = "mini-horizon-v2-client")]
+    NativeV2(FileProvider),
+}
+
+impl FileBackend {
+    fn select(runtime: FileProvider) -> std::io::Result<Self> {
+        #[cfg(feature = "mini-horizon-v2-client")]
+        if runtime.v2().is_some() {
+            return Ok(Self::NativeV2(runtime));
+        }
+        arcum_infra::Compatibility::select(
+            arcum_infra::RuntimePath::V4Compatibility,
+            arcum_infra::v1::VERSION,
+            runtime,
+        )
+        .map(Self::Compatibility)
+        .map_err(|_| std::io::ErrorKind::Unsupported.into())
+    }
+
+    fn provider(&self) -> &FileProvider {
+        match self {
+            Self::Compatibility(runtime) => runtime.provider(),
+            #[cfg(feature = "mini-horizon-v2-client")]
+            Self::NativeV2(runtime) => runtime,
+        }
+    }
+}
+
 struct FileAccess {
-    runtime: arcum_infra::Compatibility<Arc<dyn crate::native_files::FileRuntime>>,
+    runtime: FileBackend,
     origin: String,
     quota: Arc<OperationQuota>,
 }
@@ -166,12 +198,7 @@ impl NativeBridge {
         if !limits.valid_file() || !crate::native_runtime::valid_origin(&origin) {
             return Err(std::io::ErrorKind::InvalidInput.into());
         }
-        let runtime = arcum_infra::Compatibility::select(
-            arcum_infra::RuntimePath::V4Compatibility,
-            arcum_infra::v1::VERSION,
-            runtime,
-        )
-        .map_err(|_| std::io::ErrorKind::Unsupported)?;
+        let runtime = FileBackend::select(runtime)?;
         self.files = Some(FileAccess {
             runtime,
             origin,
@@ -2380,4 +2407,33 @@ async fn terminal_asset(
         _ => return Err(StatusCode::NOT_FOUND),
     };
     Ok(asset(mime, body))
+}
+
+#[cfg(all(test, feature = "mini-horizon-v2-client"))]
+mod native_v2_selector {
+    use super::FileBackend;
+    use crate::native_files::{Channel, FileRuntime};
+    use crate::native_v2::{mount, tests::setup};
+    use arcum_domain::inventory::InventoryResource;
+    use std::sync::{atomic::AtomicBool, Arc};
+
+    struct Unavailable;
+    impl FileRuntime for Unavailable {
+        fn available(&self, _: &InventoryResource) -> bool { false }
+        fn open(&self, _: &InventoryResource) -> Result<Channel, crate::native_delivery::DeliveryError> {
+            panic!("selector must never open a channel")
+        }
+    }
+
+    #[test]
+    fn explicit_v2_does_not_select_compatibility() {
+        let provider = Arc::new(Unavailable);
+        assert!(matches!(FileBackend::select(provider.clone()), Ok(FileBackend::Compatibility(_))));
+        let (client, _, _) = setup(false, Arc::new(AtomicBool::new(true))).unwrap();
+        assert!(mount(uuid::Uuid::new_v4(), provider.clone(), client).is_err());
+        let (client, lease, _) = setup(false, Arc::new(AtomicBool::new(true))).unwrap();
+        let ship = lease.ship;
+        let files = mount(ship, provider, client).unwrap();
+        assert!(matches!(FileBackend::select(files), Ok(FileBackend::NativeV2(_))));
+    }
 }

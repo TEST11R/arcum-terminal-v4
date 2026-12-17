@@ -39,6 +39,9 @@ rcgen = "=0.13.2"
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
 arcum-updater = { path = "../arcum-updater" }
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("mini-horizon-v2-client"))'] }
+
 [features]
 horizon-lab = ["dep:mh-sdk"]
 live = []

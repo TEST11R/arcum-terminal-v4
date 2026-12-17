@@ -33,6 +33,10 @@ pub struct Channel {
     pub stream: Box<dyn FileStream>,
 }
 pub trait FileRuntime: Send + Sync {
+    #[cfg(feature = "mini-horizon-v2-client")]
+    fn v2(&self) -> Option<&crate::native_v2::Client> {
+        None
+    }
     /// Readiness is a deployment signal, not authorization.
     fn available(&self, resource: &InventoryResource) -> bool;
     /// Opens a confidential, bounded channel pinned to the registered device.
@@ -133,6 +137,17 @@ pub(crate) struct CompletedFile {
     pub(crate) bytes: Vec<u8>,
 }
 
+/// Directory listing and file stat remain authenticated Terminal metadata.
+/// It does not select the compatibility backend or approve a V2 operation.
+#[cfg(feature = "mini-horizon-v2-client")]
+fn v2_file_requires_capture(kind: OperationKind) -> Result<bool, DeliveryError> {
+    match kind {
+        OperationKind::DirectoryList | OperationKind::FileStat => Ok(false),
+        OperationKind::FileRead => Ok(true),
+        _ => Err(DeliveryError::Transport),
+    }
+}
+
 pub(crate) fn execute_with_job(
     runtime: &dyn FileRuntime,
     registry: &ShipRuntimeRegistry,
@@ -146,6 +161,13 @@ pub(crate) fn execute_with_job(
     {
         return Err(DeliveryError::Transport);
     }
+    #[cfg(feature = "mini-horizon-v2-client")]
+    let (client, stat_client) = match runtime.v2() {
+        Some(client) if v2_file_requires_capture(r.operation.kind())? => (Some(client), None),
+        Some(client) if r.operation.kind() == OperationKind::FileStat => (None, Some(client)),
+        Some(_) => (None, None),
+        None => (None, None),
+    };
     r.operation
         .validate_payload(r.payload)
         .map_err(|_| DeliveryError::Receipt)?;
@@ -169,6 +191,10 @@ pub(crate) fn execute_with_job(
         .map_err(DeliveryError::Claim)?;
     // Prepare and atomically admit on one fenced native snapshot. The
     // lease clock starts after the authority read, not before it.
+    #[cfg(feature = "mini-horizon-v2-client")]
+    let mut admission = None;
+    #[cfg(feature = "mini-horizon-v2-client")]
+    let mut stat_lease = None;
     let (_, sig) = resolved.admit_member_signed(ctx, |current, issued_at| {
         if current.issuer_public_key != c.issuer.public_key()
             || current.issuer_public_key == c.dispatch.public_key()
@@ -190,8 +216,19 @@ pub(crate) fn execute_with_job(
         };
         arcum_domain::execution_authority::verify_exact_lease_scope(&lease, current, now()?)
             .map_err(|_| DeliveryError::Signer)?;
+        #[cfg(feature = "mini-horizon-v2-client")]
+        if let Some(client) = client {
+            admission = Some(client.admit(&lease.binding, r.operation).ok_or(DeliveryError::Signer)?);
+            if now()? >= expires {
+                return Err(DeliveryError::Clock);
+            }
+        }
         let sig = c.issuer.sign_lease_for(&lease, r.operation)?;
         verify_exact_lease(&lease, &sig, current, now()?).map_err(|_| DeliveryError::Signer)?;
+        #[cfg(feature = "mini-horizon-v2-client")]
+        if stat_client.is_some() {
+            stat_lease = Some((lease.binding.clone(), lease.expires_at));
+        }
         Ok((lease, sig))
     })?;
     // Admission changes the native fence. Re-resolve rather than reuse the
@@ -223,16 +260,50 @@ pub(crate) fn execute_with_job(
     if now()? >= access_expires {
         return Err(DeliveryError::Clock);
     }
-    Ok(CompletedFile {
-        job,
-        bytes: result.reply.output,
-    })
+    let bytes = result.reply.output;
+    #[cfg(feature = "mini-horizon-v2-client")]
+    if let Some(client) = stat_client {
+        let (binding, expires) = stat_lease.ok_or(DeliveryError::Receipt)?;
+        let remaining = expires.checked_sub(now()?).ok_or(DeliveryError::Clock)?;
+        let deadline = std::time::Instant::now()
+            .checked_add(std::time::Duration::from_secs(remaining))
+            .ok_or(DeliveryError::Clock)?;
+        client.remember_verified_stat(binding, r.operation, &bytes, deadline)
+            .ok_or(DeliveryError::Receipt)?;
+    }
+    #[cfg(feature = "mini-horizon-v2-client")]
+    let bytes = match (client, admission) {
+        (Some(client), Some(admitted)) => client
+            .capture(admitted, bytes)
+            .ok_or(DeliveryError::Receipt)?,
+        (None, None) => bytes,
+        _ => return Err(DeliveryError::Receipt),
+    };
+    #[cfg(feature = "mini-horizon-v2-client")]
+    if now()? >= access_expires {
+        return Err(DeliveryError::Clock);
+    }
+    Ok(CompletedFile { job, bytes })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[cfg(feature = "mini-horizon-v2-client")]
+    #[test]
+    fn native_v2_stat_is_metadata_but_reads_require_capture() {
+        assert!(matches!(v2_file_requires_capture(OperationKind::FileStat), Ok(false)));
+        assert!(matches!(v2_file_requires_capture(OperationKind::FileRead), Ok(true)));
+        assert!(matches!(v2_file_requires_capture(OperationKind::DirectoryList), Ok(false)));
+        for unsupported in [OperationKind::FileUpload, OperationKind::FileRemove] {
+            assert!(matches!(
+                v2_file_requires_capture(unsupported),
+                Err(DeliveryError::Transport)
+            ));
+        }
+    }
 
     #[test]
     fn file_authority_expiring_during_open_is_denied() {

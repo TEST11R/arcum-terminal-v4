@@ -89,8 +89,30 @@ struct ConsoleRoute {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
+    #[cfg(feature = "mini-horizon-v2-client")]
+    #[serde(default)]
+    file_backend: Backend,
     files: Vec<FileRoute>,
     console: Vec<ConsoleRoute>,
+}
+
+#[cfg(feature = "mini-horizon-v2-client")]
+#[derive(Default, Deserialize, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+enum Backend {
+    #[default]
+    Compatibility,
+    NativeV2,
+}
+
+#[cfg(feature = "mini-horizon-v2-client")]
+impl Config {
+    fn require_backend(&self, expected: Backend) -> io::Result<()> {
+        if self.file_backend != expected {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
+    }
 }
 
 fn invalid() -> io::Error {
@@ -181,8 +203,54 @@ pub async fn serve(bridge: &Path, runtime: &Path) -> io::Result<()> {
     let runtime = runtime.to_path_buf();
     native_runtime::serve_native_with_horizon_and_scoped_console(bridge, move |ship, registry| {
         let config: Config = native_runtime::read_private(&runtime, 1_048_576)?;
+        #[cfg(feature = "mini-horizon-v2-client")]
+        config.require_backend(Backend::Compatibility)?;
         provision(config, ship, registry)
     }).await
+}
+
+/// Trusted embedding entry point for the same protected sidecar used by
+/// arcum-operations. The existing ANP route is transport only. Selection
+/// needs both explicit configuration and a verified V2 client factory.
+#[cfg(feature = "mini-horizon-v2-client")]
+pub async fn serve_with_v2<F>(bridge: &Path, runtime: &Path, factory: F) -> io::Result<()>
+where
+    F: FnOnce(Uuid, &ShipRuntimeRegistry) -> io::Result<crate::native_v2::Client>
+        + Send + 'static,
+{
+    let runtime = runtime.to_path_buf();
+    native_runtime::serve_native_with_arcum_auth_runtimes(bridge, move |ship, registry| {
+        let config: Config = native_runtime::read_private(&runtime, 1_048_576)?;
+        config.require_backend(Backend::NativeV2)?;
+        let [route] = config.files.as_slice() else { return Err(invalid()); };
+        let client = factory(ship, &registry)?;
+        if !client.matches_route(ship, route.pin.resource.id, route.pin.connector, route.pin.generation) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let (providers, console) = provision(config, ship, registry.clone())?;
+        let mut routes = crate::native_files::horizon::LaboratoryFileRoutes::new(ship, providers)
+            .map_err(refused)?;
+        routes.retain_registry(&registry).map_err(refused)?;
+        let files = crate::native_v2::mount(ship, Arc::new(routes), client)?;
+        let console = console.map(|value| value.mount(&registry)).transpose()?;
+        Ok((Some(files), console))
+    }).await
+}
+
+#[cfg(all(test, feature = "mini-horizon-v2-client"))]
+#[test]
+fn native_v2_requires_explicit_matching_provisioning() {
+    let legacy: Config = serde_json::from_str(r#"{"files":[],"console":[]}"#).unwrap();
+    let selected: Config = serde_json::from_str(
+        r#"{"files":[],"console":[],"file_backend":"native-v2"}"#,
+    ).unwrap();
+    assert!(legacy.require_backend(Backend::Compatibility).is_ok());
+    assert!(legacy.require_backend(Backend::NativeV2).is_err());
+    assert!(selected.require_backend(Backend::Compatibility).is_err());
+    assert!(selected.require_backend(Backend::NativeV2).is_ok());
+    assert!(serde_json::from_str::<Config>(
+        r#"{"files":[],"console":[],"file_backend":"auto"}"#
+    ).is_err());
 }
 
 #[cfg(test)]
