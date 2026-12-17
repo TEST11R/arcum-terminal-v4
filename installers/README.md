@@ -174,3 +174,47 @@ For a focused development build, pass `--build-only` after the laboratory direct
 ## Checked product packaging
 
 From a clean Terminal checkout, run `python3 -B installers/bundle.py pack BINARY_DIR BUNDLE SIGNING_KEY --product --include-enrollment`. This derives the product version from Cargo.toml and the source revision from the Terminal Git HEAD; it refuses dirty sources and mismatched staged Terminal executable versions before signing. The SSDB version stays independent. The binaries must be trusted outputs of the exact source build; the version check does not independently prove compilation provenance. Historical explicit-version fixture packaging is unchanged.
+
+### Developer and release engineering only: prepare a signed V2 client build
+
+Server users do not build the SDK or run these commands. They use the Server
+enrollment shell installer; SDK build preparation is a separate release step.
+
+Use a clean trusted Terminal checkout at the exact reviewed commit, Linux with
+atomic no-replace rename support, Python 3.12+, and OpenSSL 3. Obtain the reviewed
+Mini Horizon V2 SDK bundle, detached Ed25519
+signature, and `tools/sdk_bundle.py` from its reviewed source. Obtain the approval
+for the signer's **public** key independently of the artifact delivery path. The
+preflight pins the SDK version, exact bundle and verifier hashes, and the exact
+two Cargo manifest/lock overlays. An SDK or lock upgrade requires review and a
+preflight pin update; do not regenerate the lock to make an error go away.
+
+```sh
+python3 -B installers/stage_v2_build.py \
+  --source "$TERMINAL_CHECKOUT" --expect-terminal-revision "$TERMINAL_REVISION" \
+  --sdk-verifier "$V2_SOURCE/tools/sdk_bundle.py" --sdk-bundle "$SDK_BUNDLE" \
+  --sdk-signature "$SDK_SIGNATURE" --sdk-public-key "$SDK_TRUSTED_PUBLIC_KEY" \
+  --prefix "$FRESH_BUILD_INPUTS"
+```
+
+The preflight writes a fresh `source/`, `sdk-prefix/`, and
+`v2-build-inputs.json`; it does not edit the checkout. Keep the parent under
+exclusive operator control and do not reuse a published staging prefix. A
+reported uncertain publication requires inspection before reuse. There are no
+signing keys or tokens in the stage. Use the existing authenticated Cargo
+registry and exact Git-source caches, or a separately qualified offline
+vendor configuration. The older two-source vendor helper does not cover the
+multi-Git Terminal lock.
+
+```sh
+cargo +1.89.0 build --locked --offline --release --workspace --bins \
+  --manifest-path "$FRESH_BUILD_INPUTS/source/Cargo.toml" \
+  --target-dir "$SEPARATE_TARGET" \
+  --features arcum-control/horizon-lab,arcum-control/mini-horizon-v2-client,arcum-connector/horizon-lab
+```
+
+This intentionally enables the V2 client rather than substituting a compatibility
+build. It does not select a runtime, enroll a server, install or activate a
+service, remove legacy state, build the separate SSDB engine, or qualify a
+production release. Follow the protected runtime and release procedures
+separately.
