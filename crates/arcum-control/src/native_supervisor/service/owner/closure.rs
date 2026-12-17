@@ -8,7 +8,11 @@ pub mod session;
 #[cfg(target_os = "linux")]
 pub mod launcher;
 use crate::native_delivery::LocalWorkerClosure;
-use arcum_domain::execution_authority::operation_digest;
+use arcum_domain::{execution_authority::operation_digest, read_wire::Receipt};
+
+#[cfg(feature = "closure-custody-review")]
+#[allow(dead_code)] // pure review building block; deliberately no live adapter
+mod custody;
 
 const MAX_AGE_SECONDS: u64 = 5;
 const DOMAIN: &[u8] = b"arcum-v4/independent-file-closure/v1\0";
@@ -47,6 +51,24 @@ fn message(
     observed_at: u64,
     mechanism: ClosureMechanism,
 ) -> Result<Vec<u8>, DeliveryError> {
+    message_from_receipt(
+        dispatch,
+        &reply.receipt,
+        &reply.receipt_signature,
+        &reply.outcome_signature,
+        observed_at,
+        mechanism,
+    )
+}
+
+fn message_from_receipt(
+    dispatch: &ReadDispatch,
+    receipt: &Receipt,
+    receipt_signature: &[u8],
+    outcome_signature: &[u8],
+    observed_at: u64,
+    mechanism: ClosureMechanism,
+) -> Result<Vec<u8>, DeliveryError> {
     let bytes = dispatch
         .signing_bytes()
         .map_err(|_| DeliveryError::Unconfirmed)?;
@@ -56,9 +78,9 @@ fn message(
     }
     .to_vec();
     evidence.extend_from_slice(&operation_digest(&bytes));
-    evidence.extend_from_slice(&operation_digest(&reply.receipt.signing_bytes()));
-    evidence.extend_from_slice(&operation_digest(&reply.receipt_signature));
-    evidence.extend_from_slice(&operation_digest(&reply.outcome_signature));
+    evidence.extend_from_slice(&operation_digest(&receipt.signing_bytes()));
+    evidence.extend_from_slice(&operation_digest(receipt_signature));
+    evidence.extend_from_slice(&operation_digest(outcome_signature));
     evidence.extend_from_slice(&observed_at.to_be_bytes());
     Ok(evidence)
 }
