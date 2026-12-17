@@ -95,6 +95,14 @@ impl FileBackend {
         .map_err(|_| std::io::ErrorKind::Unsupported.into())
     }
 
+    fn supports(&self, operation: arcum_domain::typed_read::OperationKind) -> bool {
+        match self {
+            Self::Compatibility(_) => crate::native_files::is_file_operation(operation),
+            #[cfg(feature = "mini-horizon-v2-client")]
+            Self::NativeV2(_) => crate::native_files::v2_file_requires_capture(operation).is_ok(),
+        }
+    }
+
     fn provider(&self) -> &FileProvider {
         match self {
             Self::Compatibility(runtime) => runtime.provider(),
@@ -599,6 +607,36 @@ async fn bridge_style(auth: Option<Extension<VerifiedAccount>>) -> Result<Respon
     ))
 }
 
+/// Authority candidates describe eligibility, not whether a provider is installed.
+fn project_provider_readiness(
+    tools: &mut [arcum_store::ship_authority::workspace::ToolView],
+    files: Option<&FileBackend>,
+    console_available: bool,
+) -> (bool, bool) {
+    use arcum_domain::typed_read::OperationKind;
+    use arcum_store::ship_authority::workspace::Availability;
+    let (mut file_manager, mut terminal_ready) = (false, false);
+    for tool in tools.iter_mut() {
+        if !matches!(tool.availability, Availability::Candidate) {
+            continue;
+        }
+        if crate::native_files::is_file_operation(tool.operation) {
+            if files.is_some_and(|backend| backend.supports(tool.operation)) {
+                file_manager = true;
+            } else {
+                tool.availability = Availability::ProviderUnavailable;
+            }
+        } else if tool.operation == OperationKind::TerminalOpen {
+            if console_available {
+                terminal_ready = true;
+            } else {
+                tool.availability = Availability::ProviderUnavailable;
+            }
+        }
+    }
+    (file_manager, terminal_ready)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WorkspaceQuery {
@@ -619,7 +657,7 @@ async fn workspace(
         if n >= a.expires {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        let v = state
+        let mut v = state
             .registry
             .workspace_for_member(a.user, &state.catalog(), q.grant, q.resource, n)
             .map_err(status)?;
@@ -653,28 +691,17 @@ async fn workspace(
             file_manager: bool,
             terminal_ready: bool,
         }
-        let file_manager = state
+        let files = state
             .files
             .as_ref()
-            .is_some_and(|files| files.runtime.provider().available(&v.resource))
-            && v.tools.iter().any(|t| {
-                crate::native_files::is_file_operation(t.operation)
-                    && matches!(
-                        t.availability,
-                        arcum_store::ship_authority::workspace::Availability::Candidate
-                    )
-            });
-        let terminal_ready = state
+            .filter(|files| files.runtime.provider().available(&v.resource))
+            .map(|files| &files.runtime);
+        let console_available = state
             .terminals
             .as_ref()
-            .is_some_and(|t| t.runtime.available(&v.resource))
-            && v.tools.iter().any(|t| {
-                t.operation == arcum_domain::typed_read::OperationKind::TerminalOpen
-                    && matches!(
-                        t.availability,
-                        arcum_store::ship_authority::workspace::Availability::Candidate
-                    )
-            });
+            .is_some_and(|t| t.runtime.available(&v.resource));
+        let (file_manager, terminal_ready) =
+            project_provider_readiness(&mut v.tools, files, console_available);
         Ok::<_, StatusCode>(View {
             file_manager,
             terminal_ready,
@@ -2409,17 +2436,53 @@ async fn terminal_asset(
     Ok(asset(mime, body))
 }
 
+#[cfg(test)]
+fn ready_tool(
+    operation: arcum_domain::typed_read::OperationKind,
+    capability: Capability,
+) -> arcum_store::ship_authority::workspace::ToolView {
+    use arcum_store::ship_authority::workspace::{Availability, ToolView};
+    ToolView {
+        id: Uuid::new_v4(),
+        version: 1,
+        operation,
+        capability,
+        grants: vec![Uuid::new_v4()],
+        availability: Availability::Candidate,
+        valid_until: Some(200),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn readiness_does_not_advertise_missing_providers() {
+    use arcum_domain::typed_read::OperationKind;
+    let mut tools = [
+        ready_tool(OperationKind::TerminalOpen, Capability::TerminalOpen),
+        ready_tool(OperationKind::FileRead, Capability::FilesRead),
+        ready_tool(OperationKind::ServiceStatus, Capability::InventoryRead),
+    ];
+    assert_eq!(
+        project_provider_readiness(&mut tools, None, false),
+        (false, false)
+    );
+    let wire = serde_json::to_value(tools).unwrap();
+    assert_eq!(wire[0]["availability"], "provider_unavailable");
+    assert_eq!(wire[1]["availability"], "provider_unavailable");
+    assert_eq!(wire[2]["availability"], "candidate");
+}
+
 #[cfg(all(test, feature = "mini-horizon-v2-client"))]
 mod native_v2_selector {
-    use super::FileBackend;
+    use super::{project_provider_readiness, ready_tool, Capability, FileBackend};
     use crate::native_files::{Channel, FileRuntime};
     use crate::native_v2::{mount, tests::setup};
     use arcum_domain::inventory::InventoryResource;
     use std::sync::{atomic::AtomicBool, Arc};
 
-    struct Unavailable;
-    impl FileRuntime for Unavailable {
-        fn available(&self, _: &InventoryResource) -> bool { false }
+    struct InertRoute(bool);
+    impl FileRuntime for InertRoute {
+        fn available(&self, _: &InventoryResource) -> bool { self.0 }
         fn open(&self, _: &InventoryResource) -> Result<Channel, crate::native_delivery::DeliveryError> {
             panic!("selector must never open a channel")
         }
@@ -2427,7 +2490,7 @@ mod native_v2_selector {
 
     #[test]
     fn explicit_v2_does_not_select_compatibility() {
-        let provider = Arc::new(Unavailable);
+        let provider = Arc::new(InertRoute(false));
         assert!(matches!(FileBackend::select(provider.clone()), Ok(FileBackend::Compatibility(_))));
         let (client, _, _) = setup(false, Arc::new(AtomicBool::new(true))).unwrap();
         assert!(mount(uuid::Uuid::new_v4(), provider.clone(), client).is_err());
@@ -2435,5 +2498,46 @@ mod native_v2_selector {
         let ship = lease.ship;
         let files = mount(ship, provider, client).unwrap();
         assert!(matches!(FileBackend::select(files), Ok(FileBackend::NativeV2(_))));
+    }
+
+    #[test]
+    fn v2_readiness_distinguishes_supported_files_and_an_explicit_console() {
+        use arcum_domain::typed_read::OperationKind;
+        use arcum_store::ship_authority::workspace::Availability;
+        let (client, lease, _) = setup(false, Arc::new(AtomicBool::new(true))).unwrap();
+        let files = mount(lease.ship, Arc::new(InertRoute(true)), client).unwrap();
+        let backend = FileBackend::select(files).unwrap();
+        let write = ready_tool(OperationKind::FileUpload, Capability::FilesWrite);
+        let console = ready_tool(OperationKind::TerminalOpen, Capability::TerminalOpen);
+        let mut tools = [write.clone(), console.clone()];
+        assert_eq!(
+            project_provider_readiness(&mut tools, Some(&backend), false),
+            (false, false)
+        );
+        assert!(tools
+            .iter()
+            .all(|tool| matches!(tool.availability, Availability::ProviderUnavailable)));
+
+        let mut denied_read = ready_tool(OperationKind::FileRead, Capability::FilesRead);
+        denied_read.grants.clear();
+        denied_read.availability = Availability::NoGrant;
+        let mut tools = [
+            write,
+            console,
+            ready_tool(OperationKind::DirectoryList, Capability::FilesRead),
+            ready_tool(OperationKind::FileStat, Capability::FilesRead),
+            ready_tool(OperationKind::FileRead, Capability::FilesRead),
+            denied_read,
+        ];
+        // An independently provisioned Console stays independent from the V2 file lane.
+        assert_eq!(
+            project_provider_readiness(&mut tools, Some(&backend), true),
+            (true, true)
+        );
+        assert!(matches!(tools[0].availability, Availability::ProviderUnavailable));
+        assert!(tools[1..5]
+            .iter()
+            .all(|tool| matches!(tool.availability, Availability::Candidate)));
+        assert!(matches!(tools[5].availability, Availability::NoGrant));
     }
 }

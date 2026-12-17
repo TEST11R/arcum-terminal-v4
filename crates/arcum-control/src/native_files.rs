@@ -140,7 +140,7 @@ pub(crate) struct CompletedFile {
 /// Directory listing and file stat remain authenticated Terminal metadata.
 /// It does not select the compatibility backend or approve a V2 operation.
 #[cfg(feature = "mini-horizon-v2-client")]
-fn v2_file_requires_capture(kind: OperationKind) -> Result<bool, DeliveryError> {
+pub(crate) fn v2_file_requires_capture(kind: OperationKind) -> Result<bool, DeliveryError> {
     match kind {
         OperationKind::DirectoryList | OperationKind::FileStat => Ok(false),
         OperationKind::FileRead => Ok(true),

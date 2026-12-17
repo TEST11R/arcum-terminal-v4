@@ -54,7 +54,7 @@ const modulesFor=resource=>resource?(inventoryModules.get(key(resource))??[]):[]
 const moduleFor=(resource,tab)=>modulesFor(resource).find(module=>module.tab===tab);
 
 const operationNames={TerminalOpen:'Open terminal',HostFacts:'Host facts',ServerMetrics:'Server metrics',ServerDescribe:'Verify server details',ServiceStatus:'Service status',FileRead:'Read file',FileStat:'File metadata',DirectoryList:'Directory preview',FileUpload:'Upload files',FileCreate:'Create new file',DirectoryCreate:'Create folder',FileMove:'Rename / move file',FileReplace:'Edit small file',FileRemove:'Delete small file'};
-const availability={candidate:'Eligible for fresh admission',no_grant:'No matching operation grant',no_binding:'No connector binding',stale_binding:'Binding stale or inactive',no_enrollment:'No compatible enrolled connector',policy_blocked:'Execution policy blocks this operation',mode_blocked:'Ship operating mode blocks this operation',issuer_unavailable:'Qualified issuer unavailable',allocation_unqualified:'Rental entitlement not qualified'};
+const availability={candidate:'Eligible for fresh admission',no_grant:'No matching operation grant',no_binding:'No connector binding',stale_binding:'Binding stale or inactive',no_enrollment:'No compatible enrolled connector',policy_blocked:'Execution policy blocks this operation',mode_blocked:'Ship operating mode blocks this operation',issuer_unavailable:'Qualified issuer unavailable',allocation_unqualified:'Rental entitlement not qualified',provider_unavailable:'Operation unavailable on the current runtime'};
 const READ_TIMEOUT_MS=70000;
 const WORKSPACE_SLOW_MS=5000;
 async function get(path,{controller=new AbortController(),timeout=READ_TIMEOUT_MS}={}){

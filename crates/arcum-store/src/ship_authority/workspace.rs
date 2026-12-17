@@ -24,6 +24,8 @@ pub enum Availability {
     ModeBlocked,
     IssuerUnavailable,
     AllocationUnqualified,
+    // Applied by the serving Bridge, not by the authority projection.
+    ProviderUnavailable,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct ToolView {
