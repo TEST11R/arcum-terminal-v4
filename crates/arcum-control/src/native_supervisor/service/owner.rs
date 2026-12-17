@@ -5,6 +5,7 @@
 use super::*;
 use super::{destination::DestinationGrantRoute, owner_claim::OwnerClaim};
 mod configured;
+pub mod closure;
 pub use configured::serve;
 
 pub struct FreshFileObservation {
@@ -30,6 +31,7 @@ pub struct FileOwner<'a> {
     pub catalog: &'a Catalog<'a>,
     pub approvals: &'a ArcumAuthMemberApproval,
     pub destination: &'a DestinationGrantRoute,
+    pub closure_mode: ClosureMode,
     pub supervisor_uid: u32,
     pub supervisor_pid: NonZeroU32,
 }
@@ -90,10 +92,12 @@ impl FileOwner<'_> {
 
     fn session(&self, wire: &mut Wire, evidence: &mut dyn FileOwnerEvidence)
         -> Result<(), DeliveryError> {
-        let OwnerRequest::Fresh { resource, kind } = wire.receive()? else {
+        let OwnerRequest::Fresh { resource, kind, closure_mode } = wire.receive()? else {
             return Err(DeliveryError::Signer);
         };
-        if resource != self.pin.resource || kind != AuthorityKind::Files {
+        if resource != self.pin.resource || kind != AuthorityKind::Files
+            || closure_mode != self.closure_mode
+        {
             return Err(DeliveryError::Signer);
         }
         self.pin.verify_registry(self.registry, &[Capability::FilesRead, Capability::FilesWrite])?;

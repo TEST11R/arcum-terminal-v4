@@ -18,7 +18,12 @@ use std::{collections::HashSet, fs, os::unix::{fs::{FileTypeExt, MetadataExt, Pe
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum OwnerRequest {
-    Fresh { resource: InventoryResource, kind: AuthorityKind },
+    Fresh {
+        resource: InventoryResource,
+        kind: AuthorityKind,
+        #[serde(default, skip_serializing_if = "ClosureMode::is_legacy")]
+        closure_mode: ClosureMode,
+    },
     Approve { lease: Lease, operation: ReadRequest },
     Bind(owner_claim::OwnerClaim),
     Closed { dispatch: ReadDispatch, reply: SignedReply },
@@ -29,6 +34,7 @@ pub enum OwnerReply {
     Fresh { worker_pid: NonZeroU32, observation: HostObservation, signature: Vec<u8> },
     Approval { lease: Lease, operation: ReadRequest, expires_at: u64, access_token: String },
     Accepted,
+    Closure(owner::closure::ClosureEvidence),
     Refused,
 }
 #[derive(Deserialize)]
@@ -45,6 +51,8 @@ struct KeyFile { seed: [u8; 32] }
 struct Config {
     socket: PathBuf, bridge_uid: u32, bridge_pid: NonZeroU32,
     owner: Owner, kind: AuthorityKind, pin: Pin,
+    #[serde(default)]
+    closure_mode: ClosureMode,
     route: RackRoute, connection: PathBuf,
     types: Vec<ResourceType>, relations: Vec<Rule>, tools: Vec<ReadTool>, issuers: Vec<Issuer>,
     auth_config: PathBuf, issuer_key_file: PathBuf, dispatcher_key_file: PathBuf,
@@ -141,6 +149,7 @@ pub fn serve(path: &Path) -> io::Result<()> {
     let cfg: Config = crate::native_runtime::read_private(path, 262144)?;
     if !distinct(uid(), cfg.bridge_uid, cfg.owner.uid)
         || cfg.bridge_pid == cfg.owner.pid || cfg.bridge_pid.get()==std::process::id() || cfg.owner.pid.get()==std::process::id()
+        || !cfg.closure_mode.permits(cfg.kind)
         || cfg.socket==cfg.owner.socket || cfg.issuer_key_file==cfg.dispatcher_key_file
         || cfg.route.scope.purpose != Purpose::TenantAuthority
         || cfg.types.is_empty() || cfg.types.len()>128 || cfg.relations.len()>256 || cfg.tools.len()>256 || cfg.issuers.len()>32
@@ -181,11 +190,13 @@ pub fn serve(path: &Path) -> io::Result<()> {
             registry:&registry, catalog:Catalog {types:&types,relations:&relations,tools:&cfg.tools,issuers:&cfg.issuers},
             pin:&pin, authenticate:|lease:&Lease,op:&ReadRequest| auth.authenticate_using(&registry,lease,op,||owner_approval(&session,lease,op)),
         };
-        let result=serve_peer(stream,cfg.bridge_uid,cfg.bridge_pid,&pin,cfg.kind,&policy,|resource| {
+        let result=serve_peer(stream,cfg.bridge_uid,cfg.bridge_pid,&pin,cfg.kind,cfg.closure_mode,&policy,|resource| {
             let wire=Wire::new(owner_route.open_pinned(Some(cfg.owner.pid))?);
             *session.lock().map_err(|_| DeliveryError::Transport)?=Some(wire);
             let OwnerReply::Fresh {worker_pid,observation,signature} =
-                owner_exchange(&session,&OwnerRequest::Fresh {resource:resource.clone(),kind:cfg.kind})?
+                owner_exchange(&session,&OwnerRequest::Fresh {
+                    resource:resource.clone(),kind:cfg.kind,closure_mode:cfg.closure_mode,
+                })?
             else { return Err(DeliveryError::Signer); };
             Ok(AuthorityMaterial { worker_pid,observation,
                 signature:signature.try_into().map_err(|_|DeliveryError::Signer)?,
@@ -200,6 +211,30 @@ pub fn serve(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_fresh_wire_is_unchanged_and_signed_mode_is_explicit() {
+        let resource = InventoryResource {
+            id: uuid::Uuid::new_v4(), ship_id: uuid::Uuid::new_v4(),
+            resource_type: ResourceType { id: "server".into(), version: 1 },
+            name: "fixture".into(), revision: 1,
+        };
+        let expected = serde_json::json!({"Fresh": {"resource": &resource, "kind": "Files"}});
+        let legacy = OwnerRequest::Fresh {
+            resource: resource.clone(), kind: AuthorityKind::Files, closure_mode: ClosureMode::Legacy,
+        };
+        assert_eq!(serde_json::to_value(legacy).unwrap(), expected);
+        assert!(matches!(serde_json::from_value::<OwnerRequest>(expected.clone()).unwrap(),
+            OwnerRequest::Fresh { closure_mode: ClosureMode::Legacy, .. }));
+        let signed = OwnerRequest::Fresh {
+            resource, kind: AuthorityKind::Files, closure_mode: ClosureMode::Signed,
+        };
+        let signed = serde_json::to_value(signed).unwrap();
+        assert_ne!(signed, expected);
+        assert_eq!(signed["Fresh"]["closure_mode"], "signed");
+        assert!(matches!(serde_json::from_value::<Request>(signed).unwrap(),
+            Request::Fresh { closure_mode: ClosureMode::Signed, .. }));
+    }
+
     #[test]
     fn independent_owner_and_typed_protocol() {
         assert!(distinct(1001,1002,1003));

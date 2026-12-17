@@ -5,7 +5,7 @@ use crate::{
     native_files::{horizon::LaboratoryFiles, unix_runtime::{AuthorityMaterial, RoutePin, ScopedUnixFileRuntime}},
     native_peer_channel::{UnixPeerRoute, MAX_PINNED_ROUTES},
     native_runtime::{self, ScopedConsoleProvision},
-    native_supervisor::SupervisorAuthorityProvider,
+    native_supervisor::{ClosureMode, SupervisorAuthorityProvider},
     native_terminal_unix::{TerminalAuthorityProvider, TerminalRoute},
 };
 use arcum_domain::inventory::InventoryResource;
@@ -34,10 +34,17 @@ impl Peer {
 struct Supervisor {
     peer: Peer,
     pid: NonZeroU32,
+    #[serde(default)]
+    closure_mode: ClosureMode,
 }
 impl Supervisor {
-    fn provider(self) -> io::Result<Arc<SupervisorAuthorityProvider>> {
-        Ok(Arc::new(SupervisorAuthorityProvider::new(self.peer.route()?, self.pid)))
+    fn provider(self, expected: ClosureMode) -> io::Result<Arc<SupervisorAuthorityProvider>> {
+        if self.closure_mode != expected {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied,
+                "configured file closure mode does not match the selected backend"));
+        }
+        Ok(Arc::new(SupervisorAuthorityProvider::with_closure_mode(
+            self.peer.route()?, self.pid, expected)))
     }
 }
 #[derive(Deserialize)]
@@ -149,6 +156,14 @@ fn provision(config: Config, ship: Uuid, registry: ShipRuntimeRegistry)
         || (config.files.is_empty() && config.console.is_empty()) {
         return Err(invalid());
     }
+    #[cfg(feature = "mini-horizon-v2-client")]
+    let file_closure = if config.file_backend == Backend::NativeV2 {
+        ClosureMode::Signed
+    } else {
+        ClosureMode::Legacy
+    };
+    #[cfg(not(feature = "mini-horizon-v2-client"))]
+    let file_closure = ClosureMode::Legacy;
     let mut resources = HashSet::new();
     let mut identities = HashSet::new();
     let mut endpoints = HashSet::new();
@@ -167,7 +182,7 @@ fn provision(config: Config, ship: Uuid, registry: ShipRuntimeRegistry)
         let generation = pin.generation;
         let key = pin.observation_key;
         let evidence = Arc::new(ScopedUnixFileRuntime::new_with_registry(
-            &registry, [pin], file.supervisor.provider()?,
+            &registry, [pin], file.supervisor.provider(file_closure)?,
         ).map_err(refused)?);
         let passphrase = native_runtime::open_private(&file.passphrase_file, 4096)?;
         let client = configured_application_client(
@@ -183,7 +198,7 @@ fn provision(config: Config, ship: Uuid, registry: ShipRuntimeRegistry)
     let mut providers = HashMap::new();
     for console in config.console {
         let pin = console.pin.route(ship)?;
-        if providers.insert(pin.resource.id, (pin.resource.clone(), console.supervisor.provider()?)).is_some() {
+        if providers.insert(pin.resource.id, (pin.resource.clone(), console.supervisor.provider(ClosureMode::Legacy)?)).is_some() {
             return Err(invalid());
         }
         let worker_key = pin.observation_key;
@@ -215,6 +230,10 @@ pub async fn serve(bridge: &Path, runtime: &Path) -> io::Result<()> {
                 )
             })?;
             let [route] = config.files.as_slice() else { return Err(invalid()); };
+            if route.supervisor.closure_mode != ClosureMode::Signed {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied,
+                    "Mini Horizon V2 requires signed independent file closure"));
+            }
             if route.pin.resource.id != installed.grant.device
                 || route.pin.connector != installed.grant.connector
                 || route.pin.generation != installed.grant.connector_generation.get()
@@ -297,6 +316,17 @@ fn native_v2_requires_explicit_matching_provisioning() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn signed_file_route_refuses_a_legacy_supervisor_pin() {
+        let config = |mode: &str| serde_json::from_str::<Supervisor>(&format!(
+            r#"{{"peer":{{"socket":"/run/nonexistent-fixture.sock","uid":1001,"timeout_ms":50}},"pid":2001{mode}}}"#
+        )).unwrap();
+        assert!(config("").provider(ClosureMode::Legacy).is_ok());
+        assert!(config("").provider(ClosureMode::Signed).is_err());
+        assert!(config(r#","closure_mode":"signed""#).provider(ClosureMode::Signed).is_ok());
+        assert!(config(r#","closure_mode":"signed""#).provider(ClosureMode::Legacy).is_err());
+    }
+
     #[test]
     fn pins_and_configuration_are_strict() {
         assert!(endpoint_pin(&"01".repeat(48)).is_ok());

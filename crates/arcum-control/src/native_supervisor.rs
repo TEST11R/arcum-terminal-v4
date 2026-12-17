@@ -47,10 +47,33 @@ impl AuthorityKind {
     }
 }
 
+/// Protected closure policy negotiated end to end in the local authority
+/// chain. Legacy wire bytes are unchanged. A V2 client always sends Signed;
+/// old or mismatched peers must refuse before any lease is considered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ClosureMode {
+    #[default]
+    Legacy,
+    Signed,
+}
+impl ClosureMode {
+    fn is_legacy(&self) -> bool {
+        *self == Self::Legacy
+    }
+    fn permits(self, kind: AuthorityKind) -> bool {
+        self == Self::Legacy || kind == AuthorityKind::Files
+    }
+}
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 enum Request {
-    Fresh { resource: InventoryResource, kind: AuthorityKind },
+    Fresh {
+        resource: InventoryResource,
+        kind: AuthorityKind,
+        #[serde(default, skip_serializing_if = "ClosureMode::is_legacy")]
+        closure_mode: ClosureMode,
+    },
     Lease { lease: Lease, operation: ReadRequest },
     Dispatch(ReadDispatch),
     Bind(ReadDispatch),
@@ -161,17 +184,23 @@ fn exchange(session: &Session, request: &Request) -> Result<Reply, DeliveryError
 pub struct SupervisorAuthorityProvider {
     route: UnixPeerRoute,
     supervisor_pid: NonZeroU32,
+    closure_mode: ClosureMode,
 }
 impl SupervisorAuthorityProvider {
     pub fn new(route: UnixPeerRoute, supervisor_pid: NonZeroU32) -> Self {
-        Self { route, supervisor_pid }
+        Self::with_closure_mode(route, supervisor_pid, ClosureMode::Legacy)
+    }
+    pub(crate) fn with_closure_mode(route: UnixPeerRoute, supervisor_pid: NonZeroU32, closure_mode: ClosureMode) -> Self {
+        Self { route, supervisor_pid, closure_mode }
     }
     fn open(&self, resource: &InventoryResource, kind: AuthorityKind) -> Result<AuthorityMaterial, DeliveryError> {
         let session = Arc::new(Mutex::new(Some(Wire::new(
             self.route.open_pinned(Some(self.supervisor_pid))?,
         ))));
         let Reply::Fresh { worker_pid, observation, signature, issuer, dispatcher } =
-            exchange(&session, &Request::Fresh { resource: resource.clone(), kind })?
+            exchange(&session, &Request::Fresh {
+                resource: resource.clone(), kind, closure_mode: self.closure_mode,
+            })?
         else {
             return Err(DeliveryError::Signer);
         };
@@ -535,6 +564,7 @@ pub fn serve_peer(
     bridge_pid: NonZeroU32,
     pin: &RoutePin,
     kind: AuthorityKind,
+    closure_mode: ClosureMode,
     policy: &dyn SupervisorPolicy,
     fresh: impl FnOnce(&InventoryResource) -> Result<AuthorityMaterial, DeliveryError>,
 ) -> Result<(), DeliveryError> {
@@ -552,10 +582,12 @@ pub fn serve_peer(
         return Err(DeliveryError::Transport);
     }
     let mut wire = Wire::new(stream);
-    let Request::Fresh { resource, kind: requested } = wire.receive()? else {
+    let Request::Fresh { resource, kind: requested, closure_mode: requested_mode } = wire.receive()? else {
         return Err(DeliveryError::Signer);
     };
-    if resource != pin.resource || requested != kind {
+    if resource != pin.resource || requested != kind
+        || !closure_mode.permits(kind) || closure_mode != requested_mode
+    {
         return Err(DeliveryError::Signer);
     }
     let mut material = fresh(&resource)?;

@@ -22,6 +22,10 @@ struct Config {
     supervisor_pid: NonZeroU32,
     worker: Owner,
     evidence: Owner,
+    #[serde(default)]
+    closure_mode: ClosureMode,
+    // Required only for an explicitly signed owner, before binding its listener.
+    closure_key: Option<[u8; 32]>,
     pin: Pin,
     route: RackRoute,
     connection: PathBuf,
@@ -34,6 +38,14 @@ struct Config {
     operation_approver: Option<Approver>,
 }
 
+fn closure_configured(mode: ClosureMode, key: Option<&[u8; 32]>, other_keys: &[[u8; 32]]) -> bool {
+    match (mode, key) {
+        (ClosureMode::Legacy, None) => true,
+        (ClosureMode::Signed, Some(key)) => closure::valid_key(key, other_keys),
+        _ => false,
+    }
+}
+
 fn distinct_identities(uids: &[u32], pids: &[NonZeroU32], own_pid: u32) -> bool {
     !uids.iter().any(|u| *u == 0 || *u == u32::MAX)
         && uids.iter().collect::<HashSet<_>>().len() == uids.len()
@@ -44,6 +56,8 @@ fn distinct_identities(uids: &[u32], pids: &[NonZeroU32], own_pid: u32) -> bool 
 struct PinnedEvidence {
     route: UnixPeerRoute,
     pid: NonZeroU32,
+    closure_key: Option<[u8; 32]>,
+    worker_key: [u8; 32],
     wire: Option<Wire>,
     fresh_resource: Option<InventoryResource>,
     bound: Option<ReadDispatch>,
@@ -66,7 +80,12 @@ impl FileOwnerEvidence for PinnedEvidence {
         }
         self.wire = Some(Wire::new(self.route.open_pinned(Some(self.pid))?));
         let OwnerReply::Fresh { worker_pid, observation, signature } =
-            self.exchange(&OwnerRequest::Fresh { resource: resource.clone(), kind: AuthorityKind::Files })?
+            self.exchange(&OwnerRequest::Fresh {
+                resource: resource.clone(), kind: AuthorityKind::Files,
+                // The independently configured evidence transport protocol is
+                // unchanged for Fresh/Bind; the signed mode differs on Closed.
+                closure_mode: ClosureMode::Legacy,
+            })?
         else { return Err(DeliveryError::Signer); };
         let signature = signature.try_into().map_err(|_| DeliveryError::Signer)?;
         self.fresh_resource = Some(resource.clone());
@@ -89,11 +108,19 @@ impl FileOwnerEvidence for PinnedEvidence {
 
     fn independently_closed(&mut self, dispatch: &ReadDispatch, reply: &SignedReply) -> bool {
         if self.bound.take().as_ref() != Some(dispatch) { return false; }
-        let accepted = matches!(self.exchange(&OwnerRequest::Closed {
+        let evidence = self.exchange(&OwnerRequest::Closed {
             dispatch: dispatch.clone(), reply: reply.clone(),
-        }), Ok(OwnerReply::Accepted));
+        });
         self.wire.take(); // single operation, no replay on uncertain outcome
-        accepted
+        match (self.closure_key, evidence) {
+            (Some(key), Ok(OwnerReply::Closure(proof))) =>
+                now().is_ok_and(|checked|
+                    proof.verifies(&key, &self.worker_key, dispatch, reply, checked)),
+            // Only legacy owners can accept the old trusted evidence reply.
+            // Signed/V2 owners never treat a bare Accepted as closure.
+            (None, Ok(OwnerReply::Accepted)) => true,
+            _ => false,
+        }
     }
 }
 
@@ -114,7 +141,9 @@ pub fn serve(path: &Path) -> io::Result<()> {
     let scope = cfg.route.scope;
     let pin = cfg.pin.route(scope.tenant)?;
     let keys = [pin.observation_key,pin.issuer_key,pin.dispatch_key];
-    if keys.contains(&[0;32]) || keys[0]==keys[1] || keys[0]==keys[2] || keys[1]==keys[2] {
+    if keys.contains(&[0;32]) || keys[0]==keys[1] || keys[0]==keys[2] || keys[1]==keys[2]
+        || !closure_configured(cfg.closure_mode, cfg.closure_key.as_ref(), &keys)
+    {
         return Err(refused());
     }
     let types: HashSet<_> = cfg.types.into_iter().collect();
@@ -145,6 +174,7 @@ pub fn serve(path: &Path) -> io::Result<()> {
             ) || [&cfg.socket, &cfg.worker.socket, &cfg.evidence.socket]
                 .into_iter().any(|socket| socket == &approver.socket)
                 || keys.contains(&approver.approval_key)
+                || cfg.closure_key.as_ref() == Some(&approver.approval_key)
             {
                 return Err(refused());
             }
@@ -162,12 +192,14 @@ pub fn serve(path: &Path) -> io::Result<()> {
     let catalog = Catalog {types:&types,relations:&relations,tools:&cfg.tools,issuers:&cfg.issuers};
     let owner = FileOwner {
         pin:&pin,registry:&registry,catalog:&catalog,approvals:&approvals,
-        destination:&destination,supervisor_uid:cfg.supervisor_uid,supervisor_pid:cfg.supervisor_pid,
+        destination:&destination,closure_mode:cfg.closure_mode,
+        supervisor_uid:cfg.supervisor_uid,supervisor_pid:cfg.supervisor_pid,
     };
     let (listener,_guard) = bind(&cfg.socket)?;
     for stream in listener.incoming() {
         let mut evidence = PinnedEvidence {
             route:evidence_route.clone(),pid:cfg.evidence.pid,wire:None,fresh_resource:None,bound:None,
+            closure_key:cfg.closure_key,worker_key:pin.observation_key,
         };
         if owner.serve_peer(stream?,&mut evidence).is_err() {
             eprintln!("independent file owner session refused or uncertain");
@@ -179,6 +211,17 @@ pub fn serve(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn signed_owner_requires_a_distinct_key_but_legacy_config_is_preserved() {
+        let key = SigningKey::from_bytes(&[31; 32]).verifying_key().to_bytes();
+        assert!(closure_configured(ClosureMode::Legacy, None, &[]));
+        assert!(!closure_configured(ClosureMode::Legacy, Some(&key), &[]));
+        assert!(!closure_configured(ClosureMode::Signed, None, &[]));
+        assert!(!closure_configured(ClosureMode::Signed, Some(&[0; 32]), &[]));
+        assert!(!closure_configured(ClosureMode::Signed, Some(&key), &[key]));
+        assert!(closure_configured(ClosureMode::Signed, Some(&key), &[]));
+    }
+
     #[test]
     fn configured_owner_requires_distinct_nonroot_processes() {
         let p = |n| NonZeroU32::new(n).unwrap();
