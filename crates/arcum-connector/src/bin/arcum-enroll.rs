@@ -6,8 +6,10 @@ use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
+    ffi::OsString,
     fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, IsTerminal, Read, Write},
+    net::Ipv6Addr,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -29,29 +31,45 @@ fn now() -> io::Result<u64> {
 fn uid() -> u32 {
     unsafe { libc::geteuid() }
 }
-fn dir(path: &Path) -> io::Result<()> {
-    if !path.is_absolute() || uid() == 0 {
+// Read-only validation before taking protected stdin or creating a state leaf.
+fn existing_private_state(path: &Path) -> io::Result<bool> {
+    let user = uid();
+    if !path.is_absolute() || path.file_name().is_none() || user == 0 {
         return Err(bad());
     }
-    if !path.exists() {
+    let parent = path.parent().ok_or_else(bad)?;
+    if parent.canonicalize()? != parent {
+        return Err(bad());
+    }
+    for p in parent.ancestors() {
+        let m = fs::symlink_metadata(p)?;
+        if !m.is_dir() || (m.uid() != user && m.uid() != 0) || m.mode() & 0o022 != 0 {
+            return Err(bad());
+        }
+    }
+    match fs::symlink_metadata(path) {
+        Ok(m) => {
+            if !m.is_dir()
+                || m.uid() != user
+                || m.mode() & 0o077 != 0
+                || path.canonicalize()? != path
+            {
+                return Err(bad());
+            }
+            Ok(true)
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+fn dir(path: &Path) -> io::Result<()> {
+    if !existing_private_state(path)? {
         let mut b = fs::DirBuilder::new();
         b.mode(0o700);
         b.create(path)?;
     }
-    if path.canonicalize()? != path {
-        return Err(bad());
-    }
-    for p in path.ancestors() {
-        let m = fs::symlink_metadata(p)?;
-        if !m.is_dir() || (m.uid() != uid() && m.uid() != 0) || m.mode() & 0o022 != 0 {
-            return Err(bad());
-        }
-    }
-    let m = fs::metadata(path)?;
-    if m.uid() != uid() || m.mode() & 0o077 != 0 {
-        return Err(bad());
-    }
-    Ok(())
+    // Never lock or read a key unless the final leaf has passed the same checks.
+    existing_private_state(path)?.then_some(()).ok_or_else(bad)
 }
 fn read(path: &Path, max: usize) -> io::Result<Vec<u8>> {
     let f = OpenOptions::new()
@@ -99,16 +117,45 @@ fn key(path: &Path) -> io::Result<SigningKey> {
         Err(e) => Err(e),
     }
 }
+fn port(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u16>().is_ok_and(|n| n > 0)
+}
+fn host(s: &str) -> bool {
+    let s = s.strip_suffix('.').unwrap_or(s);
+    !s.is_empty()
+        && s.split('.').all(|label| {
+            label.len() <= 63
+                && label
+                    .as_bytes()
+                    .first()
+                    .is_some_and(u8::is_ascii_alphanumeric)
+                && label
+                    .as_bytes()
+                    .last()
+                    .is_some_and(u8::is_ascii_alphanumeric)
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
 fn origin(s: &str) -> bool {
-    let Some(host) = s.strip_prefix("https://") else {
+    let Some(authority) = s.strip_prefix("https://") else {
         return false;
     };
-    !host.is_empty()
-        && host.len() <= 253
-        && !host.starts_with('-')
-        && host
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']'))
+    if authority.is_empty() || authority.len() > 253 || !authority.is_ascii() {
+        return false;
+    }
+    if let Some(bracketed) = authority.strip_prefix('[') {
+        let Some((address, tail)) = bracketed.split_once(']') else {
+            return false;
+        };
+        return address.parse::<Ipv6Addr>().is_ok()
+            && (tail.is_empty() || tail.strip_prefix(':').is_some_and(port));
+    }
+    match authority.split_once(':') {
+        Some((name, number)) => host(name) && port(number),
+        None => host(authority),
+    }
 }
 const MAX_REPLY: usize = 8192;
 const STATUS_TRAILER: usize = 4;
@@ -229,15 +276,39 @@ struct Enrollment {
     #[serde(default)]
     expires_at: Option<u64>,
 }
-fn enroll(path: &Path, url: &str, k: &SigningKey) -> io::Result<()> {
-    use arcum_domain::enrollment::{InstallClaim, InstallReceipt};
-    if !origin(url) {
+struct EnrollmentInput {
+    token: String,
+    id: Uuid,
+}
+const MAX_TOKEN_FRAME: usize = 103; // preserve the original stdin cap, including optional LF
+
+fn read_enroll_stdin(mut input: impl Read, is_terminal: bool) -> io::Result<EnrollmentInput> {
+    if is_terminal {
         return Err(bad());
     }
     let mut token = String::new();
-    io::stdin().take(103).read_to_string(&mut token)?;
-    let token = token.strip_suffix('\n').unwrap_or(&token);
-    let (id, _) = parse_token(token).ok_or_else(bad)?;
+    // Read one extra byte to reject overflowing/trailing data; require the
+    // wrapper to close its private input after sending at most one frame.
+    input
+        .by_ref()
+        .take((MAX_TOKEN_FRAME + 1) as u64)
+        .read_to_string(&mut token)
+        .map_err(|_| bad())?;
+    if token.len() > MAX_TOKEN_FRAME {
+        return Err(bad());
+    }
+    if token.ends_with('\n') {
+        token.pop();
+    }
+    let (id, _) = parse_token(&token)
+        .filter(|(id, _)| !id.is_nil())
+        .ok_or_else(bad)?;
+    Ok(EnrollmentInput { token, id })
+}
+
+fn enroll(path: &Path, url: &str, k: &SigningKey, input: EnrollmentInput) -> io::Result<()> {
+    use arcum_domain::enrollment::{InstallClaim, InstallReceipt};
+    let EnrollmentInput { token, id } = input;
     let public = k.verifying_key().to_bytes();
     let existing: Option<Enrollment> = match read(&path.join("enrolled.json"), 4096) {
         Ok(b) => Some(serde_json::from_slice(&b).map_err(|_| bad())?),
@@ -289,7 +360,7 @@ fn enroll(path: &Path, url: &str, k: &SigningKey) -> io::Result<()> {
         return Err(bad());
     }
     let mut q = InstallClaim {
-        token: token.into(),
+        token,
         name: pending.name,
         existing_resource: pending.existing_resource,
         request: pending.request,
@@ -422,13 +493,53 @@ fn observe(path: &Path, k: &SigningKey) -> io::Result<()> {
     println!("Observation delivered for generation {}", o.generation);
     Ok(())
 }
-fn run() -> io::Result<()> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    if args.len() < 2 {
-        return Err(bad());
-    }
-    let path = PathBuf::from(&args[1]);
-    dir(&path)?;
+enum Action {
+    Enroll {
+        origin: String,
+        input: EnrollmentInput,
+    },
+    Observe,
+    Status,
+}
+struct Prepared {
+    path: PathBuf,
+    action: Action,
+}
+
+// Only a validated request can reach the executor that opens local state.
+// Tests use a spy executor and never generate a key or call the network.
+fn with_preflight<T>(
+    args: &[OsString],
+    check_state: impl FnOnce(&Path) -> io::Result<()>,
+    read_input: impl FnOnce() -> io::Result<EnrollmentInput>,
+    execute: impl FnOnce(Prepared) -> io::Result<T>,
+) -> io::Result<T> {
+    let (path, enrollment_origin) = match args {
+        [cmd, p, origin] if cmd == "enroll" => {
+            let value = origin
+                .to_str()
+                .filter(|value| self::origin(value))
+                .ok_or_else(bad)?;
+            (PathBuf::from(p), Some(value))
+        }
+        [cmd, p] if cmd == "status" || cmd == "observe" => (PathBuf::from(p), None),
+        _ => return Err(bad()),
+    };
+    check_state(&path)?;
+    let action = match enrollment_origin {
+        Some(origin) => Action::Enroll {
+            origin: origin.to_string(),
+            input: read_input()?,
+        },
+        None if args[0] == "observe" => Action::Observe,
+        None => Action::Status,
+    };
+    execute(Prepared { path, action })
+}
+
+fn run_prepared(Prepared { path, action }: Prepared) -> io::Result<()> {
+    let path = path.as_path();
+    dir(path)?;
     let lock = OpenOptions::new()
         .read(true)
         .write(true)
@@ -445,11 +556,11 @@ fn run() -> io::Result<()> {
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Err(bad());
     }
-    let k = key(&path)?;
-    match args.as_slice() {
-        [cmd, _, url] if cmd == "enroll" => enroll(&path, url, &k),
-        [cmd, _] if cmd == "observe" => observe(&path, &k),
-        [cmd, _] if cmd == "status" => {
+    let k = key(path)?;
+    match action {
+        Action::Enroll { origin, input } => enroll(path, &origin, &k, input),
+        Action::Observe => observe(path, &k),
+        Action::Status => {
             let e: Enrollment = serde_json::from_slice(&read(&path.join("enrolled.json"), 4096)?)
                 .map_err(|_| bad())?;
             if e.receipt.public_key != k.verifying_key().to_bytes() {
@@ -463,8 +574,21 @@ fn run() -> io::Result<()> {
             println!("{state} enrollment: resource {} · generation {} · read_only={} · expires_at={:?} · capabilities={:?}",e.resource,e.receipt.generation,e.receipt.ceiling.read_only,e.expires_at,e.receipt.ceiling.capabilities);
             Ok(())
         }
-        _ => Err(bad()),
     }
+}
+
+fn run() -> io::Result<()> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    with_preflight(
+        &args,
+        |path| existing_private_state(path).map(|_| ()),
+        || {
+            let input = io::stdin();
+            let is_terminal = input.is_terminal();
+            read_enroll_stdin(input.lock(), is_terminal)
+        },
+        run_prepared,
+    )
 }
 fn main() -> std::process::ExitCode {
     if std::env::args_os()
@@ -527,5 +651,179 @@ mod response_tests {
         assert_eq!(e.to_string(), "Bridge unavailable (HTTP 503)");
         let e = checked_response(b"secret-body\n403".to_vec(), false, "claim").unwrap_err();
         assert_eq!(e.to_string(), "Bridge refused request (HTTP 403)");
+    }
+}
+
+#[cfg(test)]
+mod preflight_tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+    use std::os::unix::ffi::OsStringExt;
+
+    fn argv(items: &[&str]) -> Vec<OsString> {
+        items.iter().map(OsString::from).collect()
+    }
+
+    // Public inert shape only, never minted or installed by an authority.
+    fn inert_bytes() -> String {
+        format!("00000000-0000-0000-0000-000000000001.{}", "0".repeat(64))
+    }
+
+    #[test]
+    fn closed_argv_and_origin_fail_before_any_other_callback() {
+        for invalid in [
+            argv(&[]),
+            argv(&["enroll"]),
+            argv(&["enroll", "/state"]),
+            argv(&[
+                "enroll",
+                "/state",
+                "https://bridge.example",
+                "not-token-argv",
+            ]),
+            argv(&["status", "/state", "extra"]),
+            argv(&["observe", "/state", "extra"]),
+            argv(&["other", "/state"]),
+            argv(&["enroll", "/state", "http://bridge.example"]),
+            argv(&["enroll", "/state", "https://bridge.example:65536"]),
+            argv(&["enroll", "/state", "https://bridge.example/extra"]),
+            argv(&["enroll", "/state", "https://user@bridge.example"]),
+            argv(&["enroll", "/state", "https://[0:0:0:0:0:0:x:1]"]),
+            argv(&["enroll", "/state", "https://bridge.example:"]),
+            vec![
+                OsString::from("enroll"),
+                OsString::from("/state"),
+                OsString::from_vec(vec![0xff]),
+            ],
+        ] {
+            assert!(with_preflight::<()>(
+                &invalid,
+                |_| panic!("state validation"),
+                || panic!("stdin read"),
+                |_| panic!("state executor")
+            )
+            .is_err());
+        }
+        for allowed in [
+            "https://bridge.example",
+            "https://a-7.bridge.example:21443",
+            "https://127.0.0.1:443",
+            "https://[::1]:443",
+            "https://bridge.example.",
+            "https://localhost",
+        ] {
+            assert!(origin(allowed));
+        }
+    }
+
+    #[test]
+    fn protected_state_rejection_does_not_consume_stdin_or_handoff() {
+        let args = argv(&["enroll", "/state", "https://bridge.example"]);
+        let checked = Cell::new(false);
+        let result = with_preflight::<()>(
+            &args,
+            |state| {
+                assert_eq!(state, Path::new("/state"));
+                checked.set(true);
+                Err(bad())
+            },
+            || panic!("stdin read after untrusted state path"),
+            |_| panic!("state executor"),
+        );
+        assert!(result.is_err() && checked.get());
+    }
+
+    #[test]
+    fn invalid_oversized_or_terminal_input_never_reaches_state_executor() {
+        let args = argv(&["enroll", "/state", "https://bridge.example"]);
+        let inert = inert_bytes();
+        for (fixture, terminal) in [
+            (Vec::new(), false),
+            (b"not a credential shape\n".to_vec(), false),
+            (vec![0xff; 2], false),
+            (format!("{inert}\r\n").into_bytes(), false),
+            (format!("{inert}\n\n").into_bytes(), false),
+            (format!("{inert}\n{}", "x".repeat(200)).into_bytes(), false),
+            (
+                inert.replace("000000000001.", "000000000000.").into_bytes(),
+                false,
+            ),
+            (inert.as_bytes().to_vec(), true),
+        ] {
+            let got = RefCell::new(Vec::new());
+            let mut cursor = io::Cursor::new(fixture);
+            let result = with_preflight::<()>(
+                &args,
+                |_| {
+                    got.borrow_mut().push("readonly path");
+                    Ok(())
+                },
+                || {
+                    got.borrow_mut().push("stdin");
+                    read_enroll_stdin(&mut cursor, terminal)
+                },
+                |_| panic!("state executor"),
+            );
+            assert!(result.is_err());
+            assert_eq!(*got.borrow(), ["readonly path", "stdin"]);
+            assert!(cursor.position() <= (MAX_TOKEN_FRAME + 1) as u64);
+            if terminal {
+                assert_eq!(cursor.position(), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn applicable_stdin_variants_preserve_abi_then_reach_only_inert_executor() {
+        let args = argv(&["enroll", "/state", "https://[::1]:443"]);
+        let inert = inert_bytes();
+        for frame in [inert.clone(), format!("{inert}\n")] {
+            let got = RefCell::new(Vec::new());
+            with_preflight(
+                &args,
+                |_| {
+                    got.borrow_mut().push("readonly path");
+                    Ok(())
+                },
+                || {
+                    got.borrow_mut().push("stdin");
+                    read_enroll_stdin(frame.as_bytes(), false)
+                },
+                |Prepared { path, action }| {
+                    got.borrow_mut().push("executor stub");
+                    assert_eq!(path, Path::new("/state"));
+                    match action {
+                        Action::Enroll { origin, input } => {
+                            assert_eq!(origin, "https://[::1]:443");
+                            assert_eq!(input.id, Uuid::from_u128(1));
+                            assert!(input.token == inert);
+                        }
+                        _ => panic!("incorrect action"),
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(*got.borrow(), ["readonly path", "stdin", "executor stub"]);
+        }
+    }
+
+    #[test]
+    fn status_and_observe_use_closed_argv_and_do_not_open_stdin() {
+        for command in ["status", "observe"] {
+            with_preflight(
+                &argv(&[command, "/state"]),
+                |_| Ok(()),
+                || panic!("stdin read outside enrollment"),
+                |Prepared { action, .. }| {
+                    assert!(matches!(
+                        (command, action),
+                        ("status", Action::Status) | ("observe", Action::Observe)
+                    ));
+                    Ok(())
+                },
+            )
+            .unwrap();
+        }
     }
 }
