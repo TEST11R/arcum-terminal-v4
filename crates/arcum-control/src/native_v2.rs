@@ -67,6 +67,17 @@ pub struct Client {
     memory_budget: NonZeroU64,
 }
 
+/// A ready client backed by an authoritative installed registration.
+/// The protected startup factory accepts this instead of a client created
+/// from a fresh local enrolment.
+pub struct InstalledClient(Client);
+
+impl InstalledClient {
+    pub(crate) fn into_client(self) -> Client {
+        self.0
+    }
+}
+
 pub(crate) struct Admission {
     binding: Binding,
     resource: ResourceScope,
@@ -172,6 +183,33 @@ impl Client {
             stat: Mutex::new(None),
             memory_budget,
         })
+    }
+
+    /// Start from a current installed deployment rather than reenrolling it.
+    /// Provider configuration grants nothing; exact deployment and resource
+    /// authority must both pass before the runtime is marked ready.
+    pub fn start_installed<A, F>(
+        route: Deployment,
+        authority: A,
+        cpu: NonZeroUsize,
+        memory_budget: NonZeroU64,
+        limit: NonZeroUsize,
+        configure_providers: F,
+    ) -> io::Result<InstalledClient>
+    where
+        A: AppVerifier + OperationAuthority + Send + 'static,
+        F: FnOnce(&mut LocalRuntime<'_>) -> io::Result<()> + Send + 'static,
+    {
+        let manifest = route.manifest.clone();
+        let evidence = route.evidence.clone();
+        let expected = route.pin.clone();
+        Self::start(route, authority, cpu, memory_budget, limit, move |rt| {
+            configure_providers(rt)?;
+            rt.attach_installed_client(&evidence, manifest, &expected)
+                .map_err(|_| denied())?;
+            Ok(())
+        })
+        .map(InstalledClient)
     }
 
     fn call<T: Send + 'static>(
@@ -473,6 +511,7 @@ pub(crate) mod tests {
         resource: ResourceScope,
         manifest: Manifest,
         operation: &'static str,
+        installed: Option<RegistrationView>,
     }
 
     impl AppVerifier for LabRuntimeAuthority {
@@ -486,6 +525,16 @@ pub(crate) mod tests {
             } else {
                 Err(BootstrapError::Denied)
             }
+        }
+        fn installed_registration(
+            &self,
+            identity: &VerifiedApp,
+            manifest: &Manifest,
+        ) -> Result<RegistrationView, BootstrapError> {
+            if identity != &self.verified || manifest != &self.manifest {
+                return Err(BootstrapError::Denied);
+            }
+            self.installed.clone().ok_or(BootstrapError::Denied)
         }
     }
     impl OperationAuthority for LabRuntimeAuthority {
@@ -509,6 +558,14 @@ pub(crate) mod tests {
     pub(crate) fn setup(
         stale: bool,
         live: Arc<AtomicBool>,
+    ) -> io::Result<(Client, LeaseBinding, ReadRequest)> {
+        setup_mode(stale, live, false)
+    }
+
+    fn setup_mode(
+        stale: bool,
+        live: Arc<AtomicBool>,
+        installed: bool,
     ) -> io::Result<(Client, LeaseBinding, ReadRequest)> {
         let tenant = TenantId::new("fixture.tenant").unwrap();
         let app = ClientId::new("fixture.terminal").unwrap();
@@ -578,19 +635,24 @@ pub(crate) mod tests {
             client: app,
             publisher,
         };
+        let evidence = b"stage-only test identity";
+        let current = RegistrationView {
+            identity: verified.clone(),
+            manifest_version: version,
+            manifest_fingerprint: manifest.fingerprint().unwrap(),
+            deployment_revision: NonZeroU64::new(if installed { 7 } else { 1 }).unwrap(),
+        };
+        let mut pin = current.clone();
+        if stale {
+            pin.deployment_revision = NonZeroU64::new(if installed { 6 } else { 2 }).unwrap();
+        }
         let authority = LabRuntimeAuthority {
             live,
-            verified: verified.clone(),
+            verified,
             resource: resource.clone(),
             manifest: manifest.clone(),
             operation: read_operation,
-        };
-        let evidence = b"stage-only test identity";
-        let pin = RegistrationView {
-            identity: verified,
-            manifest_version: version,
-            manifest_fingerprint: manifest.fingerprint().unwrap(),
-            deployment_revision: NonZeroU64::new(if stale { 2 } else { 1 }).unwrap(),
+            installed: installed.then_some(current),
         };
         let route = Deployment {
             manifest: manifest.clone(),
@@ -609,59 +671,69 @@ pub(crate) mod tests {
             operation: operation.clone(),
             timeout: Duration::from_secs(3),
         };
-        let client = Client::start(
-            route,
-            authority,
-            NonZeroUsize::MIN,
-            NonZeroU64::new(64).unwrap(),
-            NonZeroUsize::new(8).unwrap(),
-            move |runtime| {
-                let (catalogue, bindings) = runtime.configure();
-                catalogue
-                    .register_capability(
-                        &tenant,
-                        CapabilityDescriptor {
-                            id: capability.clone(),
-                            contract_version: version,
-                            dependencies: Default::default(),
-                        },
-                    )
-                    .unwrap();
-                catalogue
-                    .register_provider(
-                        &tenant,
-                        ProviderDescriptor {
-                            id: provider.clone(),
-                            implementation_version: version,
-                            capability: capability.clone(),
-                            supports: versions,
-                        },
-                    )
-                    .unwrap();
-                bindings
-                    .register(&tenant, &provider, [operation.clone()].into())
-                    .unwrap();
-                bindings
-                    .observe(&tenant, &provider, NonZeroU64::MIN, true, true)
-                    .unwrap();
-                bindings
-                    .transition(&tenant, &provider, NonZeroU64::MIN, ProviderState::Enabled)
-                    .unwrap();
-                bindings
-                    .require_resources(
-                        &tenant,
-                        &[BindRequest {
-                            capability: &capability,
-                            operation: &operation,
-                        }],
-                    )
-                    .unwrap();
+        let configure = move |runtime: &mut LocalRuntime<'_>| -> io::Result<()> {
+            let (catalogue, bindings) = runtime.configure();
+            catalogue
+                .register_capability(
+                    &tenant,
+                    CapabilityDescriptor {
+                        id: capability.clone(),
+                        contract_version: version,
+                        dependencies: Default::default(),
+                    },
+                )
+                .unwrap();
+            catalogue
+                .register_provider(
+                    &tenant,
+                    ProviderDescriptor {
+                        id: provider.clone(),
+                        implementation_version: version,
+                        capability: capability.clone(),
+                        supports: versions,
+                    },
+                )
+                .unwrap();
+            bindings
+                .register(&tenant, &provider, [operation.clone()].into())
+                .unwrap();
+            bindings
+                .observe(&tenant, &provider, NonZeroU64::MIN, true, true)
+                .unwrap();
+            bindings
+                .transition(&tenant, &provider, NonZeroU64::MIN, ProviderState::Enabled)
+                .unwrap();
+            bindings
+                .require_resources(
+                    &tenant,
+                    &[BindRequest {
+                        capability: &capability,
+                        operation: &operation,
+                    }],
+                )
+                .unwrap();
 
+            if !installed {
                 runtime.enroll_client(evidence, manifest).unwrap();
-                Ok(())
-            },
-        )?;
+            }
+            Ok(())
+        };
+        let cpu = NonZeroUsize::MIN;
+        let memory = NonZeroU64::new(64).unwrap();
+        let max = NonZeroUsize::new(8).unwrap();
+        let client = if installed {
+            Client::start_installed(route, authority, cpu, memory, max, configure)?.into_client()
+        } else {
+            Client::start(route, authority, cpu, memory, max, configure)?
+        };
         Ok((client, lease, op))
+    }
+
+    #[test]
+    fn installed_terminal_startup_preserves_the_existing_revision() {
+        assert!(setup_mode(false, Arc::new(AtomicBool::new(true)), true).is_ok());
+        assert!(setup_mode(true, Arc::new(AtomicBool::new(true)), true).is_err());
+        assert!(setup_mode(false, Arc::new(AtomicBool::new(false)), true).is_err());
     }
 
     #[test]

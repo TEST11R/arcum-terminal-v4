@@ -218,7 +218,7 @@ pub async fn serve(bridge: &Path, runtime: &Path) -> io::Result<()> {
 #[cfg(feature = "mini-horizon-v2-client")]
 pub async fn serve_with_v2<F>(bridge: &Path, runtime: &Path, factory: F) -> io::Result<()>
 where
-    F: FnOnce(Uuid, &ShipRuntimeRegistry) -> io::Result<crate::native_v2::Client>
+    F: FnOnce(Uuid, &ShipRuntimeRegistry) -> io::Result<crate::native_v2::InstalledClient>
         + Send + 'static,
 {
     let config: Config = native_runtime::read_private(runtime, 1_048_576)?;
@@ -228,7 +228,7 @@ where
     }
     native_runtime::serve_native_with_v2_auth_runtimes(bridge, move |ship, registry| {
         let [route] = config.files.as_slice() else { return Err(invalid()); };
-        let client = factory(ship, &registry)?;
+        let client = factory(ship, &registry)?.into_client();
         if !client.matches_route(ship, route.pin.resource.id, route.pin.connector, route.pin.generation) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
