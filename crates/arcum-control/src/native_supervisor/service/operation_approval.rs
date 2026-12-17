@@ -4,6 +4,8 @@ use super::*;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+pub mod producer;
+
 const APPROVAL_DOMAIN: &[u8] = b"arcum-terminal-v4/file-owner/operation-approval/v1\0";
 const MAX_CREDENTIAL: usize = 32_768;
 
@@ -153,7 +155,7 @@ mod tests {
     use super::*;
     use arcum_domain::execution_authority::Binding;
 
-    fn fixture() -> ApprovalRequest {
+    pub(super) fn fixture() -> ApprovalRequest {
         let id = Uuid::new_v4;
         ApprovalRequest {
             challenge: id(),

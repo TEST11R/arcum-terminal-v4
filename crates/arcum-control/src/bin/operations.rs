@@ -4,6 +4,19 @@ use arcum_domain::Panel;
 fn main() {
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
+    if command.as_deref() == Some(std::ffi::OsStr::new("file-operation-approver")) {
+        let config = args.next().expect("file-operation-approver requires protected CONFIG");
+        assert!(args.next().is_none(), "file-operation-approver requires exactly one CONFIG");
+        #[cfg(all(feature = "horizon-lab", target_os = "linux"))]
+        {
+            arcum_control::native_supervisor::service::operation_approval::producer::serve(
+                std::path::Path::new(&config),
+            ).expect("independent file operation approver refused or stopped");
+            return;
+        }
+        #[cfg(not(all(feature = "horizon-lab", target_os = "linux")))]
+        { let _ = config; panic!("file-operation-approver requires Horizon-enabled Linux"); }
+    }
     if command.as_deref() == Some(std::ffi::OsStr::new("file-owner")) {
         let config = args.next().expect("file-owner requires protected CONFIG");
         assert!(args.next().is_none(), "file-owner requires exactly one CONFIG");

@@ -1387,6 +1387,24 @@ impl ResolvedRead {
     pub fn prepare_member(&self, ctx: &ShipContext) -> Result<CurrentAuthority, StoreError> {
         self.store.prepare_member(ctx, &self.input()?)
     }
+    /// Revalidate the proposed file approval on a current typed registry
+    /// snapshot. A continuation is only valid for the producer's own durable
+    /// original lease and, where committed, its exact active native slot.
+    pub fn revalidate_member_file_approval(
+        &self,
+        ctx: &ShipContext,
+        lease: &Lease,
+        expected_connection: (Uuid, u64),
+        continuing: bool,
+    ) -> Result<CurrentAuthority, StoreError> {
+        if (self.connection.id, self.connection.revision) != expected_connection
+            || !matches!(self.operation, ReadRequest::FileStat { .. } | ReadRequest::FileRead { .. })
+        {
+            return Err(StoreError::Denied);
+        }
+        self.store.revalidate_member_file_approval(ctx, &self.input()?, lease, continuing)
+    }
+
     pub fn admit_member(
         &self,
         ctx: &ShipContext,

@@ -468,6 +468,49 @@ impl ShipLeaseStore {
         self.rows().recheck(&snap)?;
         Ok(resolved.current)
     }
+    /// Read-only approval recheck. A continued approval can discount only
+    /// its own already committed exact active slot, not a caller-chosen job.
+    /// This neither signs a lease nor authorizes dispatch.
+    pub(super) fn revalidate_member_file_approval(
+        &self,
+        ctx: &ShipContext,
+        input: &ExecutionInput<'_>,
+        lease: &Lease,
+        continuing: bool,
+    ) -> Result<CurrentAuthority, StoreError> {
+        if input.job != lease.binding.job
+            || input.grant != lease.binding.grant
+            || lease.binding.capability != Capability::FilesRead
+        {
+            return Err(StoreError::Denied);
+        }
+        let snap = self.snap(input.expected_fence)?;
+        let existing = match self.job(&snap, input.job) {
+            Ok(job) => {
+                let job = job.value;
+                if !continuing || job.lease != *lease
+                    || !matches!(job.phase, Phase::Admitted | Phase::DispatchClaimed)
+                {
+                    return Err(StoreError::Denied);
+                }
+                self.slot(&snap, lease)?;
+                Some(job)
+            }
+            Err(StoreError::Missing) => None,
+            Err(error) => return Err(error),
+        };
+        let resolved = self.resolve_member(
+            &snap, ctx, input, existing.as_ref().map(|job| job.lease.binding.job),
+        )?;
+        if existing.as_ref().is_some_and(|job| job.connector_key != resolved.generation.public_key) {
+            return Err(StoreError::Denied);
+        }
+        ea::verify_exact_lease_scope(lease, &resolved.current, input.now)
+            .map_err(|_| StoreError::Denied)?;
+        self.rows().recheck(&snap)?;
+        Ok(resolved.current)
+    }
+
     pub fn prepare_mcp(
         &self,
         input: &ExecutionInput<'_>,

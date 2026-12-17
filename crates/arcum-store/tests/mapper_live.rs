@@ -1230,20 +1230,25 @@ fn native_install_token_rotation_and_replay() {
 
 #[test]
 fn native_current_claimed_file_authority() {
-    native_current_claimed_file_authority_for(false, false);
+    native_current_claimed_file_authority_for(false, false, false);
 }
 
 #[test]
 fn native_current_claimed_file_write_authority() {
-    native_current_claimed_file_authority_for(true, false);
+    native_current_claimed_file_authority_for(true, false, false);
 }
 
 #[test]
 fn native_current_claimed_terminal_authority() {
-    native_current_claimed_file_authority_for(true, true);
+    native_current_claimed_file_authority_for(true, true, false);
 }
 
-fn native_current_claimed_file_authority_for(write: bool, terminal: bool) {
+#[test]
+fn native_exact_file_approval_revalidates_only_its_own_active_slot() {
+    native_current_claimed_file_authority_for(false, false, true);
+}
+
+fn native_current_claimed_file_authority_for(write: bool, terminal: bool, approve: bool) {
     use arcum_domain::{
         common_authority::Target, enrollment::InstallClaim, execution_authority::Capability,
     };
@@ -1438,6 +1443,8 @@ fn native_current_claimed_file_authority_for(write: bool, terminal: bool) {
             OperationKind::TerminalOpen
         } else if write {
             OperationKind::FileCreate
+        } else if approve {
+            OperationKind::FileStat
         } else {
             OperationKind::DirectoryList
         },
@@ -1475,6 +1482,7 @@ fn native_current_claimed_file_authority_for(write: bool, terminal: bool) {
         expires: now() + 600,
         active: true,
     };
+    let connection_id = uid();
     runtime
         .put_binding(
             &ctx,
@@ -1483,7 +1491,7 @@ fn native_current_claimed_file_authority_for(write: bool, terminal: bool) {
             &cat,
             uid(),
             RuntimeBinding {
-                id: uid(),
+                id: connection_id,
                 ship,
                 resource: rid,
                 revision: 1,
@@ -1564,6 +1572,8 @@ fn native_current_claimed_file_authority_for(write: bool, terminal: bool) {
             length: 0,
             content_digest: arcum_domain::execution_authority::operation_digest(&[]),
         }
+    } else if approve {
+        ReadRequest::FileStat { path: "approval-fixture.txt".into() }
     } else {
         ReadRequest::DirectoryList {
             path: None,
@@ -1603,6 +1613,24 @@ fn native_current_claimed_file_authority_for(write: bool, terminal: bool) {
             )
             .unwrap()
     };
+    let checked_approval = |lease: &Lease, continuing|
+        resolve().revalidate_member_file_approval(&ctx, lease, (connection_id, 1), continuing);
+    if approve {
+        let candidate = resolve().prepare_member(&ctx).unwrap();
+        let issued_at = now();
+        let lease = Lease {
+            binding: candidate.binding.clone(), nonce: uid(), issued_at,
+            expires_at: candidate.valid_until.min(issued_at + 30),
+        };
+        assert_eq!(checked_approval(&lease, false).unwrap().binding, candidate.binding);
+        assert!(matches!(
+            resolve().revalidate_member_file_approval(&ctx, &lease, (connection_id, 2), false),
+            Err(StoreError::Denied)
+        ));
+        let mut changed = lease;
+        changed.binding.operation_digest[0] ^= 1;
+        assert!(matches!(checked_approval(&changed, false), Err(StoreError::Denied)));
+    }
     // Refusing to sign must not consume the job, nonce or concurrency slot.
     let refused =
         resolve().admit_member_signed(&ctx, |_, _| Err::<(Lease, [u8; 64]), _>(StoreError::Denied));
@@ -1623,7 +1651,18 @@ fn native_current_claimed_file_authority_for(write: bool, terminal: bool) {
         .unwrap();
     let lease = admitted.lease;
     assert!(lease.issued_at <= now());
+    if approve {
+        assert!(matches!(checked_approval(&lease, false), Err(StoreError::Denied)));
+        assert_eq!(checked_approval(&lease, true).unwrap().binding, lease.binding);
+        let mut different = lease.clone();
+        different.nonce = uid();
+        assert!(matches!(checked_approval(&different, true), Err(StoreError::Denied)));
+    }
     let dispatch = resolve().claim_member(&ctx, uid(), &sig).unwrap();
+    if approve {
+        assert_eq!(checked_approval(&lease, true).unwrap().binding, lease.binding);
+        assert!(matches!(resolve().prepare_member(&ctx), Err(StoreError::Denied)));
+    }
     let worker_key = device.verifying_key().to_bytes();
     if terminal {
         let current =
@@ -1760,6 +1799,9 @@ fn native_current_claimed_file_authority_for(write: bool, terminal: bool) {
         Err(StoreError::Denied)
     ));
     assert!(matches!(snapshot(&dispatch, &sig), Err(StoreError::Denied)));
+    if approve {
+        assert!(matches!(checked_approval(&lease, true), Err(StoreError::Denied)));
+    }
     println!(
         "PASS SSDB claimed snapshot; substituted dispatch, forged lease and cancelled job denied"
     );
