@@ -3,6 +3,8 @@
 //! grant FileRead, or enable a provider.
 use super::runtime_registry::ShipRuntimeRegistry;
 use super::*;
+pub mod initial_install_review;
+
 use serde::{Deserialize, Serialize};
 use std::num::{NonZeroU32, NonZeroU64};
 

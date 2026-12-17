@@ -23,6 +23,9 @@ use uuid::Uuid;
 #[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client"))]
 pub(crate) mod v2_oauth_proof;
 
+#[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client"))]
+pub(crate) mod v2_app_install_preflight;
+
 const MAX_REPLY_BYTES: usize = 8192;
 
 #[derive(Deserialize)]

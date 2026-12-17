@@ -205,6 +205,9 @@ impl ArcumAuth {
 }
 
 #[cfg(test)]
+pub(super) use tests::joined_review_fixture;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::arcum_auth_identity::{transport, AccountPolicy};
@@ -375,6 +378,30 @@ mod tests {
     const INTRO: &str = "POST /v1/oauth/introspect HTTP/1.1";
     const DIRECTORY: &str = "GET /v1/oauth/clients HTTP/1.1";
     const OK: &str = "200 OK";
+
+    pub(crate) async fn joined_review_fixture() -> (
+        VerifiedV2OAuthAssociation,
+        V2ApplicationPin,
+        Uuid,
+        Uuid,
+        u64,
+    ) {
+        let claim = admin_claim();
+        let (auth, admin, token, serving) = isolated(vec![
+            (INTRO, OK, claim.clone()),
+            (DIRECTORY, OK, json!({"clients":[{"client_id":CLIENT}]})),
+            (INTRO, OK, claim),
+        ])
+        .await;
+        let expected = expected();
+        let proof = auth
+            .verify_v2_oauth_association(&token, &expected)
+            .await
+            .unwrap();
+        serving.await.unwrap();
+        let observed_at = proof.observed_at;
+        (proof, expected, auth.ship, admin, observed_at)
+    }
 
     #[tokio::test]
     async fn live_oauth_lookup_requires_current_admin_and_binds_exact_ship_client() {
