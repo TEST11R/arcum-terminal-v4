@@ -163,9 +163,11 @@ dependencies = [
  "arcum-domain",
  "ed25519-dalek 2.2.0",
  "libssdb 0.1.0 (git+https://github.com/TEST11R/ssdb-grid?rev=8cf908cdb58191fc8eaae2d98c18da84b4f1ba90)",
+ "reqwest",
  "serde",
  "serde_json",
  "thiserror",
+ "tokio",
  "uuid",
 ]
 

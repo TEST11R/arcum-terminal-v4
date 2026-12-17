@@ -691,6 +691,12 @@ async fn workspace(
             file_manager: bool,
             terminal_ready: bool,
         }
+        #[cfg(feature = "file-driver-enrollment-review")]
+        {
+            capture_file_driver_availability(
+                &state.registry, &mut v, ended,
+            )?;
+        }
         let files = state
             .files
             .as_ref()
@@ -755,7 +761,37 @@ struct InstallTokenRequest {
     read: bool,
     write: bool,
     expires_at: u64,
+    #[cfg(feature = "file-driver-enrollment-review")]
+    file_driver: Option<arcum_store::ship_authority::file_driver_enrollment::FileDriverScope>,
 }
+#[cfg(test)]
+#[test]
+fn install_driver_scope_requires_explicit_typed_field() {
+    let default = serde_json::from_str::<InstallTokenRequest>(
+        r#"{"resource":null,"read":true,"write":true,"expires_at":200}"#,
+    ).unwrap();
+    assert!(default.read && default.write);
+    #[cfg(feature = "file-driver-enrollment-review")]
+    {
+        use arcum_store::ship_authority::file_driver_enrollment::FileDriverScope;
+        assert!(default.file_driver.is_none());
+        let opted_in = serde_json::from_str::<InstallTokenRequest>(
+            r#"{"resource":null,"read":true,"write":false,"expires_at":200,"file_driver":"read_only"}"#,
+        ).unwrap();
+        assert_eq!(opted_in.file_driver, Some(FileDriverScope::ReadOnly));
+    }
+    #[cfg(not(feature = "file-driver-enrollment-review"))]
+    assert!(serde_json::from_str::<InstallTokenRequest>(
+        r#"{"resource":null,"read":true,"write":false,"expires_at":200,"file_driver":"read_only"}"#,
+    ).is_err());
+    assert!(serde_json::from_str::<InstallTokenRequest>(
+        r#"{"resource":null,"read":true,"write":true,"expires_at":200,"file_driver":"root"}"#,
+    ).is_err());
+    assert!(serde_json::from_str::<InstallTokenRequest>(
+        r#"{"resource":null,"read":true,"write":true,"expires_at":200,"file_driver":true,"sudo":true}"#,
+    ).is_err());
+}
+
 async fn install_token(
     State(s): State<Arc<NativeBridge>>,
     auth: Option<Extension<VerifiedAccount>>,
@@ -780,8 +816,15 @@ async fn install_token(
         if n >= a.expires {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        let token = store
-            .issue_install(&ctx, q.resource, q.read, q.write, q.expires_at, n)
+        #[cfg(feature = "file-driver-enrollment-review")]
+        let token = match q.file_driver {
+            Some(scope) => store.issue_install_with_file_driver(
+                &ctx, q.resource, q.read, q.write, scope, q.expires_at, n,
+            ),
+            None => store.issue_install(&ctx, q.resource, q.read, q.write, q.expires_at, n),
+        }.map_err(status)?;
+        #[cfg(not(feature = "file-driver-enrollment-review"))]
+        let token = store.issue_install(&ctx, q.resource, q.read, q.write, q.expires_at, n)
             .map_err(status)?;
         let (id, _) = arcum_domain::parse_token(&token).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
         Ok::<_, StatusCode>(serde_json::json!({"token":token,"id":id,"expires_at":q.expires_at}))
@@ -889,11 +932,38 @@ fn file_tool_version(
     })
 }
 
+#[cfg(feature = "file-driver-enrollment-review")]
+fn capture_file_driver_availability(
+    registry: &arcum_store::ship_authority::runtime_registry::ShipRuntimeRegistry,
+    workspace: &mut Workspace,
+    checked: u64,
+) -> Result<(), StatusCode> {
+    use arcum_store::ship_authority::workspace::Availability;
+    if !workspace.tools.iter().any(|t|
+        matches!(t.availability, Availability::Candidate)
+            && crate::native_files::is_file_operation(t.operation))
+    {
+        return Ok(());
+    }
+    let driver = registry.workspace_file_driver_authorization(workspace, checked).map_err(status)?;
+    for tool in &mut workspace.tools {
+        if matches!(tool.availability, Availability::Candidate)
+            && crate::native_files::is_file_operation(tool.operation)
+            && !driver.as_ref().is_some_and(|p| p.allows(tool.capability))
+        {
+            tool.availability = Availability::ProviderUnavailable;
+        }
+    }
+    Ok(())
+}
+
 struct FileAuthorization {
     context: ShipContext,
     workspace: Workspace,
     device: (Uuid, u64),
     tool_version: u64,
+    #[cfg(feature = "file-driver-enrollment-review")]
+    driver: arcum_store::ship_authority::file_driver_enrollment::FileDriverAuthorization,
 }
 
 fn authorize_file(
@@ -922,16 +992,27 @@ fn authorize_file(
     }
     let tool_version = file_tool_version(&workspace, request, checked).ok_or(unavailable)?;
     let device = file_device(&workspace).ok_or(unavailable)?;
+    #[cfg(feature = "file-driver-enrollment-review")]
+    let driver = bridge.registry.workspace_file_driver_authorization(&workspace, checked)
+        .map_err(status)?
+        .filter(|driver| driver.allows(request.operation.capability()))
+        .ok_or(unavailable)?;
     Ok(FileAuthorization {
         context,
         workspace,
         device,
         tool_version,
+        #[cfg(feature = "file-driver-enrollment-review")]
+        driver,
     })
 }
 
 impl FileAuthorization {
     fn matches(&self, other: &Self) -> bool {
+        #[cfg(feature = "file-driver-enrollment-review")]
+        if self.driver != other.driver {
+            return false;
+        }
         self.context == other.context
             && self.workspace.resource == other.workspace.resource
             && self.device == other.device

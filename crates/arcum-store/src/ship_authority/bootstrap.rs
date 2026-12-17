@@ -5,7 +5,14 @@ use arcum_domain::{
     common_authority::{Grant, Subject, Target},
     execution_authority::{Capability, Mode},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+#[cfg(all(target_os = "linux", feature = "v2-app-registration-review"))]
+mod local_app_admin;
+
+#[cfg(all(target_os = "linux", feature = "v2-app-registration-review",
+          feature = "file-driver-enrollment-review"))]
+pub use local_app_admin::{ReadyLabFileReadScope, ReviewedReadyFileReadGrant, VerifiedReadyLabMaster};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Bootstrap {
@@ -21,14 +28,15 @@ struct GrantSeed {
     grant: Grant,
     source: Option<Uuid>,
 }
-#[derive(Serialize)]
-struct BootstrapIntent {
-    ship: Uuid,
-    master: Uuid,
-    membership: Uuid,
-    visibility_grant: Uuid,
-    reason: Uuid,
-    created_at: u64,
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BootstrapIntent {
+    pub(super) ship: Uuid,
+    pub(super) master: Uuid,
+    pub(super) membership: Uuid,
+    pub(super) visibility_grant: Uuid,
+    pub(super) reason: Uuid,
+    pub(super) created_at: u64,
 }
 /// One atomic native insert: Master, fence, LOCKED operating policy,
 /// explicitly provisioned Inventory visibility grant and immutable intent.

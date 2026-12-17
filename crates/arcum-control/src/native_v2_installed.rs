@@ -98,6 +98,8 @@ struct Authority {
     provider: ProviderId,
     contract: Version,
     resource: ResourceScope,
+    #[cfg(feature = "file-driver-enrollment-review")]
+    read_tool: (Uuid, NonZeroU64),
 }
 impl AppVerifier for Authority {
     fn verify(&self, evidence: &[u8], manifest: &Manifest) -> Result<VerifiedApp, BootstrapError> {
@@ -141,9 +143,13 @@ impl OperationAuthority for Authority {
         {
             return Err(BindingError::Denied);
         }
-        self.registry
-            .read_v2_resource_grant(&self.installation, &self.grant)
-            .map_err(|_| BindingError::Denied)
+        #[cfg(feature = "file-driver-enrollment-review")]
+        let result = self.registry.read_v2_resource_grant_for_file_read(
+            &self.installation, &self.grant, self.read_tool.0, self.read_tool.1,
+        );
+        #[cfg(not(feature = "file-driver-enrollment-review"))]
+        let result = self.registry.read_v2_resource_grant(&self.installation, &self.grant);
+        result.map_err(|_| BindingError::Denied)
     }
 }
 
@@ -236,6 +242,8 @@ impl Config {
             provider: provider.clone(),
             contract: contract_version,
             resource,
+            #[cfg(feature = "file-driver-enrollment-review")]
+            read_tool: (self.read_tool, self.read_tool_version),
         };
         Client::start_installed(
             deployment,

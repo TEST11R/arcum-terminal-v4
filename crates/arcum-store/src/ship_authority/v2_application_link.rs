@@ -3,6 +3,14 @@
 //! grant FileRead, or enable a provider.
 use super::runtime_registry::ShipRuntimeRegistry;
 use super::*;
+#[cfg(feature = "file-driver-enrollment-review")]
+pub mod file_read_review;
+pub mod initial_install_review;
+#[cfg(feature = "v2-app-registration-review")]
+mod initial_install_commit;
+#[cfg(feature = "v2-app-registration-review")]
+pub mod oauth_proof;
+
 use serde::{Deserialize, Serialize};
 use std::num::{NonZeroU32, NonZeroU64};
 
@@ -63,6 +71,7 @@ fn valid_grant(pin: &V2ResourceGrantPin) -> bool {
         && logical_id(&pin.resource_scope)
 }
 
+#[cfg(any(test, not(feature = "file-driver-enrollment-review")))]
 fn admit_grant(
     grant: V2ResourceGrant,
     ship: Uuid,
@@ -162,6 +171,18 @@ impl ShipRuntimeRegistry {
 
     /// Confirm the app link and a distinct exact resource decision within the
     /// same current scope. This is a read-only app grant, not a member lease.
+    /// The reviewed profile never reads legacy ACTIVE rows. The exact
+    /// protected FileRead tool pin is mandatory on that profile's reader.
+    #[cfg(feature = "file-driver-enrollment-review")]
+    pub fn read_v2_resource_grant(
+        &self,
+        _app: &V2ApplicationPin,
+        _expected: &V2ResourceGrantPin,
+    ) -> Result<NonZeroU64, StoreError> {
+        Err(StoreError::Denied)
+    }
+
+    #[cfg(not(feature = "file-driver-enrollment-review"))]
     pub fn read_v2_resource_grant(
         &self,
         app: &V2ApplicationPin,

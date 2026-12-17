@@ -7,6 +7,23 @@ async fn main() {
         println!("arcum-admin {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+    if std::env::args_os().nth(1).is_some_and(|value| value == "review-v2-lab-file-read") {
+        #[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client", feature = "file-driver-enrollment-review", feature = "v2-app-registration-review"))]
+        {
+            if let Err(error) = arcum_control::native_admin::v2_file_read_review::run(
+                std::env::args_os().skip(2),
+            ).await {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        #[cfg(not(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client", feature = "file-driver-enrollment-review", feature = "v2-app-registration-review")))]
+        {
+            eprintln!("review-v2-lab-file-read requires both reviewed V2 authority features");
+            std::process::exit(1);
+        }
+    }
     if let Some(path) = std::env::var_os("ARCUM_NATIVE_ADMIN_CONFIG") {
         let args: Vec<_> = std::env::args_os().skip(1).collect();
         if args.len() == 2 && args[0] == "import-grant" {

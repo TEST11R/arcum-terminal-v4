@@ -671,6 +671,8 @@ struct InstallToken {
     policy_revision: u64,
     expires_at: u64,
     ceiling: Ceiling,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file_driver: Option<super::file_driver_enrollment::FileDriverScope>,
     expected_generation: Option<u64>,
     resource_revision: u64,
     spent: Option<arcum_domain::enrollment::InstallReceipt>,
@@ -688,6 +690,35 @@ impl ShipEnrollmentStore {
         expires_at: u64,
         now: u64,
     ) -> Result<String, StoreError> {
+        self.issue_install_scoped(ctx, target, read, write, None, expires_at, now)
+    }
+
+    /// Explicit opt-in on the administrator's enrollment intent. The
+    /// existing installer claim has no input that can add driver scope.
+    #[cfg(feature = "file-driver-enrollment-review")]
+    pub fn issue_install_with_file_driver(
+        &self,
+        ctx: &ShipContext,
+        target: Option<Uuid>,
+        read: bool,
+        write: bool,
+        file_driver: super::file_driver_enrollment::FileDriverScope,
+        expires_at: u64,
+        now: u64,
+    ) -> Result<String, StoreError> {
+        self.issue_install_scoped(ctx, target, read, write, Some(file_driver), expires_at, now)
+    }
+
+    fn issue_install_scoped(
+        &self,
+        ctx: &ShipContext,
+        target: Option<Uuid>,
+        read: bool,
+        write: bool,
+        file_driver: Option<super::file_driver_enrollment::FileDriverScope>,
+        expires_at: u64,
+        now: u64,
+    ) -> Result<String, StoreError> {
         use super::{
             access::{typed_row, NativeRows},
             runtime_registry::Resource,
@@ -701,6 +732,9 @@ impl ShipEnrollmentStore {
             return Err(StoreError::Denied);
         }
         let ceiling = Ceiling::from_permissions(read, write).ok_or(StoreError::Denied)?;
+        if file_driver.is_some_and(|driver| !driver.within(&ceiling)) {
+            return Err(StoreError::Denied);
+        }
         let rows = NativeRows(self.0.clone());
         let resource = target.unwrap_or_else(Uuid::new_v4);
         let (expected_generation, resource_revision) = if target.is_some() {
@@ -742,6 +776,7 @@ impl ShipEnrollmentStore {
             policy_revision: ctx.policy_revision(),
             expires_at,
             ceiling,
+            file_driver,
             expected_generation,
             resource_revision,
             spent: None,
@@ -762,6 +797,43 @@ impl ShipEnrollmentStore {
         Ok(arcum_domain::format_token(id, &secret))
     }
     /// Revoke an installer token and retire its exact active generation, if redeemed.
+    /// A grant row alone does not substitute for the original, actually
+    /// spent, positively scoped administrator intent.
+    #[cfg(feature = "file-driver-enrollment-review")]
+    pub(super) fn driver_install_intent_current(
+        &self,
+        snap: &Snapshot,
+        grant: &super::file_driver_enrollment::DriverGrant,
+        now: u64,
+    ) -> Result<bool, StoreError> {
+        let rows = super::access::NativeRows(self.0.clone());
+        let Some((stored, revision, state)) = rows.read::<InstallToken>(
+            snap,
+            &format!("@install-token/{}", grant.install_token),
+            &format!("@install-token/{}", grant.ship),
+            "INSTALL_TOKEN_V1",
+        )? else {
+            return Ok(false);
+        };
+        let t = stored.value;
+        Ok(state == "SPENT" && revision == 2
+            && t.id == grant.install_token && t.ship == grant.ship
+            && t.resource == grant.resource && t.resource_revision == grant.resource_revision
+            && t.issuer == grant.issuer && t.membership == grant.membership
+            && t.membership_revision == grant.membership_revision
+            && t.policy_revision == grant.policy_revision && t.expires_at == grant.expires_at
+            && now < t.expires_at && t.claim_digest.is_some()
+            && t.file_driver == Some(grant.driver) && grant.driver.within(&t.ceiling)
+            && t.spent.as_ref().is_some_and(|r| {
+                r.ship == grant.ship && r.resource == grant.resource && r.expires_at == grant.expires_at
+                    && r.receipt.generation_id == grant.generation_id
+                    && r.receipt.generation == grant.generation
+                    && r.receipt.connector == grant.connector
+                    && r.receipt.public_key == grant.device_public_key
+                    && r.receipt.ceiling == t.ceiling
+            }))
+    }
+
     pub fn revoke_install(&self, ctx: &ShipContext, id: Uuid) -> Result<(), StoreError> {
         use super::access::{typed_row, NativeRows};
         let scope = self.0.scope;
@@ -881,6 +953,7 @@ impl ShipEnrollmentStore {
             || t.expires_at <= now
             || t.policy_revision != scope.policy_revision
             || !t.ceiling.valid()
+            || t.file_driver.is_some_and(|driver| !driver.within(&t.ceiling))
             || !arcum_domain::same_hash(&t.hash, &arcum_domain::token_hash(&secret))
         {
             return Err(StoreError::Denied);
@@ -1090,6 +1163,21 @@ impl ShipEnrollmentStore {
             1,
             &active,
         )?);
+        if let Some(driver) = t.file_driver {
+            use super::file_driver_enrollment::DriverGrant;
+            let grant = DriverGrant::redeemed(
+                driver, &active, t.resource_revision, t.issuer, t.membership,
+                t.membership_revision, t.policy_revision, t.expires_at,
+            ).ok_or(StoreError::Denied)?;
+            inserts.push(typed_row(
+                DriverGrant::key(active.id),
+                DriverGrant::owner(scope.tenant, resource),
+                DriverGrant::KIND,
+                "ACTIVE",
+                1,
+                &grant,
+            )?);
+        }
         inserts.push(typed_row(
             format!("@enroll-intent/{}", q.request),
             format!("@enroll-intent/{}", scope.tenant),

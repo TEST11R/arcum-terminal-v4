@@ -23,20 +23,20 @@ SDK_REVISION = "c4ac70b15e582538c18ca67b66f05f4dfd3315bd"
 SDK_VERSION = "0.1.0"
 SDK_SHA256 = "dd2ae9fd427c7f8cdabf09ae19448d7afca07fcca4923b1a89704789ee8572d4"
 VERIFIER_SHA256 = "ca9bda381bc5f3b45e035f1b086fc53fc153e1d9793ae0ec62e5e8000f79944b"
-FEATURES = "arcum-control/horizon-lab,arcum-control/mini-horizon-v2-client,arcum-connector/horizon-lab"
+FEATURES = "arcum-control/horizon-lab,arcum-control/mini-horizon-v2-client,arcum-control/file-driver-enrollment-review,arcum-control/v2-app-registration-review,arcum-control/lab-ready-transition-review,arcum-connector/horizon-lab"
 OVERLAYS = {
     "crates/arcum-control/Cargo.toml": (
-        "ee0de8498bf76ff6d6c643bf5d9427762a204b182d571764a7509e0a3dc7c2d5",
-        "3b4f4f1488360276294e50ed977a065dd3fcfe797e1fcb1a69f527d00f270102",
+        "20c030f198ab58a00d11eb6184bf175db8c97b09e97698fbdb7816901f66f6f4",
+        "1dd3f2953bb41c7d131fe2d84cfd0a46ba9b69ffd5c103506083400a19912f24",
         (
             (b"[dependencies]\n", b"[dependencies]\n"
              b'mini-horizon-v2 = { path = "../../../sdk-prefix/sdk", version = "=0.1.0", optional = true }\n'),
-            (b"[features]\n", b'[features]\nmini-horizon-v2-client = ["dep:mini-horizon-v2"]\n'),
+            (b'horizon-lab = ["dep:mh-sdk"]\n', b'mini-horizon-v2-client = ["dep:mini-horizon-v2"]\nhorizon-lab = ["dep:mh-sdk"]\n'),
         ),
     ),
     "Cargo.lock": (
-        "28e42eb4471daf8e3241dabe6de21c9a3464bae17bbb6cd770956d59720a7510",
-        "71cad4a55dfd2d2e4d246e9940c33c006cba851abf5f32ad6c21be2cde31cc84",
+        "626a9f5071e81a4fac53d9f13e722a1ab026e515b7644cf8dcd992314aa95df2",
+        "c08aef1a6bcddf144b3cc71736e7976e035a231c3c864865ec019cdc0da6fca8",
         (
             (b' "mh-anp",\n "mh-sdk",\n "rcgen",\n',
              b' "mh-anp",\n "mh-sdk",\n "mini-horizon-v2",\n "rcgen",\n'),

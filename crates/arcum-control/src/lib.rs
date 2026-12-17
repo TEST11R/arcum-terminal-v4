@@ -339,6 +339,8 @@ pub mod native_bridge;
 pub mod native_delivery;
 
 mod arcum_auth_identity;
+#[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client", feature = "v2-app-registration-review"))]
+pub mod v2_lab_app_admin;
 pub mod native_runtime;
 
 pub mod native_admin;
@@ -362,3 +364,6 @@ pub mod native_peer_channel;
 pub mod native_supervisor;
 #[cfg(all(feature = "horizon-lab", target_os = "linux"))]
 pub mod native_provision;
+
+#[cfg(all(feature = "lab-ready-transition-review", target_os = "linux"))]
+pub mod native_lab_ready;

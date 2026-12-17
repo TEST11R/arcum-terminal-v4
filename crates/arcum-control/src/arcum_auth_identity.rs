@@ -20,6 +20,24 @@ use std::{
 };
 use uuid::Uuid;
 
+#[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client",
+          feature = "v2-app-registration-review"))]
+pub(crate) mod v2_app_install_preflight;
+
+#[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client",
+          feature = "v2-app-registration-review"))]
+pub(crate) mod v2_app_install_commit;
+
+#[cfg(all(test, target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client",
+          feature = "v2-app-registration-review"))]
+mod v2_oauth_fixture;
+
+#[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client",
+          feature = "v2-app-registration-review"))]
+use arcum_store::ship_authority::v2_application_link::oauth_proof::{
+    PinnedV2OAuthAuthority, ProtectedDirectoryConfig,
+};
+
 const MAX_REPLY_BYTES: usize = 8192;
 
 #[derive(Deserialize)]
@@ -37,14 +55,42 @@ pub(crate) struct Config {
 }
 
 impl Config {
+    #[cfg(all(feature = "lab-ready-transition-review", target_os = "linux"))]
+    pub(crate) fn lab_ready_loopback(&self) -> bool {
+        is_lab_ready_origin(&self.origin)
+    }
+
     pub(crate) fn has_oauth_client(&self) -> bool {
         self.oauth_client.as_deref().is_some_and(|id| label(id, 128))
     }
 
-    #[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client"))]
+    #[cfg(all(target_os = "linux", any(
+        all(feature = "horizon-lab", feature = "mini-horizon-v2-client"),
+        feature = "lab-ready-transition-review",
+    )))]
     pub(crate) fn matches_oauth_client(&self, expected: &str) -> bool {
         self.has_oauth_client() && self.oauth_client.as_deref() == Some(expected)
     }
+    #[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client",
+              feature = "v2-app-registration-review"))]
+    pub(crate) fn matches_reviewed_lab(
+        &self,
+        ship: Uuid,
+        expected_origin: &str,
+        expected_tenant: &str,
+        expected_oauth_client: &str,
+    ) -> bool {
+        self.ship == ship
+            && self.origin == expected_origin
+            && self.tenant == expected_tenant
+            && self.matches_oauth_client(expected_oauth_client)
+            && self.ca_certificate_file.is_some()
+            && https_url(expected_origin).is_some_and(|url| {
+                url.path() == "/" && url.query().is_none() && url.port().is_some()
+                    && matches!(url.host_str(), Some("127.0.0.1" | "[::1]"))
+            })
+    }
+
 }
 
 #[derive(Deserialize)]
@@ -132,6 +178,8 @@ pub(crate) struct ArcumAuth {
     endpoint: reqwest::Url,
     authorization: HeaderValue,
     service_pin: [u8; 32],
+    #[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client", feature = "v2-app-registration-review"))]
+    v2_directory: Option<PinnedV2OAuthAuthority>,
     policy: AccountPolicy,
     slots: tokio::sync::Semaphore,
     pub(crate) browser_origin: String,
@@ -187,11 +235,45 @@ fn transport(certificate: Option<reqwest::Certificate>) -> io::Result<reqwest::C
     client.build().map_err(|_| invalid())
 }
 
+#[cfg(all(feature = "lab-ready-transition-review", target_os = "linux"))]
+fn is_lab_ready_origin(origin: &str) -> bool {
+    https_url(origin).is_some_and(|url| url.port().is_some()
+        && url.host_str().is_some_and(|host| host.trim_matches(['[', ']'])
+            .parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback()))
+        && url.path() == "/" && url.query().is_none())
+}
+
+#[cfg(all(test, feature = "lab-ready-transition-review", target_os = "linux"))]
+#[test]
+fn ready_endpoint_is_an_explicit_local_tls_origin() {
+    assert!(is_lab_ready_origin("https://127.0.0.1:18443"));
+    assert!(is_lab_ready_origin("https://[::1]:18443"));
+    assert!(!is_lab_ready_origin("https://localhost:18443"));
+    assert!(!is_lab_ready_origin("https://example.test:18443"));
+    assert!(!is_lab_ready_origin("https://127.0.0.1"));
+    assert!(!is_lab_ready_origin("http://127.0.0.1:18443"));
+    assert!(!is_lab_ready_origin("https://127.0.0.1:18443/fallback"));
+}
+
 impl ArcumAuth {
     pub(crate) fn configured(
         config: Config,
         ship: Uuid,
         browser_origin: String,
+    ) -> io::Result<Arc<Self>> {
+        Self::configured_with_trust(config, ship, browser_origin, None)
+    }
+
+    #[cfg(all(feature = "lab-ready-transition-review", target_os = "linux"))]
+    pub(crate) fn configured_lab_ready(
+        config: Config, ship: Uuid, exact_ca: Option<[u8;32]>,
+    ) -> io::Result<Arc<Self>> {
+        Self::configured_with_trust(config, ship, String::new(), Some(exact_ca))
+    }
+
+    fn configured_with_trust(
+        config: Config, ship: Uuid, browser_origin: String,
+        required_ca: Option<Option<[u8;32]>>,
     ) -> io::Result<Arc<Self>> {
         let mut endpoint = https_url(&config.origin)
             .filter(|url| url.path() == "/" && url.query().is_none())
@@ -235,16 +317,36 @@ impl ArcumAuth {
             .as_ref()
             .map(|path| {
                 let anchor: TrustAnchor = read_private(path, 32768)?;
-                reqwest::Certificate::from_pem(anchor.certificate_pem.as_bytes())
-                    .map_err(|_| invalid())
+                let hash = pin(&anchor.certificate_pem);
+                let certificate = reqwest::Certificate::from_pem(anchor.certificate_pem.as_bytes())
+                    .map_err(|_| invalid())?;
+                Ok::<_, io::Error>((certificate, hash))
             })
             .transpose()?;
+        if required_ca.is_some_and(|expected| expected != certificate.as_ref().map(|(_, hash)| *hash)) {
+            return Err(invalid());
+        }
+        let certificate = certificate.map(|(certificate, _)| certificate);
+        #[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client", feature = "v2-app-registration-review"))]
+        let v2_directory = config.oauth_client.as_ref().map(|oauth_client| {
+            PinnedV2OAuthAuthority::from_protected_config(ProtectedDirectoryConfig {
+                origin: &config.origin,
+                ship,
+                tenant: &config.tenant,
+                oauth_client,
+                accounts: &accounts,
+                service_token: &credential.access_token,
+                certificate: certificate.clone(),
+            }).map_err(|_| invalid())
+        }).transpose()?;
         let client = transport(certificate)?;
         Ok(Arc::new(Self {
             client,
             endpoint,
             authorization,
             service_pin: pin(&credential.access_token),
+            #[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client", feature = "v2-app-registration-review"))]
+            v2_directory,
             policy: AccountPolicy {
                 oauth_client: config.oauth_client,
                 tenant: config.tenant,
@@ -269,6 +371,17 @@ impl ArcumAuth {
             .slots
             .try_acquire()
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let metadata = self.introspect(token).await?;
+        self.policy
+            .account(
+                metadata,
+                candidate,
+                now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?,
+            )
+            .ok_or(StatusCode::UNAUTHORIZED)
+    }
+
+    async fn introspect(&self, token: &str) -> Result<Introspection, StatusCode> {
         let unavailable = |_| StatusCode::SERVICE_UNAVAILABLE;
         let mut reply = self
             .client
@@ -292,15 +405,7 @@ impl ArcumAuth {
             }
             body.extend_from_slice(&chunk);
         }
-        let metadata =
-            serde_json::from_slice(&body).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        self.policy
-            .account(
-                metadata,
-                candidate,
-                now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?,
-            )
-            .ok_or(StatusCode::UNAUTHORIZED)
+        serde_json::from_slice(&body).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
     }
 }
 
@@ -476,6 +581,8 @@ mod tests {
                 .unwrap(),
             authorization: HeaderValue::from_str(&format!("Bearer {service}")).unwrap(),
             service_pin: pin(&service),
+            #[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client", feature = "v2-app-registration-review"))]
+            v2_directory: None,
             policy: policy(Uuid::new_v4()),
             slots: tokio::sync::Semaphore::new(1),
             browser_origin: AUDIENCE.into(),

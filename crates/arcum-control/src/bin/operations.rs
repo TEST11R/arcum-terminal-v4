@@ -4,6 +4,29 @@ use arcum_domain::Panel;
 fn main() {
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
+    if command.as_deref() == Some(std::ffi::OsStr::new("confirm-initial-lab-ready")) {
+        #[cfg(all(feature = "lab-ready-transition-review", target_os = "linux"))]
+        {
+            let Some(config) = args.next() else { std::process::exit(2) };
+            let Some(request) = args.next().and_then(|s| s.into_string().ok()) else {
+                std::process::exit(2);
+            };
+            if args.next().is_some() { std::process::exit(2); }
+            if arcum_control::native_lab_ready::confirmed(
+                std::path::Path::new(&config), &request,
+            ).is_err() {
+                eprintln!("Initial lab READY refused or uncertain; reconcile the exact request before any retry.");
+                std::process::exit(1);
+            }
+            return;
+        }
+        #[cfg(not(all(feature = "lab-ready-transition-review", target_os = "linux")))]
+        {
+            eprintln!("Initial lab READY is not enabled in this binary.");
+            std::process::exit(2);
+        }
+    }
+
     #[cfg(all(feature = "horizon-lab", target_os = "linux"))]
     if command.as_deref() == Some(std::ffi::OsStr::new("file-owner-control")) {
         let Some(config) = args.next() else { std::process::exit(2) };
@@ -15,6 +38,39 @@ fn main() {
             std::process::exit(1);
         }
         return;
+    }
+    if command.as_deref() == Some(std::ffi::OsStr::new("install-v2-lab-app")) {
+        #[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client",
+                  feature = "v2-app-registration-review"))]
+        {
+            let Some(config) = args.next() else {
+                eprintln!("usage: arcum-operations install-v2-lab-app PROTECTED_CONFIG [--commit]");
+                std::process::exit(2);
+            };
+            let commit = match args.next().as_deref() {
+                None => false,
+                Some(flag) if flag == std::ffi::OsStr::new("--commit") && args.next().is_none() => true,
+                _ => {
+                    eprintln!("usage: arcum-operations install-v2-lab-app PROTECTED_CONFIG [--commit]");
+                    std::process::exit(2);
+                }
+            };
+            let result = tokio::runtime::Builder::new_current_thread().enable_all().build()
+                .and_then(|runtime| runtime.block_on(arcum_control::v2_lab_app_admin::run(
+                    std::path::Path::new(&config), commit,
+                )));
+            if let Err(failure) = result {
+                eprintln!("local V2 lab app review refused: {failure}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        #[cfg(not(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client",
+                      feature = "v2-app-registration-review")))]
+        {
+            eprintln!("local V2 lab app review requires the explicit registration review build");
+            std::process::exit(2);
+        }
     }
     #[cfg(all(feature = "horizon-lab", target_os = "linux"))]
     if command.as_deref() == Some(std::ffi::OsStr::new("file-scoped-observer")) {

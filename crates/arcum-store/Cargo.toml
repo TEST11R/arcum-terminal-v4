@@ -7,15 +7,20 @@ publish.workspace = true
 rust-version.workspace = true
 
 [features]
+lab-ready-transition-review = []
+file-driver-enrollment-review = []
+v2-app-registration-review = ["dep:reqwest", "dep:tokio"]
 # Compiles the process test that drives a real `ssdb` engine. Not part of `cargo test --workspace`.
 live = []
 
 [dependencies]
 arcum-domain = { path = "../arcum-domain" }
 libssdb = { workspace = true, features = ["client"] }
+reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls", "json"], optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+tokio = { workspace = true, features = ["sync"], optional = true }
 uuid = { workspace = true }
 
 [dev-dependencies]

@@ -43,6 +43,9 @@ arcum-updater = { path = "../arcum-updater" }
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("mini-horizon-v2-client"))'] }
 
 [features]
+lab-ready-transition-review = ["arcum-store/lab-ready-transition-review"]
+file-driver-enrollment-review = ["arcum-store/file-driver-enrollment-review"]
+v2-app-registration-review = ["arcum-store/v2-app-registration-review"]
 horizon-lab = ["dep:mh-sdk"]
 live = []
 

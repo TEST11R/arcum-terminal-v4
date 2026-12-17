@@ -502,3 +502,7 @@ pub async fn serve_native_admin(path: &Path) -> io::Result<()> {
         .with_state(state);
     axum::serve(tokio::net::TcpListener::bind(cfg.bind).await?, app).await
 }
+
+#[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client",
+          feature = "file-driver-enrollment-review", feature = "v2-app-registration-review"))]
+pub mod v2_file_read_review;

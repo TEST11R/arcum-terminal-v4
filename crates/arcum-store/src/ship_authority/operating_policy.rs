@@ -7,6 +7,9 @@ use arcum_domain::{
     execution_authority::Mode,
 };
 
+#[cfg(feature = "lab-ready-transition-review")]
+pub mod ready;
+
 const POLICY_ID: &str = "@operating-policy-v1";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModeReceipt {
@@ -220,6 +223,22 @@ impl ShipPolicyStore {
         explicit_policy_grant: bool,
         now: u64,
     ) -> Result<ModeReceipt, StoreError> {
+        self.write_mode(
+            context, expected_fence, request, mode, reason, explicit_policy_grant, now, None,
+        )
+    }
+
+    fn write_mode(
+        &self,
+        context: &ShipContext,
+        expected_fence: u64,
+        request: Uuid,
+        mode: Mode,
+        reason: Uuid,
+        explicit_policy_grant: bool,
+        now: u64,
+        approval_deadline: Option<u64>,
+    ) -> Result<ModeReceipt, StoreError> {
         if request.is_nil() || reason.is_nil() || !explicit_policy_grant {
             return Err(StoreError::Denied);
         }
@@ -330,6 +349,13 @@ impl ShipPolicyStore {
             .bind(MEMBERSHIP_TABLE)
             .map_err(|_| StoreError::Contract)?;
         self.0.admit()?;
+        if let Some(deadline) = approval_deadline {
+            let checked = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .map_err(|_| StoreError::Denied)?.as_secs();
+            if checked < now || checked >= deadline {
+                return Err(StoreError::Denied);
+            }
+        }
         match table.submit(
             *Uuid::new_v4().as_bytes(),
             &Operation::Commit { changes: &changes },

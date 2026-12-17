@@ -787,6 +787,7 @@ pub mod operating_policy;
 pub mod v2_application_link;
 
 pub mod enrollment;
+pub mod file_driver_enrollment;
 
 pub mod access;
 

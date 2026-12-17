@@ -1224,6 +1224,109 @@ fn native_install_token_rotation_and_replay() {
         runtime.workspace_for_member(user, &cat, group_grant, a.resource, now),
         Err(StoreError::Denied)
     ));
+    #[cfg(feature = "file-driver-enrollment-review")]
+    {
+        use arcum_store::ship_authority::file_driver_enrollment::FileDriverScope;
+        let clock = || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+        };
+        let n = clock();
+        // The collection mutation above intentionally retired the older
+        // policy, member context and visibility grant. Bootstrap a fresh
+        // exact-resource visibility grant under the new policy; do not
+        // transplant any broad permissions from the preceding test.
+        let ctx = runtime.select_member(user).expect("current driver fixture Master");
+        let enrollment = ShipEnrollmentStore::open(&routes, removed.scope, &connection)
+            .expect("driver fixture enrollment under current policy");
+        let access = runtime.access_store();
+        let (current, _) = runtime.inventory_snapshot(&ctx, &cat)
+            .expect("current driver fixture Inventory");
+        let record = current.into_iter().map(|entry| entry.record)
+            .find(|record| record.id == a.resource)
+            .expect("driver fixture exact resource");
+        let visibility_manager = GrantManager {
+            id: Uuid::new_v4(),
+            ship: ctx.ship_id(),
+            membership: ctx.membership_id(),
+            membership_revision: ctx.membership_revision(),
+            policy_revision: ctx.policy_revision(),
+            revision: 1,
+            target: Target::Resource(record.id),
+            capabilities: vec![Capability::InventoryRead],
+            expires: n + 180,
+            active: true,
+        };
+        let driver_visibility = access.issue_member_grant(
+            &ctx,
+            access.authority_fence(&ctx).expect("current driver visibility fence"),
+            &visibility_manager,
+            std::slice::from_ref(&record),
+            Uuid::new_v4(),
+            GrantRequest {
+                id: Uuid::new_v4(),
+                user,
+                target: Target::Resource(record.id),
+                capability: Capability::InventoryRead,
+                expires: n + 180,
+            },
+            n,
+        ).expect("fresh driver fixture visibility").id;
+        let resolve = || runtime.workspace(
+            &ctx, &cat, driver_visibility, record.id, clock(),
+        ).expect("current driver fixture workspace");
+        let previous = resolve();
+        assert!(runtime.workspace_file_driver_authorization(&previous, clock())
+            .expect("read unscoped existing enrollment").is_none());
+        assert!(matches!(enrollment.issue_install_with_file_driver(
+            &ctx, Some(record.id), true, false, FileDriverScope::ReadWrite, n + 180, clock(),
+        ), Err(StoreError::Denied)));
+
+        let scoped_claim = || {
+            claim(enrollment.issue_install_with_file_driver(
+                &ctx, Some(record.id), true, false, FileDriverScope::ReadOnly, n + 180, clock(),
+            ).expect("issue exact scoped administrator token"), Some(record.id))
+        };
+        let scoped = scoped_claim();
+        let issued = enrollment.redeem_install(scoped.clone(), clock())
+            .expect("atomically redeem exact scoped token");
+        assert_eq!(enrollment.redeem_install(scoped, clock())
+            .expect("replay original scoped enrollment"), issued);
+        assert!(matches!(
+            runtime.workspace_file_driver_authorization(&previous, clock()),
+            Err(StoreError::Conflict)
+        ));
+        let current = resolve();
+        let authorized = runtime.workspace_file_driver_authorization(&current, clock())
+            .expect("read exact enrolled driver authority")
+            .expect("valid explicit scope enables driver");
+        assert!(authorized.allows(Capability::FilesRead));
+        assert!(!authorized.allows(Capability::FilesWrite));
+        assert!(!authorized.allows(Capability::TerminalOpen));
+        let mut wrong_resource_revision = current;
+        wrong_resource_revision.resource.revision += 1;
+        assert!(runtime.workspace_file_driver_authorization(&wrong_resource_revision, clock())
+            .expect("check wrong resource revision").is_none());
+
+        let legacy = claim(enrollment.issue_install(
+            &ctx, Some(record.id), true, true, n + 180, clock(),
+        ).expect("issue unscoped replacement token"), Some(record.id));
+        enrollment.redeem_install(legacy, clock()).expect("redeem unscoped replacement");
+        assert!(runtime.workspace_file_driver_authorization(&resolve(), clock())
+            .expect("unscoped generation must not inherit file driver").is_none());
+
+        let withdraw = scoped_claim();
+        let (withdraw_id, _) = arcum_domain::parse_token(&withdraw.token).unwrap();
+        enrollment.redeem_install(withdraw, clock()).expect("redeem separately revocable scope");
+        assert!(runtime.workspace_file_driver_authorization(&resolve(), clock())
+            .expect("current positive scope before revoke").is_some());
+        enrollment.revoke_install(&ctx, withdraw_id).expect("revoke current scoped token");
+        assert!(runtime.workspace_file_driver_authorization(&resolve(), clock())
+            .expect("revoked scoped token must become unavailable").is_none());
+        println!("PASS exact administrator enrollment token opt-in, replay, scope, stale resource, rotation and revocation");
+    }
     println!("PASS exact group-scoped Inventory and workspace; stale policy after unassign denied");
     drop(engine);
 }
@@ -1932,7 +2035,15 @@ fn native_v2_app_link_and_resource_grant_are_independent() {
             ScalarRef::Text("MINI_HORIZON_V2_RESOURCE_GRANT_V1"),ScalarRef::Text("ACTIVE"),ScalarRef::Integer(1),
         ]},
     ]).unwrap();
+    #[cfg(not(feature = "file-driver-enrollment-review"))]
     assert_eq!(own.read_v2_resource_grant(&app,&resource).unwrap(),NonZeroU64::MIN);
+    #[cfg(feature = "file-driver-enrollment-review")]
+    {
+        assert!(own.read_v2_resource_grant(&app, &resource).is_err());
+        assert!(own.read_v2_resource_grant_for_file_read(
+            &app, &resource, Uuid::new_v4(), NonZeroU64::MIN,
+        ).is_err());
+    }
     let mut wrong=resource.clone();
     wrong.connector_generation=NonZeroU64::MIN;
     assert!(own.read_v2_resource_grant(&app,&wrong).is_err());
