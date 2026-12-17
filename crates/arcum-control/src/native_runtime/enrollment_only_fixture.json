@@ -1,0 +1,40 @@
+{
+  "bind": "127.0.0.1:18080",
+  "https_origin": "https://127.0.0.1:18443",
+  "route": {
+    "scope": {
+      "tenant": "00000000-0000-0000-0000-000000000001",
+      "purpose": "TenantAuthority",
+      "policy_revision": 2
+    },
+    "visibility": "Private",
+    "protection": "Protected",
+    "identity": {
+      "building": [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+      "flat": [2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+      "principal": [3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+      "epoch": 1,
+      "policy_epoch": 1
+    }
+  },
+  "connection": "/nonexistent/enrollment-regression/native-connection.json",
+  "sessions": null,
+  "arcum_auth": {
+    "origin": "https://127.0.0.1:18444",
+    "tenant": "inert-tenant",
+    "ship": "00000000-0000-0000-0000-000000000001",
+    "audience": "https://127.0.0.1:18443",
+    "scope": "inert-scope",
+    "oauth_client": "inert-oauth-client",
+    "credential_file": "/nonexistent/enrollment-regression/auth-credential.json",
+    "ca_certificate_file": "/nonexistent/enrollment-regression/ca.json",
+    "accounts": [{"principal":"inert-master","account":"00000000-0000-0000-0000-000000000002"}]
+  },
+  "types": [{"id":"server","version":1}],
+  "relations": [],
+  "tools": [],
+  "issuers": [],
+  "commercial": null,
+  "observation_master": null,
+  "required_runtimes": {"files":false,"console":false}
+}

@@ -1095,3 +1095,6 @@ mod login_reliability_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod enrollment_only_config_tests;
