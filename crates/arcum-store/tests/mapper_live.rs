@@ -1227,49 +1227,104 @@ fn native_install_token_rotation_and_replay() {
     #[cfg(feature = "file-driver-enrollment-review")]
     {
         use arcum_store::ship_authority::file_driver_enrollment::FileDriverScope;
-        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-            .unwrap().as_secs();
-        let resolve = || runtime.workspace(&ctx, &cat, visibility, a.resource, n).unwrap();
-        let existing = resolve();
-        assert!(runtime.workspace_file_driver_authorization(&existing, n).unwrap().is_none());
-        assert!(matches!(store.issue_install_with_file_driver(
-            &ctx, Some(a.resource), true, false, FileDriverScope::ReadWrite, n + 180, n,
+        let clock = || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+        };
+        let n = clock();
+        // The collection mutation above intentionally retired the older
+        // policy, member context and visibility grant. Bootstrap a fresh
+        // exact-resource visibility grant under the new policy; do not
+        // transplant any broad permissions from the preceding test.
+        let ctx = runtime.select_member(user).expect("current driver fixture Master");
+        let enrollment = ShipEnrollmentStore::open(&routes, removed.scope, &connection)
+            .expect("driver fixture enrollment under current policy");
+        let access = runtime.access_store();
+        let (current, _) = runtime.inventory_snapshot(&ctx, &cat)
+            .expect("current driver fixture Inventory");
+        let record = current.into_iter().map(|entry| entry.record)
+            .find(|record| record.id == a.resource)
+            .expect("driver fixture exact resource");
+        let visibility_manager = GrantManager {
+            id: Uuid::new_v4(),
+            ship: ctx.ship_id(),
+            membership: ctx.membership_id(),
+            membership_revision: ctx.membership_revision(),
+            policy_revision: ctx.policy_revision(),
+            revision: 1,
+            target: Target::Resource(record.id),
+            capabilities: vec![Capability::InventoryRead],
+            expires: n + 180,
+            active: true,
+        };
+        let driver_visibility = access.issue_member_grant(
+            &ctx,
+            access.authority_fence(&ctx).expect("current driver visibility fence"),
+            &visibility_manager,
+            std::slice::from_ref(&record),
+            Uuid::new_v4(),
+            GrantRequest {
+                id: Uuid::new_v4(),
+                user,
+                target: Target::Resource(record.id),
+                capability: Capability::InventoryRead,
+                expires: n + 180,
+            },
+            n,
+        ).expect("fresh driver fixture visibility").id;
+        let resolve = || runtime.workspace(
+            &ctx, &cat, driver_visibility, record.id, clock(),
+        ).expect("current driver fixture workspace");
+        let previous = resolve();
+        assert!(runtime.workspace_file_driver_authorization(&previous, clock())
+            .expect("read unscoped existing enrollment").is_none());
+        assert!(matches!(enrollment.issue_install_with_file_driver(
+            &ctx, Some(record.id), true, false, FileDriverScope::ReadWrite, n + 180, clock(),
         ), Err(StoreError::Denied)));
 
-        let scoped_claim = |request_time| {
-            claim(store.issue_install_with_file_driver(
-                &ctx, Some(a.resource), true, false, FileDriverScope::ReadOnly,
-                n + 180, request_time,
-            ).unwrap(), Some(a.resource))
+        let scoped_claim = || {
+            claim(enrollment.issue_install_with_file_driver(
+                &ctx, Some(record.id), true, false, FileDriverScope::ReadOnly, n + 180, clock(),
+            ).expect("issue exact scoped administrator token"), Some(record.id))
         };
-        let scoped = scoped_claim(n);
-        let issued = store.redeem_install(scoped.clone(), n).unwrap();
-        assert_eq!(store.redeem_install(scoped, n).unwrap(), issued);
+        let scoped = scoped_claim();
+        let issued = enrollment.redeem_install(scoped.clone(), clock())
+            .expect("atomically redeem exact scoped token");
+        assert_eq!(enrollment.redeem_install(scoped, clock())
+            .expect("replay original scoped enrollment"), issued);
         assert!(matches!(
-            runtime.workspace_file_driver_authorization(&existing, n),
+            runtime.workspace_file_driver_authorization(&previous, clock()),
             Err(StoreError::Conflict)
         ));
         let current = resolve();
-        let authorized = runtime.workspace_file_driver_authorization(&current, n).unwrap().unwrap();
+        let authorized = runtime.workspace_file_driver_authorization(&current, clock())
+            .expect("read exact enrolled driver authority")
+            .expect("valid explicit scope enables driver");
         assert!(authorized.allows(Capability::FilesRead));
         assert!(!authorized.allows(Capability::FilesWrite));
         assert!(!authorized.allows(Capability::TerminalOpen));
         let mut wrong_resource_revision = current;
         wrong_resource_revision.resource.revision += 1;
-        assert!(runtime.workspace_file_driver_authorization(&wrong_resource_revision, n)
-            .unwrap().is_none());
+        assert!(runtime.workspace_file_driver_authorization(&wrong_resource_revision, clock())
+            .expect("check wrong resource revision").is_none());
 
-        let legacy = claim(store.issue_install(&ctx, Some(a.resource), true, true, n + 180, n)
-            .unwrap(), Some(a.resource));
-        store.redeem_install(legacy, n).unwrap();
-        assert!(runtime.workspace_file_driver_authorization(&resolve(), n).unwrap().is_none());
+        let legacy = claim(enrollment.issue_install(
+            &ctx, Some(record.id), true, true, n + 180, clock(),
+        ).expect("issue unscoped replacement token"), Some(record.id));
+        enrollment.redeem_install(legacy, clock()).expect("redeem unscoped replacement");
+        assert!(runtime.workspace_file_driver_authorization(&resolve(), clock())
+            .expect("unscoped generation must not inherit file driver").is_none());
 
-        let withdraw = scoped_claim(n);
+        let withdraw = scoped_claim();
         let (withdraw_id, _) = arcum_domain::parse_token(&withdraw.token).unwrap();
-        store.redeem_install(withdraw, n).unwrap();
-        assert!(runtime.workspace_file_driver_authorization(&resolve(), n).unwrap().is_some());
-        store.revoke_install(&ctx, withdraw_id).unwrap();
-        assert!(runtime.workspace_file_driver_authorization(&resolve(), n).unwrap().is_none());
+        enrollment.redeem_install(withdraw, clock()).expect("redeem separately revocable scope");
+        assert!(runtime.workspace_file_driver_authorization(&resolve(), clock())
+            .expect("current positive scope before revoke").is_some());
+        enrollment.revoke_install(&ctx, withdraw_id).expect("revoke current scoped token");
+        assert!(runtime.workspace_file_driver_authorization(&resolve(), clock())
+            .expect("revoked scoped token must become unavailable").is_none());
         println!("PASS exact administrator enrollment token opt-in, replay, scope, stale resource, rotation and revocation");
     }
     println!("PASS exact group-scoped Inventory and workspace; stale policy after unassign denied");
