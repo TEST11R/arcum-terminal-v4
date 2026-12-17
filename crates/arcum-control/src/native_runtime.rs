@@ -660,7 +660,7 @@ pub struct ScopedConsoleProvision {
 }
 #[cfg(target_os = "linux")]
 impl ScopedConsoleProvision {
-    fn mount(
+    pub(crate) fn mount(
         self,
         registry: &ShipRuntimeRegistry,
     ) -> io::Result<Arc<dyn crate::native_terminal::TerminalRuntime>> {

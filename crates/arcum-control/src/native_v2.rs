@@ -136,10 +136,27 @@ impl Client {
                 capacity.memory_bytes = Some(memory_budget.get());
                 let host = NativeHost::new(capacity, cpu);
                 let mut rt = LocalRuntime::with_native_host(&authority, &authority, host, limit);
-                if configure(&mut rt).is_err()
-                    || rt
-                        .client_for_pinned_deployment(&d.manifest, &d.evidence, &d.pin)
-                        .is_err()
+                if configure(&mut rt).is_err() {
+                    return;
+                }
+                // Verify exact resource readiness without dispatch. Admission
+                // and capture still recheck authority for every operation.
+                let Ok(client) = rt.client_for_pinned_deployment(&d.manifest, &d.evidence, &d.pin)
+                else {
+                    return;
+                };
+                if client
+                    .bind_resource(
+                        BindRequest {
+                            capability: &d.capability,
+                            operation: &d.operation,
+                        },
+                        ResourceScope {
+                            id: d.scope.clone(),
+                            generation: d.generation,
+                        },
+                    )
+                    .is_err()
                     || ready.send(()).is_err()
                 {
                     return;
@@ -645,6 +662,15 @@ pub(crate) mod tests {
             },
         )?;
         Ok((client, lease, op))
+    }
+
+    #[test]
+    fn startup_requires_exact_resource_authority() {
+        let no_grant = Arc::new(AtomicBool::new(false));
+        assert!(matches!(
+            setup(false, no_grant),
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied
+        ));
     }
 
     #[test]
