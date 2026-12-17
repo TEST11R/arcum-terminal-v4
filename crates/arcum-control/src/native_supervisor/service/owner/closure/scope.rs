@@ -9,9 +9,40 @@ use std::{
     fs::File,
     io::Read,
     os::fd::{AsFd, OwnedFd},
-    process::Child,
+    process::Child as SpawnedChild,
     time::{Duration, Instant},
 };
+
+/// A direct child owned across an exec of the same supervisor process.
+/// waitpid with an exact positive PID rejects foreign processes. No PID-only
+/// liveness check or inferred success on ECHILD.
+pub struct Child {
+    pid: rustix::process::Pid,
+    spawned: Option<SpawnedChild>,
+}
+
+impl Child {
+    pub(super) fn inherited(id: u32) -> io::Result<Self> {
+        let pid = rustix::process::Pid::from_raw(i32::try_from(id).map_err(|_| refused())?)
+            .ok_or_else(refused)?;
+        let mut child = Self { pid, spawned: None };
+        if child.try_wait()?.is_some() {
+            return Err(refused());
+        }
+        Ok(child)
+    }
+    pub fn id(&self) -> u32 {
+        self.pid.as_raw_pid() as u32
+    }
+    pub fn try_wait(&mut self) -> io::Result<Option<bool>> {
+        if let Some(child) = &mut self.spawned {
+            return Ok(child.try_wait()?.map(|status| status.success()));
+        }
+        use rustix::process::{waitpid, WaitOptions};
+        Ok(waitpid(Some(self.pid), WaitOptions::NOHANG)?
+            .map(|(pid, status)| pid == self.pid && status.exit_status() == Some(0)))
+    }
+}
 
 const CGROUP2_MAGIC: u64 = 0x6367_7270;
 const PROC_MAGIC: u64 = 0x9fa0;
@@ -28,7 +59,7 @@ pub(super) fn identified_read(dispatch: &ReadDispatch) -> bool {
     }
 }
 
-fn scope_name(dispatch: &ReadDispatch) -> String {
+pub(super) fn scope_name(dispatch: &ReadDispatch) -> String {
     format!("arcum-file-{}", dispatch.lease.nonce.simple())
 }
 
@@ -139,6 +170,27 @@ impl OwnedReadScope {
     /// from a Bridge request. On failure child custody is returned.
     pub fn bind(
         parent: OwnedFd,
+        child: SpawnedChild,
+        claim: &OwnerClaim,
+        pin: &RoutePin,
+    ) -> Result<Self, (DeliveryError, SpawnedChild)> {
+        let Some(pid) = rustix::process::Pid::from_raw(child.id() as i32) else {
+            return Err((DeliveryError::Unconfirmed, child));
+        };
+        Self::bind_child(
+            parent,
+            Child {
+                pid,
+                spawned: Some(child),
+            },
+            claim,
+            pin,
+        )
+        .map_err(|(e, c)| (e, c.spawned.expect("spawned child retained")))
+    }
+
+    pub(super) fn bind_child(
+        parent: OwnedFd,
         mut child: Child,
         claim: &OwnerClaim,
         pin: &RoutePin,
@@ -229,8 +281,8 @@ impl OwnedReadScope {
         {
             return Err(DeliveryError::Unconfirmed);
         }
-        wait_for_clean_exit(
-            &mut self.child,
+        wait_clean(
+            || self.child.try_wait(),
             MAX_WAIT.min(Duration::from_secs(dispatch.lease.expires_at - checked)),
         )?;
         // A clean exit is necessary but not sufficient: the kernel removes
@@ -253,14 +305,22 @@ impl OwnedReadScope {
     }
 }
 
-fn wait_for_clean_exit(child: &mut Child, limit: Duration) -> Result<(), DeliveryError> {
+#[cfg(test)]
+fn wait_for_clean_exit(child: &mut SpawnedChild, limit: Duration) -> Result<(), DeliveryError> {
+    wait_clean(|| child.try_wait().map(|s| s.map(|s| s.success())), limit)
+}
+
+fn wait_clean(
+    mut poll: impl FnMut() -> io::Result<Option<bool>>,
+    limit: Duration,
+) -> Result<(), DeliveryError> {
     let deadline = Instant::now() + limit;
     loop {
         if Instant::now() >= deadline {
             return Err(DeliveryError::Unconfirmed);
         }
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() && Instant::now() < deadline => return Ok(()),
+        match poll() {
+            Ok(Some(true)) if Instant::now() < deadline => return Ok(()),
             Ok(None) => std::thread::sleep(Duration::from_millis(5)),
             _ => return Err(DeliveryError::Unconfirmed),
         }

@@ -4,6 +4,20 @@ use arcum_domain::Panel;
 fn main() {
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
+    #[cfg(all(feature = "horizon-lab", target_os = "linux"))]
+    if command.as_deref() == Some(std::ffi::OsStr::new("file-scoped-observer")) {
+        let Some(config) = args.next() else { std::process::exit(2) };
+        let mut child = || args.next()?.into_string().ok()?.parse::<u32>().ok();
+        let (Some(first),Some(second)) = (child(),child()) else { std::process::exit(2) };
+        if args.next().is_some() { std::process::exit(2); }
+        if arcum_control::native_supervisor::service::owner::closure::launcher::serve(
+            std::path::Path::new(&config), [first,second],
+        ).is_err() {
+            eprintln!("scoped observation refused or uncertain");
+            std::process::exit(1);
+        }
+        return;
+    }
     if command.as_deref() == Some(std::ffi::OsStr::new("file-operation-approver")) {
         let config = args.next().expect("file-operation-approver requires protected CONFIG");
         assert!(args.next().is_none(), "file-operation-approver requires exactly one CONFIG");

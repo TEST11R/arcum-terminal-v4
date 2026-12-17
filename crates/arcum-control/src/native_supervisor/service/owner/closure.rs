@@ -5,6 +5,8 @@ use super::*;
 pub mod scope;
 #[cfg(target_os = "linux")]
 pub mod session;
+#[cfg(target_os = "linux")]
+pub mod launcher;
 use crate::native_delivery::LocalWorkerClosure;
 use arcum_domain::execution_authority::operation_digest;
 

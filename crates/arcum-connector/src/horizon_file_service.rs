@@ -299,7 +299,7 @@ fn bind_control(path: &Path) -> io::Result<(UnixListener, SocketGuard)> {
 
 mod scoped;
 mod executor;
-pub use executor::serve_scoped_read;
+pub use executor::{serve_gated_read, serve_scoped_read};
 #[derive(Clone)]
 enum Executor {
     Local(Arc<SigningKey>),

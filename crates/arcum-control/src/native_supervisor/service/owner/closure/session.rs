@@ -65,7 +65,8 @@ impl ReadChannels {
     }
 }
 
-use std::{os::fd::OwnedFd, process::Child};
+use scope::Child;
+use std::os::fd::OwnedFd;
 
 pub struct ScopedObserver<'a> {
     pub carrier_uid: u32,
@@ -167,7 +168,7 @@ impl ScopedObserver<'_> {
             });
         }
         let mut held =
-            OwnedReadScope::bind(parent, child, &claim, pin).map_err(|(error, child)| {
+            OwnedReadScope::bind_child(parent, child, &claim, pin).map_err(|(error, child)| {
                 ObservationFailure {
                     error,
                     child: Some(child),
