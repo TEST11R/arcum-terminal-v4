@@ -72,13 +72,47 @@ pub async fn serve_once<L, S>(
     device: FileDevice,
     nonce: Uuid,
     expires: u64,
-    mut loader: L,
-    mut signer: S,
+    loader: L,
+    signer: S,
 ) -> Result<Receipt, HorizonFileError>
 where
     L: AuthorityLoader + Send + 'static,
     S: DeviceSigner + Send + 'static,
 {
+    serve_with(session, device, nonce, expires, loader, signer, local).await
+}
+
+type Execute<L,S> = fn(FileDevice, Vec<u8>, L, S) -> Result<(Receipt, Vec<u8>), HorizonFileError>;
+
+pub(crate) fn local<L: AuthorityLoader, S: DeviceSigner>(
+    device: FileDevice, request: Vec<u8>, mut loader: L, mut signer: S,
+) -> Result<(Receipt, Vec<u8>), HorizonFileError> {
+    let request_len = request.len();
+    let d = Device {
+        ship: device.ship,
+        resource: device.resource,
+        connector: device.connector,
+        generation: device.generation,
+        host_identity: device.host_identity,
+        public_key: device.public_key,
+        journal: &device.journal,
+        file_root: device.file_root.as_deref(),
+        write_root: device.write_root.as_deref(),
+    };
+    let mut wire = Cursor::new(request);
+    let receipt = read_worker::serve_one(&mut wire, &d, &mut loader, &mut signer)
+        .map_err(HorizonFileError::Worker)?;
+    let bytes = wire.into_inner();
+    if bytes.len() < request_len || bytes.len() - request_len > MAX_APPLICATION_BYTES {
+        return Err(HorizonFileError::Denied);
+    }
+    Ok((receipt, bytes[request_len..].to_vec()))
+}
+
+async fn serve_with<L: Send + 'static, S: Send + 'static>(
+    session: &mut ApplicationServerSession, device: FileDevice,
+    nonce: Uuid, expires: u64, loader: L, signer: S, execute: Execute<L,S>,
+) -> Result<Receipt, HorizonFileError> {
     let start = unix_time()?;
     let lifetime = expires
         .checked_sub(start)
@@ -120,26 +154,7 @@ where
     let checked = unix_time()?;
     validate_request(&request, nonce, expires, start, checked)?;
     let (receipt, response) = tokio::task::spawn_blocking(move || {
-        let request_len = request.len();
-        let d = Device {
-            ship: device.ship,
-            resource: device.resource,
-            connector: device.connector,
-            generation: device.generation,
-            host_identity: device.host_identity,
-            public_key: device.public_key,
-            journal: &device.journal,
-            file_root: device.file_root.as_deref(),
-            write_root: device.write_root.as_deref(),
-        };
-        let mut wire = Cursor::new(request);
-        let receipt = read_worker::serve_one(&mut wire, &d, &mut loader, &mut signer)
-            .map_err(HorizonFileError::Worker)?;
-        let bytes = wire.into_inner();
-        if bytes.len() < request_len || bytes.len() - request_len > MAX_APPLICATION_BYTES {
-            return Err(HorizonFileError::Denied);
-        }
-        Ok((receipt, bytes[request_len..].to_vec()))
+        execute(device, request, loader, signer)
     })
     .await
     .map_err(|_| HorizonFileError::Transport)??;
@@ -206,13 +221,26 @@ enum SessionEnd {
 pub async fn serve_until_stopped<P, L, S>(
     server: &ApplicationServer<P>,
     device: FileDevice,
-    mut grants: tokio::sync::mpsc::Receiver<GrantedFileWork<L, S>>,
-    mut stop: tokio::sync::watch::Receiver<bool>,
+    grants: tokio::sync::mpsc::Receiver<GrantedFileWork<L, S>>,
+    stop: tokio::sync::watch::Receiver<bool>,
 ) -> Result<u64, HorizonFileError>
 where
     P: KeyProvider + Send + Sync + 'static,
     L: AuthorityLoader + Send + 'static,
     S: DeviceSigner + Send + 'static,
+{
+    serve_configured(server, device, grants, stop, local).await
+}
+
+pub(crate) async fn serve_configured<P, L, S>(
+    server: &ApplicationServer<P>, device: FileDevice,
+    mut grants: tokio::sync::mpsc::Receiver<GrantedFileWork<L, S>>,
+    mut stop: tokio::sync::watch::Receiver<bool>, execute: Execute<L,S>,
+) -> Result<u64, HorizonFileError>
+where
+    P: KeyProvider + Send + Sync + 'static,
+    L: Send + 'static,
+    S: Send + 'static,
 {
     if device.ship.is_nil()
         || device.resource.is_nil()
@@ -244,7 +272,7 @@ where
             accepted = server.accept() => accepted.map_err(|_| HorizonFileError::Transport)?,
         };
         let result = serve_granted_session(
-            &mut session, &device, &mut grants, &mut stop, &mut completed,
+            &mut session, &device, &mut grants, &mut stop, &mut completed, execute,
         ).await;
         // Close only after the current serve_once future has returned. The
         // receiver is dropped on any failure, so queued work is not replayed.
@@ -261,11 +289,11 @@ async fn serve_granted_session<L, S>(
     device: &FileDevice,
     grants: &mut tokio::sync::mpsc::Receiver<GrantedFileWork<L, S>>,
     stop: &mut tokio::sync::watch::Receiver<bool>,
-    completed: &mut u64,
+    completed: &mut u64, execute: Execute<L,S>,
 ) -> Result<SessionEnd, HorizonFileError>
 where
-    L: AuthorityLoader + Send + 'static,
-    S: DeviceSigner + Send + 'static,
+    L: Send + 'static,
+    S: Send + 'static,
 {
     for _ in 0..MAX_FILE_SESSION_OPERATIONS {
         if *stop.borrow() || stop.has_changed().is_err() {
@@ -289,8 +317,8 @@ where
         if work.outcome.is_closed() {
             return Err(HorizonFileError::Denied);
         }
-        let result = serve_once(
-            session, device.clone(), work.nonce, work.expires, work.loader, work.signer,
+        let result = serve_with(
+            session, device.clone(), work.nonce, work.expires, work.loader, work.signer, execute,
         ).await;
         let success = result.is_ok();
         // A lost result receiver is uncertain to the authority owner; never
@@ -304,7 +332,7 @@ where
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use arcum_domain::{
         execution_authority::{Actor, Binding, Capability, Lease},
@@ -312,7 +340,7 @@ mod tests {
         typed_read::{ReadDispatch, ReadRequest},
     };
 
-    fn request(nonce: Uuid, expires: u64) -> Vec<u8> {
+    pub(crate) fn request(nonce: Uuid, expires: u64) -> Vec<u8> {
         let id = Uuid::new_v4;
         let operation = ReadRequest::DirectoryList {
             path: None,

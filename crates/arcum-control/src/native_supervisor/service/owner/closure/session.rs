@@ -23,10 +23,10 @@ fn exact_request(request: &SignedDispatch, claim: &OwnerClaim) -> bool {
         && request.dispatch_signature == claim.dispatch_signature
 }
 
-/// Both streams are preconnected by the isolated deployment. The persistent
+/// Both channels are supplied by the isolated deployment. The persistent
 /// carrier sends the original read_wire request only after its exact grant.
 /// The dedicated child serves one read_worker::serve_unix exchange.
-pub struct ReadChannels {
+struct ReadChannels {
     pub carrier: UnixStream,
     pub executor: UnixStream,
 }
@@ -105,7 +105,10 @@ impl ScopedObserver<'_> {
         stream: UnixStream,
         fresh: FreshFileObservation,
         parent: OwnedFd,
-        acquire: impl FnOnce(&OwnerClaim) -> Result<(Child, ReadChannels), DeliveryError>,
+        acquire: impl FnOnce(&OwnerClaim) -> Result<(Child, UnixStream), DeliveryError>,
+        // Accept exactly one connection on the existing protected listener
+        // within the supplied deadline, after destination scheduling.
+        accept_carrier: impl FnOnce(Instant) -> Result<UnixStream, DeliveryError>,
     ) -> Result<(), ObservationFailure> {
         let peer =
             rustix::net::sockopt::socket_peercred(&stream).map_err(|_| DeliveryError::Transport)?;
@@ -154,10 +157,9 @@ impl ScopedObserver<'_> {
             return Err(DeliveryError::Signer.into());
         }
         claim.verify(pin, AuthorityKind::Files, checked)?;
-        let (child, channels) = acquire(&claim)?;
+        let (child, executor) = acquire(&claim)?;
         if child.id() == fresh.worker_pid.get()
-            || pinned(&channels.executor, self.executor_uid, child.id()).is_err()
-            || pinned(&channels.carrier, self.carrier_uid, fresh.worker_pid.get()).is_err()
+            || pinned(&executor, self.executor_uid, child.id()).is_err()
         {
             return Err(ObservationFailure {
                 error: DeliveryError::Signer,
@@ -177,6 +179,14 @@ impl ScopedObserver<'_> {
                 return Err(DeliveryError::Signer);
             }
             wire.send(&OwnerReply::Accepted)?;
+            let deadline = Instant::now()
+                + MAX_IO.min(Duration::from_secs(dispatch.lease.expires_at - checked));
+            let carrier = accept_carrier(deadline)?;
+            if Instant::now() >= deadline {
+                return Err(DeliveryError::Clock);
+            }
+            pinned(&carrier, self.carrier_uid, fresh.worker_pid.get())?;
+            let channels = ReadChannels { carrier, executor };
             let observed = channels.relay(&claim, &pin.observation_key)?;
             let OwnerRequest::Closed {
                 dispatch: returned,

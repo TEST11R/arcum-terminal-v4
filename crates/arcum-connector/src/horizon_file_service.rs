@@ -14,7 +14,7 @@ use arcum_domain::{
 };
 use ed25519_dalek::SigningKey;
 use mh_sdk::worker::workflow::application::configured_application_server;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read},
@@ -91,6 +91,7 @@ struct Config {
     grant_socket: PathBuf,
     authority_uid: u32,
     authority_pid: u32,
+    scoped_observer: Option<Peer>,
     attestor: Peer,
     attestor_key: [u8; 32],
 }
@@ -296,10 +297,19 @@ fn bind_control(path: &Path) -> io::Result<(UnixListener, SocketGuard)> {
     Ok((listener, guard))
 }
 
+mod scoped;
+mod executor;
+pub use executor::serve_scoped_read;
+#[derive(Clone)]
+enum Executor {
+    Local(Arc<SigningKey>),
+    Scoped(Peer),
+}
+
 async fn grants(
     listener: UnixListener, owner: Peer, config: &Config, enrolled: &Enrollment,
-    device: &FileDevice, key: Arc<SigningKey>,
-    queue: mpsc::Sender<GrantedFileWork<Loader, Key>>,
+    device: &FileDevice, executor: Executor,
+    queue: mpsc::Sender<GrantedFileWork<Loader, Executor>>,
     mut stopped: watch::Receiver<bool>,
 ) -> io::Result<Option<UnixStream>> {
     loop {
@@ -336,6 +346,7 @@ async fn grants(
                 if *stopped.borrow() || stopped.has_changed().is_err()
                     || enrollment(&config.enrollment_directory)? != *enrolled
                     || nonce.is_nil() || !grant_expiry_valid(enrolled.expires_at, checked, expires)
+                    || config.scoped_observer.is_some() && (exact.is_none() || capability != Capability::FilesRead)
                     || exact.as_ref().is_some_and(|binding| !binding.valid_at(checked))
                     || !capability_allowed(enrolled, capability, device)
                 {
@@ -349,7 +360,7 @@ async fn grants(
                     handle: tokio::runtime::Handle::current(),
                 };
                 let result = enqueue(&mut stream, &queue, GrantedFileWork {
-                    nonce, expires, loader, signer: Key(key.clone()), outcome,
+                    nonce, expires, loader, signer: executor.clone(), outcome,
                 }, result, exact.as_ref()).await?;
                 // Never infer success or retry if the result is lost. The
                 // existing carrier finishes an admitted operation on shutdown.
@@ -398,10 +409,17 @@ pub async fn serve(path: &Path) -> io::Result<()> {
                 .iter().any(|protected| overlaps(root, protected))
         { return Err(refused()); }
     }
-    let raw: [u8; 32] = private_bytes(&config.enrollment_directory.join("device.key"), 32)?
-        .try_into().map_err(|_| refused())?;
-    let key = Arc::new(SigningKey::from_bytes(&raw));
-    if key.verifying_key().to_bytes() != enrolled.receipt.public_key { return Err(refused()); }
+    let executor = if let Some(peer) = &config.scoped_observer {
+        scoped::validate(peer, &config, &owner)?;
+        if !enrolled.receipt.ceiling.read_only { return Err(refused()); }
+        Executor::Scoped(peer.clone())
+    } else {
+        let raw: [u8; 32] = private_bytes(&config.enrollment_directory.join("device.key"), 32)?
+            .try_into().map_err(|_| refused())?;
+        let key = Arc::new(SigningKey::from_bytes(&raw));
+        if key.verifying_key().to_bytes() != enrolled.receipt.public_key { return Err(refused()); }
+        Executor::Local(key)
+    };
     let device = FileDevice {
         ship: enrolled.ship, resource: enrolled.resource, connector: enrolled.receipt.connector,
         generation: enrolled.receipt.generation, host_identity: config.host_identity,
@@ -418,8 +436,8 @@ pub async fn serve(path: &Path) -> io::Result<()> {
     ).map_err(|_| refused())?;
     let (tx, rx) = horizon_file::grant_queue();
     let (stop, stopped) = watch::channel(false);
-    let carrier = horizon_file::serve_until_stopped(&server, device.clone(), rx, stopped.clone());
-    let owner_loop = grants(control, owner, &config, &enrolled, &device, key, tx, stopped);
+    let carrier = horizon_file::serve_configured(&server, device.clone(), rx, stopped.clone(), scoped::execute);
+    let owner_loop = grants(control, owner, &config, &enrolled, &device, executor, tx, stopped);
     drain_owner_and_carrier(carrier, owner_loop, stop).await
 }
 

@@ -30,6 +30,18 @@ fn main() -> ExitCode {
 fn run() -> Result<(), String> {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
+        #[cfg(all(feature = "horizon-lab", target_os = "linux"))]
+        Some("horizon-scoped-read") => {
+            let config = args.next().ok_or("horizon-scoped-read requires protected CONFIG")?;
+            if args.next().is_some() {
+                return Err("horizon-scoped-read requires exactly one CONFIG".into());
+            }
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all().build().map_err(|_| "destination runtime unavailable")?
+                .block_on(arcum_connector::horizon_file_service::serve_scoped_read(
+                    std::path::Path::new(&config),
+                )).map_err(|_| "scoped read refused or uncertain".into())
+        }
         Some("horizon-files") => {
             let config = args.next().ok_or("horizon-files requires protected CONFIG")?;
             if args.next().is_some() {
