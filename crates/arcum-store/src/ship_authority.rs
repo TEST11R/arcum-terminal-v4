@@ -784,6 +784,7 @@ mod tests {
 pub mod organization;
 
 pub mod operating_policy;
+pub mod v2_application_link;
 
 pub mod enrollment;
 

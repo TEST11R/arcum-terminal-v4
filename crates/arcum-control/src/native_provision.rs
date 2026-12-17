@@ -92,6 +92,8 @@ struct Config {
     #[cfg(feature = "mini-horizon-v2-client")]
     #[serde(default)]
     file_backend: Backend,
+    #[cfg(feature = "mini-horizon-v2-client")]
+    v2_installed: Option<crate::native_v2_installed::Config>,
     files: Vec<FileRoute>,
     console: Vec<ConsoleRoute>,
 }
@@ -196,17 +198,39 @@ fn provision(config: Config, ship: Uuid, registry: ShipRuntimeRegistry)
     Ok((files, console))
 }
 
-/// The stock launcher does not carry a trusted V2 deployment factory.
-/// Refuse an explicit V2 selection before opening Auth, SSDB or a listener.
+/// The ordinary launcher selects only the explicitly configured backend.
+/// V2 uses the protected installed app, release, and resource pins. There
+/// is no fallback if any configuration or installed authority check fails.
 pub async fn serve(bridge: &Path, runtime: &Path) -> io::Result<()> {
     let config: Config = native_runtime::read_private(runtime, 1_048_576)?;
     #[cfg(feature = "mini-horizon-v2-client")]
-    config.require_backend(Backend::Compatibility).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "Mini Horizon V2 selected without a verified deployment factory",
-        )
-    })?;
+    let config = {
+        let mut config = config;
+        let installed = config.v2_installed.take();
+        if config.file_backend == Backend::NativeV2 {
+            let installed = installed.ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Mini Horizon V2 selected without protected installed deployment configuration",
+                )
+            })?;
+            let [route] = config.files.as_slice() else { return Err(invalid()); };
+            if route.pin.resource.id != installed.grant.device
+                || route.pin.connector != installed.grant.connector
+                || route.pin.generation != installed.grant.connector_generation.get()
+            {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            let oauth_client = installed.app.oauth_client.clone();
+            return serve_configured_v2(bridge, config, oauth_client, move |ship, registry| {
+                installed.start(ship, registry)
+            }).await;
+        }
+        if installed.is_some() {
+            return Err(invalid());
+        }
+        config
+    };
     native_runtime::serve_native_with_horizon_and_scoped_console(bridge, move |ship, registry| {
         provision(config, ship, registry)
     }).await
@@ -216,17 +240,29 @@ pub async fn serve(bridge: &Path, runtime: &Path) -> io::Result<()> {
 /// arcum-operations. The existing ANP route is transport only. Selection
 /// needs both explicit configuration and a verified V2 client factory.
 #[cfg(feature = "mini-horizon-v2-client")]
-pub async fn serve_with_v2<F>(bridge: &Path, runtime: &Path, factory: F) -> io::Result<()>
+pub async fn serve_with_v2<F>(bridge: &Path, runtime: &Path, oauth_client: String, factory: F) -> io::Result<()>
 where
     F: FnOnce(Uuid, &ShipRuntimeRegistry) -> io::Result<crate::native_v2::InstalledClient>
         + Send + 'static,
 {
     let config: Config = native_runtime::read_private(runtime, 1_048_576)?;
     config.require_backend(Backend::NativeV2)?;
+    if config.v2_installed.is_some() {
+        return Err(invalid());
+    }
+    serve_configured_v2(bridge, config, oauth_client, factory).await
+}
+
+#[cfg(feature = "mini-horizon-v2-client")]
+async fn serve_configured_v2<F>(bridge: &Path, config: Config, oauth_client: String, factory: F) -> io::Result<()>
+where
+    F: FnOnce(Uuid, &ShipRuntimeRegistry) -> io::Result<crate::native_v2::InstalledClient>
+        + Send + 'static,
+{
     if config.files.len() != 1 || config.console.len() > MAX_PINNED_ROUTES {
         return Err(invalid());
     }
-    native_runtime::serve_native_with_v2_auth_runtimes(bridge, move |ship, registry| {
+    native_runtime::serve_native_with_v2_auth_runtimes(bridge, oauth_client, move |ship, registry| {
         let [route] = config.files.as_slice() else { return Err(invalid()); };
         let client = factory(ship, &registry)?.into_client();
         if !client.matches_route(ship, route.pin.resource.id, route.pin.connector, route.pin.generation) {

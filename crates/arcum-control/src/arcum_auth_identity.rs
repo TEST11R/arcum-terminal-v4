@@ -40,6 +40,11 @@ impl Config {
     pub(crate) fn has_oauth_client(&self) -> bool {
         self.oauth_client.as_deref().is_some_and(|id| label(id, 128))
     }
+
+    #[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client"))]
+    pub(crate) fn matches_oauth_client(&self, expected: &str) -> bool {
+        self.has_oauth_client() && self.oauth_client.as_deref() == Some(expected)
+    }
 }
 
 #[derive(Deserialize)]

@@ -350,6 +350,8 @@ mod native_observation;
 pub mod native_files;
 #[cfg(feature = "mini-horizon-v2-client")]
 pub mod native_v2;
+#[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client"))]
+mod native_v2_installed;
 pub mod native_terminal;
 #[cfg(target_os = "linux")]
 pub mod native_terminal_unix;
