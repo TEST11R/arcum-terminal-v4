@@ -91,6 +91,8 @@ impl Lineage {
 
 pub(super) use verified::Retained;
 
+mod companion_codec;
+
 fn absent() -> DeliveryError {
     DeliveryError::Unconfirmed
 }
@@ -244,7 +246,35 @@ mod verified {
         closure: ClosureEvidence,
     }
 
+    /// Constructible only inside the verified custody module. Decoded
+    /// archive bytes cannot be promoted to this prospective writer input.
+    pub(in super::super) struct PreparedCompanion(Vec<u8>);
+
+    impl PreparedCompanion {
+        pub(in super::super) fn as_body(&self) -> &[u8] {
+            &self.0
+        }
+    }
+
     impl Retained {
+        /// Prepare private companion metadata only; never call a writer here.
+        pub(in super::super) fn prepare_companion(
+            &self,
+            pin: &Pins,
+            expected: &Expected<'_>,
+        ) -> Result<PreparedCompanion, DeliveryError> {
+            if !self.verify_metadata(pin, expected) {
+                return Err(absent());
+            }
+            companion_codec::prepare(
+                &self.lineage,
+                expected,
+                self.closure.observed_at,
+                &self.closure.signature,
+            )
+            .map(PreparedCompanion)
+        }
+
         /// Detached metadata signature verification. This cannot prove that file
         /// bytes were retained or establish current authority, and the original
         /// check time must come from independently protected evidence.
@@ -359,7 +389,7 @@ mod tests {
     }
 
     // No keys or signatures are generated, even for the negative test vector.
-    fn pair() -> (ReadDispatch, ReadDispatch, Pins) {
+    pub(super) fn pair() -> (ReadDispatch, ReadDispatch, Pins) {
         let stat = ReadRequest::FileStat {
             path: FIXTURE.into(),
         };
@@ -419,7 +449,10 @@ mod tests {
         (make(0, stat), make(1, read), pins)
     }
 
-    fn expected<'a>(stat: &'a ReadDispatch, read: &'a ReadDispatch) -> [Expected<'a>; 2] {
+    pub(super) fn expected<'a>(
+        stat: &'a ReadDispatch,
+        read: &'a ReadDispatch,
+    ) -> [Expected<'a>; 2] {
         [
             Expected {
                 dispatch: stat,
