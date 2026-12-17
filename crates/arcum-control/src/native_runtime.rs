@@ -552,6 +552,8 @@ type RuntimeProvisioner =
 enum RuntimeStartup {
     Attached(MountedRuntimes),
     Provision(RuntimeProvisioner),
+    #[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client"))]
+    ProvisionV2(RuntimeProvisioner),
 }
 
 fn external_runtime_auth_required() -> io::Error {
@@ -569,6 +571,11 @@ impl RuntimeStartup {
     ) -> io::Result<MountedRuntimes> {
         let mounted = match self {
             Self::Attached(mounted) => mounted,
+            #[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client"))]
+            Self::ProvisionV2(provision) => {
+                let (ship, registry) = external.ok_or_else(external_runtime_auth_required)?;
+                provision(ship, registry.clone())?
+            }
             Self::Provision(provision) => {
                 let (ship, registry) = external.ok_or_else(external_runtime_auth_required)?;
                 provision(ship, registry.clone())?
@@ -618,6 +625,14 @@ where
         + 'static,
 {
     serve_native_inner(path, RuntimeStartup::Provision(Box::new(provision))).await
+}
+
+#[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client"))]
+pub(crate) async fn serve_native_with_v2_auth_runtimes<F>(path: &Path, provision: F) -> io::Result<()>
+where
+    F: FnOnce(Uuid, ShipRuntimeRegistry) -> io::Result<MountedRuntimes> + Send + 'static,
+{
+    serve_native_inner(path, RuntimeStartup::ProvisionV2(Box::new(provision))).await
 }
 
 /// Mount the explicitly provisioned Horizon file routes for the same Ship
@@ -699,6 +714,17 @@ async fn serve_native_inner(path: &Path, runtime_startup: RuntimeStartup) -> io:
             return Err(external_runtime_auth_required());
         }
         RuntimeStartup::Provision(_) => {}
+        #[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client"))]
+        RuntimeStartup::ProvisionV2(_) => {
+            if cfg.sessions.is_some()
+                || !cfg.arcum_auth.as_ref().is_some_and(|auth| auth.has_oauth_client())
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "V2 startup requires an exact external OAuth client association",
+                ));
+            }
+        }
     }
     if !valid_origin(&cfg.https_origin)
         || !cfg.bind.ip().is_loopback()

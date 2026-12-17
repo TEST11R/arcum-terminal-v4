@@ -30,9 +30,16 @@ pub(crate) struct Config {
     ship: Uuid,
     audience: String,
     scope: String,
+    oauth_client: Option<String>,
     credential_file: PathBuf,
     ca_certificate_file: Option<PathBuf>,
     accounts: Vec<Binding>,
+}
+
+impl Config {
+    pub(crate) fn has_oauth_client(&self) -> bool {
+        self.oauth_client.as_deref().is_some_and(|id| label(id, 128))
+    }
 }
 
 #[derive(Deserialize)]
@@ -57,6 +64,10 @@ struct TrustAnchor {
 #[derive(Deserialize)]
 struct Introspection {
     active: bool,
+    client_id: Option<String>,
+    invocation: Option<bool>,
+    iat: Option<u64>,
+    jti: Option<String>,
     credential_kind: Option<String>,
     sender_constrained: Option<bool>,
     principal_class: Option<String>,
@@ -69,6 +80,7 @@ struct Introspection {
 }
 
 struct AccountPolicy {
+    oauth_client: Option<String>,
     tenant: String,
     audience: String,
     scope: String,
@@ -93,6 +105,17 @@ impl AccountPolicy {
             return None;
         }
         let expires = v.exp.filter(|expires| *expires > checked_at)?;
+        if let Some(expected) = &self.oauth_client {
+            // This is a browser account-to-OAuth-client check. It is not a
+            // V2 deployment enrollment or an operation grant.
+            if v.client_id.as_ref() != Some(expected)
+                || v.invocation != Some(false)
+                || !v.iat.is_some_and(|at| at > 0 && at <= checked_at && at < expires)
+                || !v.jti.as_deref().is_some_and(|id| label(id, 128))
+            {
+                return None;
+            }
+        }
         let account = *self.accounts.get(v.principal_id.as_deref()?)?;
         VerifiedAccount::from_authenticated_account(account, expires)
             .map(|account| account.with_session_pin(pin))
@@ -175,6 +198,7 @@ impl ArcumAuth {
             || !label(&config.scope, 128)
             || !label(&config.audience, 2048)
             || https_url(&config.audience).is_none()
+            || (config.oauth_client.is_some() && !config.has_oauth_client())
             || config.accounts.is_empty()
             || config.accounts.len() > 1024
         {
@@ -217,6 +241,7 @@ impl ArcumAuth {
             authorization,
             service_pin: pin(&credential.access_token),
             policy: AccountPolicy {
+                oauth_client: config.oauth_client,
                 tenant: config.tenant,
                 audience: config.audience,
                 scope: config.scope,
@@ -348,6 +373,7 @@ mod tests {
 
     fn policy(account: Uuid) -> AccountPolicy {
         AccountPolicy {
+            oauth_client: None,
             tenant: "tenant-a".into(),
             audience: AUDIENCE.into(),
             scope: "delegate".into(),
@@ -392,6 +418,32 @@ mod tests {
         ] {
             let mut reply = active(101);
             reply[field] = wrong;
+            assert!(verify(reply).is_none(), "{field}");
+        }
+    }
+
+    #[test]
+    fn native_v2_account_requires_the_exact_registered_oauth_client() {
+        let user = Uuid::new_v4();
+        let mut p = policy(user);
+        p.oauth_client = Some("review-client".into());
+        let verify = |reply| p.account(serde_json::from_value(reply).unwrap(), [1; 32], 100);
+        assert!(verify(active(101)).is_none());
+        let mut valid = active(101);
+        valid["client_id"] = json!("review-client");
+        valid["invocation"] = json!(false);
+        valid["iat"] = json!(99);
+        valid["jti"] = json!("issued-token-id");
+        assert_eq!(verify(valid.clone()).unwrap().user(), user);
+        for (field, denied) in [
+            ("client_id", json!("other-client")),
+            ("invocation", json!(true)),
+            ("iat", json!(101)),
+            ("jti", Value::Null),
+            ("active", json!(false)),
+        ] {
+            let mut reply = valid.clone();
+            reply[field] = denied;
             assert!(verify(reply).is_none(), "{field}");
         }
     }

@@ -226,7 +226,7 @@ where
     if config.files.len() != 1 || config.console.len() > MAX_PINNED_ROUTES {
         return Err(invalid());
     }
-    native_runtime::serve_native_with_arcum_auth_runtimes(bridge, move |ship, registry| {
+    native_runtime::serve_native_with_v2_auth_runtimes(bridge, move |ship, registry| {
         let [route] = config.files.as_slice() else { return Err(invalid()); };
         let client = factory(ship, &registry)?;
         if !client.matches_route(ship, route.pin.resource.id, route.pin.connector, route.pin.generation) {
