@@ -20,6 +20,9 @@ use std::{
 };
 use uuid::Uuid;
 
+#[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client"))]
+pub(crate) mod v2_oauth_proof;
+
 const MAX_REPLY_BYTES: usize = 8192;
 
 #[derive(Deserialize)]
@@ -132,6 +135,8 @@ pub(crate) struct ArcumAuth {
     endpoint: reqwest::Url,
     authorization: HeaderValue,
     service_pin: [u8; 32],
+    #[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client"))]
+    ship: Uuid,
     policy: AccountPolicy,
     slots: tokio::sync::Semaphore,
     pub(crate) browser_origin: String,
@@ -245,6 +250,8 @@ impl ArcumAuth {
             endpoint,
             authorization,
             service_pin: pin(&credential.access_token),
+            #[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client"))]
+            ship,
             policy: AccountPolicy {
                 oauth_client: config.oauth_client,
                 tenant: config.tenant,
@@ -269,6 +276,17 @@ impl ArcumAuth {
             .slots
             .try_acquire()
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let metadata = self.introspect(token).await?;
+        self.policy
+            .account(
+                metadata,
+                candidate,
+                now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?,
+            )
+            .ok_or(StatusCode::UNAUTHORIZED)
+    }
+
+    async fn introspect(&self, token: &str) -> Result<Introspection, StatusCode> {
         let unavailable = |_| StatusCode::SERVICE_UNAVAILABLE;
         let mut reply = self
             .client
@@ -292,15 +310,7 @@ impl ArcumAuth {
             }
             body.extend_from_slice(&chunk);
         }
-        let metadata =
-            serde_json::from_slice(&body).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        self.policy
-            .account(
-                metadata,
-                candidate,
-                now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?,
-            )
-            .ok_or(StatusCode::UNAUTHORIZED)
+        serde_json::from_slice(&body).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
     }
 }
 
@@ -476,6 +486,8 @@ mod tests {
                 .unwrap(),
             authorization: HeaderValue::from_str(&format!("Bearer {service}")).unwrap(),
             service_pin: pin(&service),
+            #[cfg(all(target_os = "linux", feature = "horizon-lab", feature = "mini-horizon-v2-client"))]
+            ship: Uuid::new_v4(),
             policy: policy(Uuid::new_v4()),
             slots: tokio::sync::Semaphore::new(1),
             browser_origin: AUDIENCE.into(),

@@ -76,5 +76,6 @@ mod tests {
 pub mod route_registry;
 
 pub mod ship_authority;
+pub mod v2_release_evidence;
 
 pub mod commercial;
