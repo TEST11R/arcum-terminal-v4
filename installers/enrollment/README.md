@@ -1,16 +1,19 @@
-# Arcum V4 Server enrollment v3
+# Terminal V4 enrollment: developer notes
 
-Only supported native enrollment workflow: sign in to Bridge as Master, choose Enroll server, select New server or an existing server to renew, set read/write scope and expiration, then copy the generated installer command. The token is one-time and grants access only until its selected timestamp. Existing enrolled generations without timestamps remain intact until renewal. No manual registration, public key approval or resource wiring. The device generates and protects its own key.
+Server users only need [the single Terminal V4 enrollment script](https://github.com/TEST11R/arc-installers/tree/main/arcum-terminal-v4).
+The Bridge presents a checksum-pinned command and a separate one-time token.
+The token belongs at the installer prompt, not in the command.
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/TEST11R/arc-installers/main/arcum-terminal-v4/enrollment-v3/pull.sh | sh -s -- https://YOUR-BRIDGE:PORT TOKEN
-```
+The Terminal review wrapper remains a source fixture for the embedded helper
+in the public shell. The current public script pins immutable v3 binary parts,
+verifies the compressed release digest and Ed25519 signature, and embeds the
+reviewed helper with its managed-enrollment diagnostic updated to name enroll.sh. It forwards the native claim result and exit status
+without guessing from local inventory or state. Managed enrollment enables
+only signed observations after the native claim succeeds. Terminal Operations,
+Mini Horizon V2, SDK staging, and runtime deployment are developer tasks,
+covered separately in [the installer development guide](../README.md).
 
-Run as root on Linux x86_64 with systemd, curl, OpenSSL, xz and coreutils. The root wrapper creates the dedicated non-root user, runs the verified installer under that user, and enables a signed observation timer. Existing standard state is preserved on update. The native client receives the token via stdin; avoid shell history and protect the generated command. Verify installer commit and release key independently. Direct CLI `run.sh enroll --server` reads the token from stdin; token arguments are refused. Token redemption is native; the shell script is not a security boundary. No remote execution daemon is installed. Public commit f343b9c04926a1edb9a9825f9188199c8375d738; SHA256 96b9146976e94a398b247bfe320e50d0dae04cb51c10fee8846a3e49e0a7d120.
-
-### Enrollment lifecycle
-The same active token reconciles the native signed claim and reports "This system is already enrolled in this Ship." The same resource and generation remain. A new valid token targeting the existing Server rotates the generation atomically; its predecessor cannot reclaim authority. Invalid, expired, wrong-resource and superseded tokens fail without replacing the committed authority. The installer reuses the exact verified release binary when possible and retains the existing active observation timer. The shell wrapper supports the existing signed v3 binary. No additional execution components are activated by this patch.
-
-Server components development: the next backend revision explicitly revokes a linked predecessor token in the generation-replacement transaction. Older unlinked claims remain fenced by their retired generation. The public signed package has not changed in this batch; the file and terminal transport/runtime are not installed or activated by this candidate.
-
-The enrollment shell forwards the native claim result and exit status. It does not infer idempotence or revocation from local status text; a native client that omits those details will not have them invented by the wrapper.
+Publish the additive script first, then use its exact checksum in the Bridge.
+The prior immutable payload stays available. A revised public enrollment
+script and its Bridge checksum must be staged together before directing users
+to it: a checksum mismatch must refuse rather than run unverified code.

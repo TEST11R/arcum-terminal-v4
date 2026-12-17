@@ -201,7 +201,11 @@ el('enroll-form').addEventListener('submit',async e=>{
   if(seq!==enrollmentEpoch)return;
   generatedTokenId=tokenId;
   el('enroll-revoke-id').value=tokenId;
-  generatedToken=token;generatedCommand='( f=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/TEST11R/arc-installers/main/arcum-terminal-v4/enrollment-v3/pull.sh -o "$f" && sh "$f" '+location.origin+'; rc=$?; rm -f "$f"; exit $rc )';
+  generatedToken=token;
+  const installerURL='https://raw.githubusercontent.com/TEST11R/arc-installers/main/arcum-terminal-v4/enroll.sh';
+  const installerSHA='fad92bdbebf02a242a1fe6f59da29b6126dd53b271d8ff151d3f8e3fbf7693ac';
+  const installerOrigin="'"+location.origin.replace(/'/g,"'\\''")+"'";
+  generatedCommand=`( f=$(mktemp) && curl --disable --proto '=https' -fsSL '${installerURL}' -o "$f" && { printf '%s  %s\\n' '${installerSHA}' "$f" | sha256sum -c --status; } && sh "$f" ${installerOrigin}; rc=$?; rm -f -- "$f"; exit "$rc" )`;
   el('enroll-command').textContent=generatedCommand;el('enroll-command').hidden=false;el('enroll-copy').hidden=false;el('enroll-token').textContent=generatedToken;el('enroll-token').hidden=false;el('enroll-token-label').hidden=false;el('enroll-token-copy').hidden=false;
   el('enroll-result').textContent='One-time installer token. Device access ends '+date(expiry)+'.';
  }catch(err){if(seq===enrollmentEpoch)el('enroll-result').textContent=err.message;}
