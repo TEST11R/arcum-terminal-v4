@@ -65,15 +65,31 @@ pub(super) struct Input<'a> {
     pub closure: &'a ClosureEvidence,
 }
 
-/// Not a signed envelope or a persistent replay ledger. No bytes, bearer,
-/// or private key are held. A future custodian must protect the original
-/// observation/check time and persist the replay decisions independently.
-pub(super) struct Retained {
-    receipt: Receipt,
-    receipt_signature: [u8; 64],
-    outcome_signature: [u8; 64],
-    closure: ClosureEvidence,
+/// Non-secret lineage captured at verification. Neither archival input
+/// nor subsequent readback can select a different historical check time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Lineage {
+    dispatch_digest: [u8; 32],
+    terminal_job_revision: u64,
+    checked_at: u64,
+    observer: [u8; 32],
+    worker: [u8; 32],
 }
+
+impl Lineage {
+    fn bind(pin: &Pins, expected: &Expected<'_>) -> Result<Self, DeliveryError> {
+        let dispatch = expected.dispatch.signing_bytes().map_err(|_| absent())?;
+        Ok(Self {
+            dispatch_digest: operation_digest(&dispatch),
+            terminal_job_revision: expected.terminal_job_revision,
+            checked_at: expected.checked_at,
+            observer: pin.observer,
+            worker: pin.worker,
+        })
+    }
+}
+
+pub(super) use verified::Retained;
 
 fn absent() -> DeliveryError {
     DeliveryError::Unconfirmed
@@ -213,80 +229,104 @@ fn receipt_matches(
         && expected.checked_at < d.lease.expires_at
 }
 
-impl Retained {
-    /// Detached metadata signature verification. This cannot prove that file
-    /// bytes were retained or establish current authority, and the original
-    /// check time must come from independently protected evidence.
-    pub(super) fn verify_metadata(&self, pin: &Pins, expected: &Expected<'_>) -> bool {
-        if !pin.independent() || !receipt_matches(expected, pin, &self.receipt, &self.closure) {
-            return false;
-        }
-        let Ok(message) = message_from_receipt(
-            expected.dispatch,
-            &self.receipt,
-            &self.receipt_signature,
-            &self.outcome_signature,
-            self.closure.observed_at,
-            self.closure.mechanism,
-        ) else {
-            return false;
-        };
-        let Ok(observer_signature) = self.closure.signature.as_slice().try_into() else {
-            return false;
-        };
-        verify_execution_outcome(
-            &pin.worker,
-            &self.receipt.signing_bytes(),
-            &self.receipt_signature,
-        )
-        .is_ok()
-            && verify_execution_outcome(
-                &pin.worker,
-                &self.receipt.outcome_signing_bytes(),
+// The fields and only construction path stay behind the same verification
+// boundary. No decoder, arbitrary From, or constructor from a verified bool.
+mod verified {
+    use super::*;
+
+    /// Opaque verified closure material. Not a signed envelope, durable replay
+    /// entry, or grant. Never holds output bytes or secrets.
+    pub(in super::super) struct Retained {
+        lineage: Lineage,
+        receipt: Receipt,
+        receipt_signature: [u8; 64],
+        outcome_signature: [u8; 64],
+        closure: ClosureEvidence,
+    }
+
+    impl Retained {
+        /// Detached metadata signature verification. This cannot prove that file
+        /// bytes were retained or establish current authority, and the original
+        /// check time must come from independently protected evidence.
+        pub(in super::super) fn verify_metadata(
+            &self,
+            pin: &Pins,
+            expected: &Expected<'_>,
+        ) -> bool {
+            if Lineage::bind(pin, expected).ok().as_ref() != Some(&self.lineage)
+                || !pin.independent()
+                || !receipt_matches(expected, pin, &self.receipt, &self.closure)
+            {
+                return false;
+            }
+            let Ok(message) = message_from_receipt(
+                expected.dispatch,
+                &self.receipt,
+                &self.receipt_signature,
                 &self.outcome_signature,
+                self.closure.observed_at,
+                self.closure.mechanism,
+            ) else {
+                return false;
+            };
+            let Ok(observer_signature) = self.closure.signature.as_slice().try_into() else {
+                return false;
+            };
+            verify_execution_outcome(
+                &pin.worker,
+                &self.receipt.signing_bytes(),
+                &self.receipt_signature,
             )
             .is_ok()
-            && verify_execution_outcome(&pin.observer, &message, observer_signature).is_ok()
+                && verify_execution_outcome(
+                    &pin.worker,
+                    &self.receipt.outcome_signing_bytes(),
+                    &self.outcome_signature,
+                )
+                .is_ok()
+                && verify_execution_outcome(&pin.observer, &message, observer_signature).is_ok()
+        }
     }
-}
-
-fn capture_one(
-    input: &Input<'_>,
-    expected: &Expected<'_>,
-    pin: &Pins,
-) -> Result<Retained, DeliveryError> {
-    if input.dispatch != expected.dispatch
-        || !receipt_matches(expected, pin, &input.reply.receipt, input.closure)
-        || !input.closure.verifies_persistent(
-            &pin.observer,
-            &pin.worker,
-            input.dispatch,
-            input.reply,
-            expected.checked_at,
-        )
-    {
-        return Err(absent());
+    pub(super) fn capture(
+        input: &Input<'_>,
+        expected: &Expected<'_>,
+        pin: &Pins,
+    ) -> Result<Retained, DeliveryError> {
+        if input.dispatch != expected.dispatch
+            || !pin.independent()
+            || !receipt_matches(expected, pin, &input.reply.receipt, input.closure)
+            || !input.closure.verifies_persistent(
+                &pin.observer,
+                &pin.worker,
+                input.dispatch,
+                input.reply,
+                expected.checked_at,
+            )
+        {
+            return Err(absent());
+        }
+        let retained = Retained {
+            lineage: Lineage::bind(pin, expected)?,
+            receipt: input.reply.receipt.clone(),
+            receipt_signature: input
+                .reply
+                .receipt_signature
+                .as_slice()
+                .try_into()
+                .map_err(|_| absent())?,
+            outcome_signature: input
+                .reply
+                .outcome_signature
+                .as_slice()
+                .try_into()
+                .map_err(|_| absent())?,
+            closure: input.closure.clone(),
+        };
+        if !retained.verify_metadata(pin, expected) {
+            return Err(absent());
+        }
+        Ok(retained)
     }
-    let retained = Retained {
-        receipt: input.reply.receipt.clone(),
-        receipt_signature: input
-            .reply
-            .receipt_signature
-            .as_slice()
-            .try_into()
-            .map_err(|_| absent())?,
-        outcome_signature: input
-            .reply
-            .outcome_signature
-            .as_slice()
-            .try_into()
-            .map_err(|_| absent())?,
-        closure: input.closure.clone(),
-    };
-    if !retained.verify_metadata(pin, expected) {
-        return Err(absent());
-    }
-    Ok(retained)
 }
 
 /// Only returns when both inputs freshly verified, in order. `seen` must be
@@ -299,13 +339,13 @@ pub(super) fn capture_pair(
     seen: &[ReplayId],
 ) -> Result<[Retained; 2], DeliveryError> {
     let (identity, size) = check_pair(&expected, seen)?;
-    let stat = capture_one(&inputs[0], &expected[0], pin)?;
+    let stat = verified::capture(&inputs[0], &expected[0], pin)?;
     let metadata: StatResult =
         serde_json::from_slice(&inputs[0].reply.output).map_err(|_| absent())?;
     if metadata.identity != identity || metadata.size_bytes != u64::from(size) {
         return Err(absent());
     }
-    let read = capture_one(&inputs[1], &expected[1], pin)?;
+    let read = verified::capture(&inputs[1], &expected[1], pin)?;
     Ok([stat, read])
 }
 
@@ -441,13 +481,18 @@ mod tests {
             signature: Vec::new(),
         };
         assert!(receipt_matches(&e, &pin, &receipt, &proof));
-        let retained = Retained {
+        let unsigned = SignedReply {
             receipt: receipt.clone(),
-            receipt_signature: [0; 64],
-            outcome_signature: [0; 64],
-            closure: proof.clone(),
+            output: b"test".to_vec(),
+            receipt_signature: Vec::new(),
+            outcome_signature: Vec::new(),
         };
-        assert!(!retained.verify_metadata(&pin, &e));
+        let input = Input {
+            dispatch: &b,
+            reply: &unsigned,
+            closure: &proof,
+        };
+        assert!(verified::capture(&input, &e, &pin).is_err());
         proof.mechanism = ClosureMechanism::ChildExit;
         assert!(!receipt_matches(&e, &pin, &receipt, &proof));
         proof.mechanism = ClosureMechanism::RetiredCgroup;
@@ -459,6 +504,28 @@ mod tests {
         e.terminal_job_revision = 3;
         pin.generation += 1;
         assert!(!receipt_matches(&e, &pin, &receipt, &proof));
+    }
+
+    #[test]
+    fn custody_lineage_refuses_rebound_check_time_pins_and_dispatch() {
+        let (a, b, mut pin) = pair();
+        let [_, mut e] = expected(&a, &b);
+        let lineage = Lineage::bind(&pin, &e).unwrap();
+        assert!(lineage == Lineage::bind(&pin, &e).unwrap());
+        e.checked_at += 1; // still fresh, but not the original check
+        assert!(lineage != Lineage::bind(&pin, &e).unwrap());
+        e.checked_at -= 1;
+        pin.observer = [2; 32]; // marker bytes only, not a key or signature
+        assert!(lineage != Lineage::bind(&pin, &e).unwrap());
+        pin.observer = [0; 32];
+        pin.worker = [3; 32];
+        assert!(lineage != Lineage::bind(&pin, &e).unwrap());
+        pin.worker = [0; 32];
+        e.terminal_job_revision += 1;
+        assert!(lineage != Lineage::bind(&pin, &e).unwrap());
+        e.terminal_job_revision -= 1;
+        e.dispatch = &a;
+        assert!(lineage != Lineage::bind(&pin, &e).unwrap());
     }
 
     #[test]
