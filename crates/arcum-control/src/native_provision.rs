@@ -196,15 +196,18 @@ fn provision(config: Config, ship: Uuid, registry: ShipRuntimeRegistry)
     Ok((files, console))
 }
 
-/// Called by the existing operations binary. The protected sidecar is read
-/// only inside the accepted external Auth/scoped SSDB provisioning callback.
-/// An invalid configuration aborts startup rather than falling back to demo.
+/// The stock launcher does not carry a trusted V2 deployment factory.
+/// Refuse an explicit V2 selection before opening Auth, SSDB or a listener.
 pub async fn serve(bridge: &Path, runtime: &Path) -> io::Result<()> {
-    let runtime = runtime.to_path_buf();
+    let config: Config = native_runtime::read_private(runtime, 1_048_576)?;
+    #[cfg(feature = "mini-horizon-v2-client")]
+    config.require_backend(Backend::Compatibility).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Mini Horizon V2 selected without a verified deployment factory",
+        )
+    })?;
     native_runtime::serve_native_with_horizon_and_scoped_console(bridge, move |ship, registry| {
-        let config: Config = native_runtime::read_private(&runtime, 1_048_576)?;
-        #[cfg(feature = "mini-horizon-v2-client")]
-        config.require_backend(Backend::Compatibility)?;
         provision(config, ship, registry)
     }).await
 }
@@ -218,10 +221,12 @@ where
     F: FnOnce(Uuid, &ShipRuntimeRegistry) -> io::Result<crate::native_v2::Client>
         + Send + 'static,
 {
-    let runtime = runtime.to_path_buf();
+    let config: Config = native_runtime::read_private(runtime, 1_048_576)?;
+    config.require_backend(Backend::NativeV2)?;
+    if config.files.len() != 1 || config.console.len() > MAX_PINNED_ROUTES {
+        return Err(invalid());
+    }
     native_runtime::serve_native_with_arcum_auth_runtimes(bridge, move |ship, registry| {
-        let config: Config = native_runtime::read_private(&runtime, 1_048_576)?;
-        config.require_backend(Backend::NativeV2)?;
         let [route] = config.files.as_slice() else { return Err(invalid()); };
         let client = factory(ship, &registry)?;
         if !client.matches_route(ship, route.pin.resource.id, route.pin.connector, route.pin.generation) {
