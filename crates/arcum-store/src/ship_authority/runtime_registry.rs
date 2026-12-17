@@ -945,6 +945,13 @@ impl ShipRuntimeRegistry {
                 .active_generation(snap, query.resource)?,
         }
         .ok_or(StoreError::Denied)?;
+        #[cfg(feature = "file-driver-enrollment-review")]
+        if matches!(cap, Capability::FilesRead | Capability::FilesWrite)
+            && !self.file_driver_authorization_at(snap, &r.record, &g, query.now)?
+                .is_some_and(|driver| driver.allows(cap))
+        {
+            return Err(StoreError::Denied);
+        }
         let o = query.observation;
         if g.connector != b.connector
             || g.generation != b.generation

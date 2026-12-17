@@ -1224,6 +1224,54 @@ fn native_install_token_rotation_and_replay() {
         runtime.workspace_for_member(user, &cat, group_grant, a.resource, now),
         Err(StoreError::Denied)
     ));
+    #[cfg(feature = "file-driver-enrollment-review")]
+    {
+        use arcum_store::ship_authority::file_driver_enrollment::FileDriverScope;
+        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .unwrap().as_secs();
+        let resolve = || runtime.workspace(&ctx, &cat, visibility, a.resource, n).unwrap();
+        let existing = resolve();
+        assert!(runtime.workspace_file_driver_authorization(&existing, n).unwrap().is_none());
+        assert!(matches!(store.issue_install_with_file_driver(
+            &ctx, Some(a.resource), true, false, FileDriverScope::ReadWrite, n + 180, n,
+        ), Err(StoreError::Denied)));
+
+        let scoped_claim = |request_time| {
+            claim(store.issue_install_with_file_driver(
+                &ctx, Some(a.resource), true, false, FileDriverScope::ReadOnly,
+                n + 180, request_time,
+            ).unwrap(), Some(a.resource))
+        };
+        let scoped = scoped_claim(n);
+        let issued = store.redeem_install(scoped.clone(), n).unwrap();
+        assert_eq!(store.redeem_install(scoped, n).unwrap(), issued);
+        assert!(matches!(
+            runtime.workspace_file_driver_authorization(&existing, n),
+            Err(StoreError::Conflict)
+        ));
+        let current = resolve();
+        let authorized = runtime.workspace_file_driver_authorization(&current, n).unwrap().unwrap();
+        assert!(authorized.allows(Capability::FilesRead));
+        assert!(!authorized.allows(Capability::FilesWrite));
+        assert!(!authorized.allows(Capability::TerminalOpen));
+        let mut wrong_resource_revision = current;
+        wrong_resource_revision.resource.revision += 1;
+        assert!(runtime.workspace_file_driver_authorization(&wrong_resource_revision, n)
+            .unwrap().is_none());
+
+        let legacy = claim(store.issue_install(&ctx, Some(a.resource), true, true, n + 180, n)
+            .unwrap(), Some(a.resource));
+        store.redeem_install(legacy, n).unwrap();
+        assert!(runtime.workspace_file_driver_authorization(&resolve(), n).unwrap().is_none());
+
+        let withdraw = scoped_claim(n);
+        let (withdraw_id, _) = arcum_domain::parse_token(&withdraw.token).unwrap();
+        store.redeem_install(withdraw, n).unwrap();
+        assert!(runtime.workspace_file_driver_authorization(&resolve(), n).unwrap().is_some());
+        store.revoke_install(&ctx, withdraw_id).unwrap();
+        assert!(runtime.workspace_file_driver_authorization(&resolve(), n).unwrap().is_none());
+        println!("PASS exact administrator enrollment token opt-in, replay, scope, stale resource, rotation and revocation");
+    }
     println!("PASS exact group-scoped Inventory and workspace; stale policy after unassign denied");
     drop(engine);
 }

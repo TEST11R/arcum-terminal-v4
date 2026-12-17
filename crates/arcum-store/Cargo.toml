@@ -7,6 +7,7 @@ publish.workspace = true
 rust-version.workspace = true
 
 [features]
+file-driver-enrollment-review = []
 # Compiles the process test that drives a real `ssdb` engine. Not part of `cargo test --workspace`.
 live = []
 
