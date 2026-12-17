@@ -845,3 +845,70 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod pilot_attestor_inert_review {
+    use super::*;
+    use crate::file_attestor::proof_test_dispatch;
+    use arcum_domain::typed_read::ReadRequest;
+
+    #[test]
+    fn pilot_attestor_inert_refuses_mismatched_inputs_before_callback() {
+        let base = proof_test_dispatch(ReadRequest::FileStat {
+            path: "fixture.bin".into(),
+        });
+        let mut wrong_kind = base.clone();
+        wrong_kind.lease.binding.capability = Capability::TerminalOpen;
+        let mut missing_request = base.clone();
+        missing_request.request = uuid::Uuid::nil();
+        let mut stale_claim = base.clone();
+        stale_claim.job_revision = 1;
+        let mut expired_claim = base.clone();
+        expired_claim.claimed_at = expired_claim.lease.expires_at;
+        let mut write = base.clone();
+        write.operation = ReadRequest::FileCreate {
+            path: "fixture.bin".into(),
+            length: 0,
+            content_digest: [1; 32],
+        };
+        write.lease.binding.capability = Capability::FilesWrite;
+        for (dispatch, authority_error) in [
+            (base, false), // signature fields absent, not a valid proof
+            (wrong_kind, true),
+            (missing_request, true),
+            (stale_claim, true),
+            (expired_claim, true),
+            (write, true),
+        ] {
+            let query = Query {
+                dispatch,
+                lease_signature: Vec::new(),
+                dispatch_signature: Vec::new(),
+            };
+            let mut wire = std::io::Cursor::new(Vec::new());
+            send(&mut wire, 1, &query, MAX_QUERY).unwrap();
+            let length = wire.get_ref().len();
+            wire.set_position(0);
+            let result = serve_read_only_one(&mut wire, |_, _, _| {
+                panic!("malformed input reached independent issuer")
+            });
+            if authority_error {
+                assert!(matches!(result, Err(WorkerError::Authority)));
+            } else {
+                assert!(matches!(result, Err(WorkerError::Wire)));
+            }
+            assert_eq!(wire.get_ref().len(), length);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pilot_attestor_inert_refuses_invalid_uid_or_pid_pins_without_a_socket() {
+        for (uid, pid) in [(0, 123), (u32::MAX, 123), (65534, 0), (65534, u32::MAX)] {
+            assert!(matches!(
+                FileAttestorPeer::new(uid, pid),
+                Err(WorkerError::Authority)
+            ));
+        }
+    }
+}
