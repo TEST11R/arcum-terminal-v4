@@ -7,7 +7,8 @@ use arcum_domain::{
     inventory::{RelationRule, ResourceType},
     ship::{ShipContext, ShipRole},
     typed_read::{
-        ReadRequest, ReadTool, UploadStep, MAX_FILE_CREATE, MAX_UPLOAD_BYTES, MAX_UPLOAD_CHUNK,
+        OperationKind, ReadRequest, ReadTool, UploadStep, MAX_FILE_CREATE, MAX_UPLOAD_BYTES,
+        MAX_UPLOAD_CHUNK,
     },
 };
 use arcum_store::{
@@ -74,6 +75,12 @@ pub struct BridgeCatalog {
 }
 type FileProvider = Arc<dyn crate::native_files::FileRuntime>;
 
+#[derive(Clone, Copy)]
+enum FileTransfer {
+    Bounded { remove: bool },
+    Streamed { remove: bool },
+}
+
 enum FileBackend {
     Compatibility(arcum_infra::Compatibility<FileProvider>),
     #[cfg(feature = "mini-horizon-v2-client")]
@@ -100,6 +107,26 @@ impl FileBackend {
             Self::Compatibility(_) => crate::native_files::is_file_operation(operation),
             #[cfg(feature = "mini-horizon-v2-client")]
             Self::NativeV2(_) => crate::native_files::v2_file_requires_capture(operation).is_ok(),
+        }
+    }
+
+    /// A transfer must support both its source and destination before
+    /// running any source job. This is a backend capability gate only; the
+    /// independently scoped fresh grants and closure still apply to every step.
+    fn require_transfer(&self, transfer: FileTransfer) -> Result<(), StatusCode> {
+        use OperationKind::{FileCreate, FileRead, FileRemove, FileStat, FileUpload};
+        let (publication, needs_stat, needs_remove) = match transfer {
+            FileTransfer::Bounded { remove } => (FileCreate, remove, remove),
+            FileTransfer::Streamed { remove } => (FileUpload, true, remove),
+        };
+        if self.supports(FileRead)
+            && self.supports(publication)
+            && (!needs_stat || self.supports(FileStat))
+            && (!needs_remove || self.supports(FileRemove))
+        {
+            Ok(())
+        } else {
+            Err(StatusCode::SERVICE_UNAVAILABLE)
         }
     }
 
@@ -1273,6 +1300,14 @@ async fn transfer_file_stream(
     {
         return Err(StatusCode::BAD_REQUEST);
     }
+    bridge
+        .files
+        .as_ref()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?
+        .runtime
+        .require_transfer(FileTransfer::Streamed {
+            remove: request.remove.is_some(),
+        })?;
     let response = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let destination = |action, payload| {
@@ -1644,6 +1679,14 @@ async fn transfer_file(
     if request.source.resource == request.destination.resource {
         return Err(StatusCode::BAD_REQUEST);
     }
+    bridge
+        .files
+        .as_ref()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?
+        .runtime
+        .require_transfer(FileTransfer::Bounded {
+            remove: move_grants.is_some(),
+        })?;
     let response = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let source = request.source.request(
@@ -2555,7 +2598,7 @@ fn readiness_does_not_advertise_missing_providers() {
 
 #[cfg(all(test, feature = "mini-horizon-v2-client"))]
 mod native_v2_selector {
-    use super::{project_provider_readiness, ready_tool, Capability, FileBackend};
+    use super::{project_provider_readiness, ready_tool, Capability, FileBackend, FileTransfer};
     use crate::native_files::{Channel, FileRuntime};
     use crate::native_v2::{mount, tests::setup};
     use arcum_domain::inventory::InventoryResource;
@@ -2579,6 +2622,32 @@ mod native_v2_selector {
         let ship = lease.ship;
         let files = mount(ship, provider, client).unwrap();
         assert!(matches!(FileBackend::select(files), Ok(FileBackend::NativeV2(_))));
+    }
+
+    #[test]
+    fn read_only_v2_refuses_every_transfer_before_any_source_job() {
+        use super::{OperationKind, StatusCode};
+        let provider = Arc::new(InertRoute(true)); // open() panics if selection or preflight dispatches.
+        let compatibility = FileBackend::select(provider.clone()).unwrap();
+        let (client, lease, _) = setup(false, Arc::new(AtomicBool::new(true))).unwrap();
+        let native = FileBackend::select(mount(lease.ship, provider, client).unwrap()).unwrap();
+        assert!(matches!(native, FileBackend::NativeV2(_)));
+        assert!(native.supports(OperationKind::FileRead));
+        assert!(native.supports(OperationKind::FileStat));
+        for remove in [false, true] {
+            for transfer in [
+                FileTransfer::Bounded { remove },
+                FileTransfer::Streamed { remove },
+            ] {
+                assert_eq!(
+                    native.require_transfer(transfer),
+                    Err(StatusCode::SERVICE_UNAVAILABLE),
+                );
+                // Existing compatibility transfer entrypoints keep their
+                // separate operation authorizations and typed closure checks.
+                assert_eq!(compatibility.require_transfer(transfer), Ok(()));
+            }
+        }
     }
 
     #[test]

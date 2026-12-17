@@ -47,6 +47,7 @@ lab-ready-transition-review = ["arcum-store/lab-ready-transition-review"]
 file-driver-enrollment-review = ["arcum-store/file-driver-enrollment-review"]
 v2-app-registration-review = ["arcum-store/v2-app-registration-review"]
 horizon-lab = ["dep:mh-sdk"]
+closure-custody-review = ["horizon-lab"]
 live = []
 
 [[test]]

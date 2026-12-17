@@ -4,6 +4,9 @@ use super::*;
 use crate::mapper::{Protection, RackIdentity, RackRoute, Visibility};
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+mod companion_row_model;
+
 const MAX_APPROVAL_SECONDS: u64 = 300;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
