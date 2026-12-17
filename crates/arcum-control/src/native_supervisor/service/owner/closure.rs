@@ -1,11 +1,30 @@
 //! Signed closure for a separately held operation scope, not a worker receipt.
 //! This transport object does not authorize an operation or launch a process.
 use super::*;
+#[cfg(target_os = "linux")]
+pub mod scope;
+#[cfg(target_os = "linux")]
+pub mod session;
 use crate::native_delivery::LocalWorkerClosure;
 use arcum_domain::execution_authority::operation_digest;
 
 const MAX_AGE_SECONDS: u64 = 5;
 const DOMAIN: &[u8] = b"arcum-v4/independent-file-closure/v1\0";
+const RETIRED_SCOPE_DOMAIN: &[u8] = b"arcum-v4/independent-file-closure/retired-scope/v1\0";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ClosureMechanism {
+    #[default]
+    ChildExit,
+    RetiredCgroup,
+}
+
+impl ClosureMechanism {
+    fn is_child_exit(&self) -> bool {
+        *self == Self::ChildExit
+    }
+}
 
 /// Carried on the existing private evidence protocol. Its key is independent
 /// of the enrolled device, lease issuer, dispatcher and Bridge. The signature
@@ -14,6 +33,8 @@ const DOMAIN: &[u8] = b"arcum-v4/independent-file-closure/v1\0";
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClosureEvidence {
+    #[serde(default, skip_serializing_if = "ClosureMechanism::is_child_exit")]
+    mechanism: ClosureMechanism,
     observed_at: u64,
     signature: Vec<u8>,
 }
@@ -22,11 +43,16 @@ fn message(
     dispatch: &ReadDispatch,
     reply: &SignedReply,
     observed_at: u64,
+    mechanism: ClosureMechanism,
 ) -> Result<Vec<u8>, DeliveryError> {
     let bytes = dispatch
         .signing_bytes()
         .map_err(|_| DeliveryError::Unconfirmed)?;
-    let mut evidence = DOMAIN.to_vec();
+    let mut evidence = match mechanism {
+        ClosureMechanism::ChildExit => DOMAIN,
+        ClosureMechanism::RetiredCgroup => RETIRED_SCOPE_DOMAIN,
+    }
+    .to_vec();
     evidence.extend_from_slice(&operation_digest(&bytes));
     evidence.extend_from_slice(&operation_digest(&reply.receipt.signing_bytes()));
     evidence.extend_from_slice(&operation_digest(&reply.receipt_signature));
@@ -42,6 +68,12 @@ pub(super) fn valid_key(key: &[u8; 32], other: &[[u8; 32]]) -> bool {
 }
 
 impl ClosureEvidence {
+    /// Check only after verifying the signature. A signed ChildExit proof
+    /// remains legal for its one-shot policy but is not a retired cgroup.
+    pub fn mechanism(&self) -> ClosureMechanism {
+        self.mechanism
+    }
+
     /// Producer primitive for a trusted independent observer which owns the
     /// exact dedicated one-shot child. The existing LocalWorkerClosure checks
     /// the binding and waits for actual exit with a bounded OS wait. Neither
@@ -66,8 +98,10 @@ impl ClosureEvidence {
         if observed_at < reply.receipt.observed_at || observed_at >= dispatch.lease.expires_at {
             return Err(DeliveryError::Unconfirmed);
         }
-        let frame = message(dispatch, reply, observed_at)?;
+        let mechanism = ClosureMechanism::ChildExit;
+        let frame = message(dispatch, reply, observed_at, mechanism)?;
         Ok(Self {
+            mechanism,
             observed_at,
             signature: arcum_domain::sign_connector(signer, &frame).to_vec(),
         })
@@ -76,7 +110,19 @@ impl ClosureEvidence {
     /// The owner verifies before admitting an independent closure. The
     /// worker bytes and its two signatures must also be canonical and current;
     /// a signed observer statement is not a substitute for device enrollment.
-    pub(super) fn verifies(
+    pub(super) fn verifies_persistent(
+        &self,
+        key: &[u8; 32],
+        worker: &[u8; 32],
+        dispatch: &ReadDispatch,
+        reply: &SignedReply,
+        checked: u64,
+    ) -> bool {
+        self.mechanism == ClosureMechanism::RetiredCgroup
+            && self.verifies(key, worker, dispatch, reply, checked)
+    }
+
+    fn verifies(
         &self,
         observer_key: &[u8; 32],
         worker_key: &[u8; 32],
@@ -94,7 +140,7 @@ impl ClosureEvidence {
             return false;
         }
         let (Ok(bytes), Ok(signature)) = (
-            message(dispatch, reply, self.observed_at),
+            message(dispatch, reply, self.observed_at, self.mechanism),
             <&[u8; 64]>::try_from(self.signature.as_slice()),
         ) else {
             return false;
@@ -114,7 +160,7 @@ mod tests {
     use std::process::Command;
     use uuid::Uuid;
 
-    fn fixture() -> (ReadDispatch, SignedReply, SigningKey, SigningKey) {
+    pub(super) fn fixture() -> (ReadDispatch, SignedReply, SigningKey, SigningKey) {
         let id = Uuid::new_v4;
         let time = now().unwrap();
         let worker = SigningKey::from_bytes(&[42; 32]);
@@ -189,6 +235,11 @@ mod tests {
             panic!()
         };
         let checked = now().unwrap();
+        assert_eq!(proof.mechanism(), ClosureMechanism::ChildExit);
+        assert!(!proof.verifies_persistent(&observer_key, &worker_key, &dispatch, &reply, checked));
+        let mut mislabeled = proof.clone();
+        mislabeled.mechanism = ClosureMechanism::RetiredCgroup;
+        assert!(!mislabeled.verifies(&observer_key, &worker_key, &dispatch, &reply, checked));
         assert!(proof.verifies(&observer_key, &worker_key, &dispatch, &reply, checked));
         assert!(!proof.verifies(
             &observer_key,

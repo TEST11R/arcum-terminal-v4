@@ -82,9 +82,11 @@ impl FileOwnerEvidence for PinnedEvidence {
         let OwnerReply::Fresh { worker_pid, observation, signature } =
             self.exchange(&OwnerRequest::Fresh {
                 resource: resource.clone(), kind: AuthorityKind::Files,
-                // The independently configured evidence transport protocol is
-                // unchanged for Fresh/Bind; the signed mode differs on Closed.
-                closure_mode: ClosureMode::Legacy,
+                closure_mode: if self.closure_key.is_some() {
+                    ClosureMode::Signed
+                } else {
+                    ClosureMode::Legacy
+                },
             })?
         else { return Err(DeliveryError::Signer); };
         let signature = signature.try_into().map_err(|_| DeliveryError::Signer)?;
@@ -115,7 +117,7 @@ impl FileOwnerEvidence for PinnedEvidence {
         match (self.closure_key, evidence) {
             (Some(key), Ok(OwnerReply::Closure(proof))) =>
                 now().is_ok_and(|checked|
-                    proof.verifies(&key, &self.worker_key, dispatch, reply, checked)),
+                    proof.verifies_persistent(&key, &self.worker_key, dispatch, reply, checked)),
             // Only legacy owners can accept the old trusted evidence reply.
             // Signed/V2 owners never treat a bare Accepted as closure.
             (None, Ok(OwnerReply::Accepted)) => true,
