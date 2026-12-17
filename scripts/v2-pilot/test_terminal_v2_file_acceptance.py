@@ -18,7 +18,8 @@ def cfg():
         "ship", "resource", "visibility", "stat_tool", "stat_grant", "read_tool", "read_grant")}
     return pilot.config(dict(ids, port=19009, origin="https://pilot.invalid",
                              fixture_size=len(FIXTURE),
-                             fixture_sha256=hashlib.sha256(FIXTURE).hexdigest()))
+                             fixture_sha256=hashlib.sha256(FIXTURE).hexdigest(),
+                             fixture_identity=bytes(IDENTITY).hex()))
 
 
 class Sequence:
@@ -49,7 +50,8 @@ class Sequence:
             row = self.append()
             if self.issue == "unclosed":
                 row.update(phase="DispatchClaimed", ended_at=None)
-            identity = [0] * 32 if self.issue == "bad_identity" else IDENTITY
+            identity = {"bad_identity": [0] * 32, "other_inode": [13] * 32}.get(
+                self.issue, IDENTITY)
             meta = dict(identity=identity, size_bytes=len(FIXTURE), mode=0o600, modified_unix_seconds=1)
             return dict(bytes=list(json.dumps(meta).encode()))
         assert request["operation"] == "file_read"
@@ -77,7 +79,7 @@ class AcceptanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([result["stat_job"], result["read_job"]], [row["id"] for row in bridge.rows])
 
     async def test_no_read_after_unclosed_stat(self):
-        for issue in ("unclosed", "bad_identity", "old_job"):
+        for issue in ("unclosed", "bad_identity", "other_inode", "old_job"):
             with self.subTest(issue=issue):
                 config = cfg()
                 bridge = Sequence(config, issue=issue)
@@ -139,12 +141,27 @@ class InputTests(unittest.TestCase):
         with self.assertRaises(pilot.Refused):
             pilot.byte_vector([True], 1)
 
+    def test_requires_nonzero_canonical_fixture_identity_pin(self):
+        for missing_or_wrong in (None, "0" * 64, "A" * 64, "1" * 63):
+            with self.subTest(value=missing_or_wrong):
+                candidate = cfg()
+                if missing_or_wrong is None:
+                    del candidate["fixture_identity"]
+                else:
+                    candidate["fixture_identity"] = missing_or_wrong
+                with self.assertRaises(pilot.Refused):
+                    pilot.config(candidate)
+
     def test_private_input_and_v2_pins(self):
         config = cfg()
+        connector = str(uuid.uuid4())
         runtime = {"file_backend": "native-v2", "v2_installed": {
             "stat_tool": config["stat_tool"], "read_tool": config["read_tool"],
-            "grant": {"device": config["resource"]}}, "files": [{"pin": {"resource": {
-                "id": config["resource"], "ship_id": config["ship"]}}}]}
+            "grant": {"device": config["resource"], "connector": connector,
+                      "connector_generation": 3}},
+            "files": [{"pin": {"resource": {"id": config["resource"], "ship_id": config["ship"]},
+                               "connector": connector, "generation": 3},
+                       "supervisor": {"closure_mode": "signed"}}]}
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "runtime.json"
             def save():
@@ -152,6 +169,18 @@ class InputTests(unittest.TestCase):
                 path.chmod(0o600)
             save()
             pilot.require_v2_local_pin(path, config)
+            for invalid in (None, "legacy"):
+                runtime["files"][0]["supervisor"]["closure_mode"] = invalid
+                save()
+                with self.assertRaises(pilot.Refused):
+                    pilot.require_v2_local_pin(path, config)
+            runtime["files"][0]["supervisor"]["closure_mode"] = "signed"
+            for wrong_generation in (2, True):
+                runtime["v2_installed"]["grant"]["connector_generation"] = wrong_generation
+                save()
+                with self.assertRaises(pilot.Refused):
+                    pilot.require_v2_local_pin(path, config)
+            runtime["v2_installed"]["grant"]["connector_generation"] = 3
             runtime["file_backend"] = "compatibility"
             save()
             with self.assertRaises(pilot.Refused):

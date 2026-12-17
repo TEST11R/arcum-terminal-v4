@@ -80,7 +80,8 @@ def positive(value):
 
 def config(value):
     cfg = exact(value, "port origin ship resource visibility stat_tool stat_grant "
-                "read_tool read_grant fixture_size fixture_sha256", "unexpected pilot config fields")
+                "read_tool read_grant fixture_size fixture_sha256 fixture_identity",
+                "unexpected pilot config fields")
     require(positive(cfg["port"]) and 1024 <= cfg["port"] <= 65535,
             "pilot requires a dedicated nonprivileged loopback port")
     require(type(cfg["origin"]) is str and re.fullmatch(
@@ -93,6 +94,9 @@ def config(value):
             "fixture must fit one exact positive-length read")
     require(type(cfg["fixture_sha256"]) is str and re.fullmatch(
         r"[0-9a-f]{64}", cfg["fixture_sha256"]), "fixture requires an independently recorded SHA-256")
+    require(type(cfg["fixture_identity"]) is str and re.fullmatch(
+        r"[0-9a-f]{64}", cfg["fixture_identity"]) and cfg["fixture_identity"] != "0" * 64,
+        "fixture requires an independently pinned destination identity")
     return cfg
 
 
@@ -108,10 +112,17 @@ def require_v2_local_pin(path, cfg):
     require(type(files) is list and len(files) == 1 and type(files[0]) is dict,
             "require one isolated configured file route")
     route = files[0].get("pin")
+    supervisor = files[0].get("supervisor")
+    require(type(supervisor) is dict and supervisor.get("closure_mode") == "signed",
+            "pilot runtime must explicitly require independent signed closure")
+    grant = pin["grant"]
     require(type(route) is dict and type(route.get("resource")) is dict
             and route["resource"].get("id") == cfg["resource"]
-            and route["resource"].get("ship_id") == cfg["ship"],
-            "pilot route does not match resource and Ship")
+            and route["resource"].get("ship_id") == cfg["ship"]
+            and known_uuid(route.get("connector")) and route["connector"] == grant.get("connector")
+            and positive(route.get("generation")) and positive(grant.get("connector_generation"))
+            and route["generation"] == grant["connector_generation"],
+            "pilot route does not match the Ship, resource and enrolled generation")
 
 
 class Bridge:
@@ -203,9 +214,9 @@ async def acceptance(bridge, cfg):
     metadata = exact(closed_json(await operation("stat", {})),
                      "identity size_bytes mode modified_unix_seconds", "unexpected FileStat metadata")
     identity = byte_vector(metadata["identity"], 32)
-    require(len(identity) == 32 and any(identity)
+    require(len(identity) == 32 and any(identity) and identity.hex() == cfg["fixture_identity"]
             and positive(metadata["size_bytes"]) and metadata["size_bytes"] == cfg["fixture_size"],
-            "stat identity or expected fixture size differs")
+            "stat differs from the independently pinned fixture identity or size")
     after_stat = await jobs(bridge, cfg)
     stat_job = new_job(start, after_stat, cfg["resource"])
     data = await operation("read", {"offset": 0, "length": cfg["fixture_size"],
