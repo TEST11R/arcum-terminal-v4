@@ -694,3 +694,17 @@ source revision and fresh private fixture parent. It verifies refusal during
 a managed run, tamper detection before either restore, isolated native
 restores, unchanged routes and sessions and restart of the original state.
 The test does not certify disaster recovery or authorize a migration.
+
+### Native restored row verification
+
+Run [the optional readback smoke test](../installers/README.md#testing-restored-data-in-a-disposable-engine)
+from a full checkout. The first engine tests signed staging, original
+routes and sessions, two supervised starts, authenticated LOCKED Master
+and empty order views, and denial after revocation. Only the second
+engine reconnects restores. Its original policy epoch is expected to
+become stale. The read-only Rust test verifies the original building,
+flat, principal and storage epoch before using the new policy epoch in
+memory. Reconnected copies require the same building and flat, distinct
+principals and incremented storage epochs. Old and crossed descriptors
+must be denied. The comparison uses zeroizing client buffers and does
+not print authority rows. This covers bootstrap state only.

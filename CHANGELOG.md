@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added authenticated restart and revocation checks plus optional restored row verification in a separate disposable SSDB engine.
+
 - Added offline paired Ship and commercial backups with an isolated SSDB restore check for signed lab installations.
 
 - Cancel the local Console session when an in-flight exchange handler is dropped. Recheck the session before returning output.

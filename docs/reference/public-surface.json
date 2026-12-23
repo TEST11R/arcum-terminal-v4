@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "file_transfer_feedback": "Copy and move display the confirmed copied_bytes value (0 through 2048). An unconfirmed source removal is shown separately.",
   "native_lab_recovery": {
+    "smoke_readback": "tests/native_release_smoke.py --check-restored-rows in a full checkout uses a second disposable engine only",
     "commands": [
       "python3 installers/native_recovery.py backup BUNDLE PREFIX KEY STATE DIRECTORY --expect-version VERSION --expect-source-revision REV",
       "python3 installers/native_recovery.py restore-check BUNDLE PREFIX KEY STATE DIRECTORY --expect-version VERSION --expect-source-revision REV --manifest-sha256 DIGEST"

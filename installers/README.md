@@ -202,3 +202,27 @@ A failure may leave partial backup or restore directories. Preserve them
 for inspection. Do not reuse a failed destination or treat an existing
 directory as proof of completion. The supervisor lock coordinates the
 native lab commands only. External SSDB writers must remain stopped.
+
+### Testing restored data in a disposable engine
+
+Do not run SSDB reconnect against the original Bridge engine as a way to
+inspect a backup. With the pinned engine, reconnect republishes connection
+files and advances the policy epoch even for existing applications. The
+previously pinned Bridge routes then fail identity checks.
+
+In a full source checkout, the optional smoke test below creates a second
+fresh disposable engine for readback. It never accepts an existing state.
+The smaller recovery archive supports the default smoke test only.
+
+```sh
+python3 tests/native_release_smoke.py --bundle "$BUNDLE" --key "$KEY" \
+  --version "$VERSION" --source-revision "$REV" --fixture-parent "$PRIVATE_PARENT" \
+  --check-restored-rows
+```
+
+Use a short private absolute parent, a non-root Linux account and the
+locked offline Rust build environment. The test reads all six bootstrap
+rows with the pinned client. It checks the restored Master, the commercial
+fence and refusal of old route descriptors. It also checks authenticated
+reads and session revocation on the original restart fixture. Neither the
+test nor restore-check switches the active application to a restored copy.
