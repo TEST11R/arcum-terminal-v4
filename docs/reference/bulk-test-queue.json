@@ -1397,6 +1397,106 @@
   "executed_checks": [
     {
       "ids": [
+        "T4-TAT02",
+        "T4-CONSOLE-HTTP-01"
+      ],
+      "scope": "Original handler with new uncommitted regression test timed out waiting 20 seconds for worker shutdown.",
+      "exit": 101,
+      "source_revision": "75871315e86ebfe68d423626245571f5597f8611",
+      "log": "/workspace/lab/abandon-before.log"
+    },
+    {
+      "ids": [
+        "T4-TAT02",
+        "T4-CONSOLE-HTTP-01"
+      ],
+      "scope": "Uncommitted cancellation guard. The first probe incorrectly required a 403 after the socket dropped.",
+      "exit": 101,
+      "source_revision": "75871315e86ebfe68d423626245571f5597f8611",
+      "log": "/workspace/lab/abandon-after.log"
+    },
+    {
+      "ids": [
+        "T4-TAT02",
+        "T4-CONSOLE-HTTP-01"
+      ],
+      "scope": "Dropped the pending poll at the native ledger. Session removed before releasing the lock. Worker exited. No receipt or session reuse.",
+      "exit": 0,
+      "source_revision": "0c077f979e70570028557535ffc3d7f465b3a2d7",
+      "log": "/workspace/lab/abandon8.log"
+    },
+    {
+      "ids": [
+        "T4-TAT02",
+        "T4-CONSOLE-HTTP-01"
+      ],
+      "scope": "Repeated disconnect check in another fresh lab.",
+      "exit": 0,
+      "source_revision": "0c077f979e70570028557535ffc3d7f465b3a2d7",
+      "log": "/workspace/lab/abandon-repeat8.log"
+    },
+    {
+      "ids": [
+        "T4-TAT02",
+        "T4-CONSOLE-HTTP-01"
+      ],
+      "scope": "HTTP input, output, credential isolation, resize, explicit close and unresolved claim.",
+      "exit": 0,
+      "source_revision": "0c077f979e70570028557535ffc3d7f465b3a2d7",
+      "log": "/workspace/lab/http7-close8.log"
+    },
+    {
+      "ids": [
+        "T4-TAT02",
+        "T4-CONSOLE-HTTP-01"
+      ],
+      "scope": "Chromium sign-in, greeting, echo, local worker exit and unresolved native job.",
+      "exit": 0,
+      "source_revision": "0c077f979e70570028557535ffc3d7f465b3a2d7",
+      "log": "/workspace/lab/console-close8.log"
+    },
+    {
+      "ids": [
+        "T4-TAT02",
+        "T4-CONSOLE-HTTP-01"
+      ],
+      "scope": "170 default locked offline workspace tests.",
+      "exit": 0,
+      "source_revision": "0c077f979e70570028557535ffc3d7f465b3a2d7",
+      "log": "/workspace/lab/unit8.log"
+    },
+    {
+      "ids": [
+        "T4-TAT02",
+        "T4-CONSOLE-HTTP-01"
+      ],
+      "scope": "Live all-target check.",
+      "exit": 0,
+      "source_revision": "0c077f979e70570028557535ffc3d7f465b3a2d7",
+      "log": "/workspace/lab/check8.log"
+    },
+    {
+      "ids": [
+        "T4-TAT02",
+        "T4-CONSOLE-HTTP-01"
+      ],
+      "scope": "Offline release workspace binaries.",
+      "exit": 0,
+      "source_revision": "0c077f979e70570028557535ffc3d7f465b3a2d7",
+      "log": "/workspace/lab/build8.log"
+    },
+    {
+      "ids": [
+        "T4-TAT02",
+        "T4-CONSOLE-HTTP-01"
+      ],
+      "scope": "Lab-only six-binary signature verification, wrong revision and state refusal and two clean restarts.",
+      "exit": 0,
+      "source_revision": "0c077f979e70570028557535ffc3d7f465b3a2d7",
+      "log": "/workspace/lab/smoke8.log"
+    },
+    {
+      "ids": [
         "T4-U01"
       ],
       "scope": "Original 29 embedded workspace tests. Verified all 22 pinned files against cfbad5e10c7d11fd76cd066be84399ae1c7bc3d3.",
