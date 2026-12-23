@@ -766,6 +766,7 @@
     ],
     "carrier": "deployment supplied TerminalRuntime",
     "browser_transport": "bounded same-origin sequential HTTP exchanges",
+    "abandoned_exchange": "Dropping an in-flight handler cancels the local session. Subsequent exchange returns HTTP 409. No native completion is inferred.",
     "exact_credential_bound": true,
     "session_limit": 8,
     "lease_limit_seconds": 120,

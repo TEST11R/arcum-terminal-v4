@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Cancel the local Console session when an in-flight exchange handler is dropped. Recheck the session before returning output.
+
 - Split the native Console test into Bridge, PTY and proof processes. The fixture now checks worker exit and the unresolved native claim separately.
 
 - Moved native fixture signing material to single-use pipes and added scoped Mini Horizon discovery tests.

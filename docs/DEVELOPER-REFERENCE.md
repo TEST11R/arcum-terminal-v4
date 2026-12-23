@@ -661,3 +661,19 @@ remain dispatched with no end timestamp. Observed local process exit
 does not supply an independent completion receipt or release the slot.
 This test uses local Unix sockets, a shared UID and /bin/cat. It does
 not qualify cross-host transport or interactive remote shell delivery.
+
+### Cancellation during a Console exchange
+
+After verifying the credential, Bridge arms cancellation for the duration
+of the HTTP exchange handler. A dropped handler removes the local session
+and sets the same cancellation flag checked by native authorization. A
+blocking task may still finish. Bridge checks the session again before
+returning output or an empty poll. Only a valid continuation keeps it open.
+
+The Linux native_terminal_abandoned_exchange fixture pauses a poll on the
+private pacing ledger after a real PTY echo. It waits for the Bridge
+process to open a second descriptor, drops the HTTP connection and
+requires supervised worker exit before an attempted reuse returns 409.
+A reverse proxy that continues the upstream request after a client leaves
+can delay detection. No delivery receipt is implied by returning a response.
+Do not repeat uncertain input. Inspect the scoped native job history.

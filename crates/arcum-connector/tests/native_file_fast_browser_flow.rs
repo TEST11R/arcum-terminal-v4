@@ -128,6 +128,11 @@ fn native_terminal_independent_attestor_loss() {
 }
 
 #[test]
+fn native_terminal_abandoned_exchange() {
+    disposable_file_flow(Flow::Console(ConsoleFixture::Disconnect));
+}
+
+#[test]
 fn native_terminal_http_flow() {
     disposable_file_flow(Flow::Console(ConsoleFixture::Http));
 }
@@ -140,6 +145,7 @@ fn native_terminal_browser_flow() {
 
 #[derive(Clone, Copy, PartialEq)]
 enum ConsoleFixture {
+    Disconnect,
     Http,
     Browser,
 }
@@ -2524,6 +2530,67 @@ fn exercise_terminal_http(
         }
         assert!(Instant::now() < deadline, "PTY output timeout");
         response = send("exchange", &headers, &poll);
+    }
+    if mode == ConsoleFixture::Disconnect {
+        use std::os::unix::fs::MetadataExt;
+        // Hold only this fixture's caller lock until the Bridge process
+        // itself has opened the pacing ledger for the new exchange.
+        let ep = Endpoint::read(&fixture.connection).unwrap();
+        let path = PathBuf::from(std::env::var_os("ARCUM_SSDB_PACING_DIR").unwrap()).join(format!(
+            "{}-{}.pace",
+            Uuid::from_bytes(ep.reception).simple(),
+            Uuid::from_bytes(ep.principal).simple()
+        ));
+        let ledger = fs::File::open(path).unwrap();
+        ledger.lock().unwrap();
+        let meta = ledger.metadata().unwrap();
+        let opens = || {
+            fs::read_dir("/proc/self/fd")
+                .unwrap()
+                .flatten()
+                .filter_map(|fd| fs::metadata(fd.path()).ok())
+                .filter(|m| m.dev() == meta.dev() && m.ino() == meta.ino())
+                .count()
+        };
+        assert_eq!(opens(), 1);
+        let socket = start_post(
+            addr,
+            "/v4/ship/console/exchange",
+            "application/json",
+            &headers,
+            &poll,
+        );
+        let limit = Instant::now() + Duration::from_secs(4);
+        while opens() < 2 {
+            assert!(
+                Instant::now() < limit,
+                "exchange never entered native lookup"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        drop(socket);
+        // The second credential is denied while the entry exists (403).
+        // Once the handler drops, the session is gone (409), even before
+        // native lookup can resume. Never submit a second authorized poll.
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            let probe = send("exchange", &other, &poll);
+            if probe.starts_with("HTTP/1.1 409 ") {
+                break;
+            }
+            assert!(probe.starts_with("HTTP/1.1 403 "));
+            assert!(
+                Instant::now() < until,
+                "abandoned session remained registered"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        drop(ledger);
+        check_shutdown();
+        assert!(send("exchange", &headers, &poll).starts_with("HTTP/1.1 409 "));
+        println!("PASS abandoned exchange closed PTY before lease expiry and refused reuse");
+        server.abort();
+        return;
     }
     let resize = serde_json::json!({"session":id,"input":{"type":"resize","cols":100,"rows":30}})
         .to_string();

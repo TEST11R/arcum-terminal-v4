@@ -1431,6 +1431,22 @@ fn terminal_entry(
     }
     Ok(entry)
 }
+// A blocking exchange outlives a dropped HTTP future. Keep cancellation
+// in the handler so losing that future also fences the detached worker.
+struct PendingExchange<'a> {
+    access: &'a TerminalAccess,
+    id: Uuid,
+    keep_open: bool,
+}
+
+impl Drop for PendingExchange<'_> {
+    fn drop(&mut self) {
+        if !self.keep_open {
+            self.access.remove(self.id);
+        }
+    }
+}
+
 async fn terminal_exchange(
     State(s): State<Arc<NativeBridge>>,
     auth: Option<Extension<VerifiedAccount>>,
@@ -1444,6 +1460,11 @@ async fn terminal_exchange(
         return Err(StatusCode::FORBIDDEN);
     }
     let entry = terminal_entry(&t, a, q.session)?;
+    let mut pending = PendingExchange {
+        access: &t,
+        id: q.session,
+        keep_open: false,
+    };
     let input = q.input.map(|v| match v {
         ConsoleInput::Input { bytes } => Frame::Input(bytes),
         ConsoleInput::Resize { cols, rows } => Frame::Resize { cols, rows },
@@ -1452,7 +1473,6 @@ async fn terminal_exchange(
         .as_ref()
         .is_some_and(|v| v.validate(Direction::ToConnector).is_err())
     {
-        t.remove(q.session);
         return Err(StatusCode::BAD_REQUEST);
     }
     let result = tokio::task::spawn_blocking(move || {
@@ -1466,24 +1486,20 @@ async fn terminal_exchange(
             .map_err(terminal_error)
     })
     .await;
-    match result {
-        Ok(Ok(Some(Frame::Output(bytes)))) => {
-            Ok(private(serde_json::json!({"bytes":bytes,"closed":false})))
-        }
-        Ok(Ok(None)) => Ok(private(serde_json::json!({"bytes":[],"closed":false}))),
+    let bytes = match result {
+        Ok(Ok(Some(Frame::Output(bytes)))) => bytes,
+        Ok(Ok(None)) => Vec::new(),
         Ok(Ok(Some(Frame::Closed))) => {
-            t.remove(q.session);
-            Ok(private(serde_json::json!({"bytes":[],"closed":true})))
+            return Ok(private(serde_json::json!({"bytes":[],"closed":true})));
         }
-        Ok(Err(e)) => {
-            t.remove(q.session);
-            Err(e)
-        }
-        _ => {
-            t.remove(q.session);
-            Err(StatusCode::SERVICE_UNAVAILABLE)
-        }
-    }
+        Ok(Err(e)) => return Err(e),
+        _ => return Err(StatusCode::SERVICE_UNAVAILABLE),
+    };
+    // Close or expiry may have raced completion on the blocking pool.
+    terminal_entry(&t, a, q.session)?;
+    let response = private(serde_json::json!({"bytes":bytes,"closed":false}));
+    pending.keep_open = true;
+    Ok(response)
 }
 async fn terminal_close(
     State(s): State<Arc<NativeBridge>>,

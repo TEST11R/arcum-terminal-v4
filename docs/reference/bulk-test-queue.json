@@ -35,6 +35,7 @@
     },
     {
       "id": "T4-TAT02",
+      "disconnect_check": "cargo test --release --offline --locked -p arcum-connector --features live --test native_file_fast_browser_flow native_terminal_abandoned_exchange -- --exact --nocapture",
       "work": "Mount qualified cross-host terminal carrier and independent closure, test browser session and expiry; no replay after uncertainty",
       "status": "pending",
       "requires": "Canonical ANP/ZERO and independently provisioned current terminal proof source",
