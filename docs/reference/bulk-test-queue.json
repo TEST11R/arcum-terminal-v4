@@ -233,6 +233,7 @@
     },
     {
       "id": "T4-CONSOLIDATED-01",
+      "local_check": "cd ui/server-components && npm run test:browser",
       "work": "Compile consolidated main; qualify uncertain ordinary file mutation and cross-resource transfer after fresh listing, and refuse detached form submits.",
       "status": "pending",
       "requires": "Pinned source, existing SSDB client and isolated browser fixture",

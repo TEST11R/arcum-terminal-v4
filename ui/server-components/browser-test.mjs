@@ -136,6 +136,7 @@ try{
  await page.waitForFunction(()=>Array.from(document.querySelectorAll('.fm-entry')).some(x=>x.textContent.includes('refresh-failed.txt')));
 
  await clickText('.fm-toolbar button','+ File');await page.type('.fm-create input','uncertain.txt');await page.type('.fm-create textarea','committed before response failure');
+ await page.evaluate(()=>{window.oldCreate=document.querySelector('.fm-create');});
  await clickText('.fm-create button','Create');
  await page.waitForFunction(()=>document.querySelector('.fm-status')?.textContent.includes('Refresh directory before modifying files.'));
  assert.equal(await readFile(join(root,'docs','nested','uncertain.txt'),'utf8'),'committed before response failure');
@@ -147,6 +148,11 @@ try{
  await page.waitForFunction(()=>Array.from(document.querySelectorAll('.fm-entry')).some(x=>x.textContent.includes('uncertain.txt')));
  assert.equal(uncertainWrites,1);
 
+ // A delayed submit from the discarded form must not reuse the recovered listing.
+ const submissions=[];
+ page.on('request',req=>{if(req.method()==='POST'&&req.url().endsWith('/v4/ship/files'))submissions.push(req.url());});
+ await page.evaluate(()=>window.oldCreate.dispatchEvent(new Event('submit',{cancelable:true})));
+ await page.waitForNetworkIdle();assert.deepEqual(submissions,[]);
  console.log('Terminal fixture readiness:',await page.evaluate(()=>({url:location.href,fn:typeof window.startTerminal,dispose:typeof window.disposeFile,keys:Object.keys(window).filter(k=>k.includes('Terminal'))})));
  await page.waitForFunction(()=>typeof window.startTerminal==='function');
  await page.evaluate(()=>window.startTerminal());

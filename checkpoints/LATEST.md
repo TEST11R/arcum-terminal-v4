@@ -194,3 +194,5 @@ Local candidate c7a174cb9431f29af47f4c6f27057bca42d7274a passed the locked works
 V4-011 local acceptance expansion on 8712b81. Added signed delete compatibility checks, delayed observation rejection, four-slot saturation and same-Ship copy through two enrolled devices. Run the serial Linux Bridge script, workspace tests and claimed file-write authority test listed in the bulk queue. Keep cross-resource move, remote custody and Ubuntu qualification open.
 
 V4-011 File Manager follow-up on a034896. Render the validated byte count for copy and move receipts. Repeat the Chromium picker fixture and rebuild the embedded Bridge assets with the locked workspace release build. The scripted picker and enrolled HTTP checks cover separate layers.
+
+V4-011 browser regression on 36d19dc. Retain the discarded create and transfer forms in Chromium, refresh the listing after an uncertain response and dispatch a delayed submit on each old form. No new request may reach the file or workspace endpoints. Run npm run test:browser in ui/server-components.

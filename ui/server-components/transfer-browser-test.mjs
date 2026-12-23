@@ -98,12 +98,16 @@ try{
  deny=false;await send();await closed();await status('Copied 3 bytes to Destination.');assert.equal(copies(),2);
  for(const scenario of ['expired','oversized','timeout']){
   mode=scenario;const count=copies();await open(false);
+  await page.evaluate(()=>{window.oldTransfer=document.querySelector('dialog[open] form');});
   if(mode==='timeout')await shortenDeadline();
   await send();await closed();
   await status(mode==='timeout'?'timed out':mode==='oversized'?'Transfer outcome could not be confirmed':'refresh before a new transfer');
   if(mode==='timeout'){await page.evaluate(()=>window.restoreDeadline());await new Promise(resolve=>setTimeout(resolve,750));}
   assert.equal(copies(),count+1);assert.equal(await page.$$eval('.fm-entry',e=>e.length),0);
   await click('.fm-toolbar button','Refresh');await select();
+  const requests=calls.length;
+  await page.evaluate(()=>window.oldTransfer.dispatchEvent(new Event('submit',{cancelable:true})));
+  await page.waitForNetworkIdle();assert.equal(calls.length,requests);
  }
  // Hold the destination lookup until its panel has been disposed.
  let started,release;
