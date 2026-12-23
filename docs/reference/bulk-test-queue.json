@@ -1396,6 +1396,97 @@
   "executed_checks": [
     {
       "ids": [
+        "T4-U01"
+      ],
+      "scope": "Original 29 embedded workspace tests. Verified all 22 pinned files against cfbad5e10c7d11fd76cd066be84399ae1c7bc3d3.",
+      "exit": 0,
+      "source_revision": "d603c393793390a5d12b9f29c76ba9594525ea21",
+      "log": "/workspace/lab/horizon7.log"
+    },
+    {
+      "ids": [
+        "T4-U01"
+      ],
+      "scope": "31 embedded workspace tests including v1 catalog isolation, rotation, capacity and expiry. No remote execution.",
+      "exit": 0,
+      "source_revision": "f0c55b2ffcb5aeae345e4544c1faad3b5322fd65",
+      "log": "/workspace/lab/discovery7.log"
+    },
+    {
+      "ids": [
+        "T4-W03"
+      ],
+      "scope": "Offline live all-target compile after anonymous role provisioning.",
+      "exit": 0,
+      "source_revision": "f0c55b2ffcb5aeae345e4544c1faad3b5322fd65",
+      "log": "/workspace/lab/pipes-check.log"
+    },
+    {
+      "ids": [
+        "T4-CONSOLE-HTTP-01"
+      ],
+      "scope": "Uncommitted Console split on this base. Leftover device_seed access after switching to public key only.",
+      "exit": 101,
+      "source_revision": "f0c55b2ffcb5aeae345e4544c1faad3b5322fd65",
+      "log": "/workspace/lab/http7-proc.log"
+    },
+    {
+      "ids": [
+        "T4-CONSOLE-HTTP-01"
+      ],
+      "scope": "Same compile error in the separate browser command. No browser ran.",
+      "exit": 101,
+      "source_revision": "f0c55b2ffcb5aeae345e4544c1faad3b5322fd65",
+      "log": "/workspace/lab/console-proc.log"
+    },
+    {
+      "ids": [
+        "T4-CONSOLE-HTTP-01"
+      ],
+      "scope": "Separate PTY and AFP1 processes. HTTP credential isolation, input, output, resize, close, local exit and unresolved native claim.",
+      "exit": 0,
+      "source_revision": "5fab6ec903bad74407ede8d973cd7746e41355de",
+      "log": "/workspace/lab/http7-proc3.log"
+    },
+    {
+      "ids": [
+        "T4-CONSOLE-HTTP-01"
+      ],
+      "scope": "Locked offline live workspace all-target check.",
+      "exit": 0,
+      "source_revision": "5fab6ec903bad74407ede8d973cd7746e41355de",
+      "log": "/workspace/lab/proc-check3.log"
+    },
+    {
+      "ids": [
+        "T4-W03",
+        "T4-CONSOLE-HTTP-01"
+      ],
+      "scope": "170 default workspace tests.",
+      "exit": 0,
+      "source_revision": "5fab6ec903bad74407ede8d973cd7746e41355de",
+      "log": "/workspace/lab/unit7.log"
+    },
+    {
+      "ids": [
+        "T4-W03"
+      ],
+      "scope": "Serial release suite first invocation, ten primary cases including worker and attestor pipe provisioning, copy, moves, observation and saturation.",
+      "exit": 0,
+      "source_revision": "f0c55b2ffcb5aeae345e4544c1faad3b5322fd65",
+      "log": "/workspace/lab/pipes-bridge.log"
+    },
+    {
+      "ids": [
+        "T4-CONSOLE-HTTP-01"
+      ],
+      "scope": "Separate Chromium invocation used the later Console fixture built during this run. Sign-in, PTY output, input echo, close, process exit and native claim reconciliation check.",
+      "exit": 0,
+      "source_revision": "5fab6ec903bad74407ede8d973cd7746e41355de",
+      "log": "/workspace/lab/pipes-bridge.log"
+    },
+    {
+      "ids": [
         "T4-F01"
       ],
       "scope": "Four occupied opens. Disconnect did not free a slot, two 503 responses admitted no jobs and recovery completed one real listing.",

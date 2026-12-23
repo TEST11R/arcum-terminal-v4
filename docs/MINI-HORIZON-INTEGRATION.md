@@ -120,3 +120,13 @@ requires an exact generation match, and excludes the expiration instant.
 A zero-capacity entry cannot supply a catalog. The identifier format is used
 only in the test. The probe does not mount a provider or issue a dispatch.
 The local offline run passed 31 tests using the 22 pinned source files.
+
+### Upstream recheck for the local process suite
+
+The [Mini Horizon SDK at 8c6eac0](https://github.com/TEST11R/mini-horizon/blob/8c6eac00625513edde083085932838b2d23b0104/crates/mh-sdk/src/lib.rs)
+still returns `SdkError::NotQualified` from `Runtime::production()`.
+Its [CP-012 checkpoint](https://github.com/TEST11R/mini-horizon/blob/8c6eac00625513edde083085932838b2d23b0104/checkpoints/LATEST.md)
+describes a laboratory runtime. The [ANP repository at 55ee28c](https://github.com/TEST11R/arcum-protocol-build/blob/55ee28ca5fd86043597c435e3f8d1b4ceb2bfdf7/README.md)
+describes usable-v1 transport work without production release qualification.
+These are read-only source observations. The test pin remains cfbad5e10c7d.
+No remote provider was enabled.
