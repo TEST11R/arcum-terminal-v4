@@ -6,8 +6,7 @@
 //! the page primitives. An integer page reads the durable index and then drops
 //! rows outside the requested tenant.
 
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use crate::ship_authority::CallerPacing;
 
 use libssdb::client::{
     decode_matches, decode_scalars, Change, Compare, Filter, Operation, Outcome, Scalar, ScalarRef,
@@ -20,7 +19,7 @@ use uuid::Uuid;
 use crate::record::{visible, Record, CLASS_ENROLLMENT, CLASS_SERVER, CLASS_SESSION};
 use crate::schema::{
     integer_column, table_for, Kind, BATCH_LIMIT, LIST_LIMIT, OUTPUT_BYTES, PAGE_ROWS,
-    RECORD_BUDGET, REQUEST_BYTES, WAKE_MAXIMUM, WAKE_WINDOW_MS,
+    RECORD_BUDGET, REQUEST_BYTES, WAKE_WINDOW_MS,
 };
 use crate::StoreError;
 
@@ -39,7 +38,7 @@ const _: () = {
 #[derive(Clone, Debug)]
 pub struct Directory {
     path: std::path::PathBuf,
-    pace: Arc<Mutex<Vec<Instant>>>,
+    pacing: CallerPacing,
 }
 
 #[derive(Deserialize)]
@@ -123,7 +122,7 @@ impl Directory {
         }
         Ok(Self {
             path,
-            pace: Arc::new(Mutex::new(Vec::new())),
+            pacing: CallerPacing::new(session.endpoint())?,
         })
     }
 
@@ -188,7 +187,7 @@ impl Directory {
         let owned = encode(&spent)?;
         let mut refs = refs_of(&owned);
         pad_refs(&session, &mut refs)?;
-        self.pace();
+        self.pacing.admit()?;
         session
             .update(request_id(), row, version, &refs)
             .map_err(|error| match error {
@@ -248,7 +247,7 @@ impl Directory {
         let owned = encode(&next)?;
         let mut refs = refs_of(&owned);
         pad_refs(&session, &mut refs)?;
-        self.pace();
+        self.pacing.admit()?;
         session
             .update(request_id(), row, version, &refs)
             .map_err(|error| match error {
@@ -278,7 +277,7 @@ impl Directory {
         if &current != observed {
             return Err(StoreError::Conflict);
         }
-        self.pace();
+        self.pacing.admit()?;
         match session.remove(request_id(), row, revision) {
             Ok(_) => Ok(()),
             Err(libssdb::client::Error::Rejected) => Err(StoreError::Conflict),
@@ -344,7 +343,7 @@ impl Directory {
         let session = self.bind(class)?;
         let width = table_for(class).ok_or(StoreError::Decode)?.columns.len();
         let columns: Vec<u8> = (0..width as u8).collect();
-        self.pace();
+        self.pacing.admit()?;
         let page = session
             .projection_page(request_id(), &columns, after, max_rows)
             .map_err(|error| match error {
@@ -380,7 +379,7 @@ impl Directory {
         }
         let column = integer_column(class, field).ok_or(StoreError::Decode)?;
         let session = self.bind(class)?;
-        self.pace();
+        self.pacing.admit()?;
         let page = session
             .integer_range_page(request_id(), column, minimum, maximum, limit, after)
             .map_err(|error| match error {
@@ -424,7 +423,7 @@ impl Directory {
         if !visible(tenant, record.tenant_id) {
             return Err(StoreError::Denied);
         }
-        self.pace();
+        self.pacing.admit()?;
         session
             .remove(request_id(), row, version)
             .map_err(|error| StoreError::Engine(format!("remove: {error}")))?;
@@ -472,7 +471,7 @@ impl Directory {
             let owned = encode(record)?;
             let mut refs = refs_of(&owned);
             pad_refs(session, &mut refs)?;
-            self.pace();
+            self.pacing.admit()?;
             match session.update(request_id(), row, version, &refs) {
                 Ok(_) => return Ok(row),
                 Err(libssdb::client::Error::Rejected) => last = StoreError::Conflict,
@@ -532,7 +531,7 @@ impl Directory {
                     values: refs,
                 });
             }
-            self.pace();
+            self.pacing.admit()?;
             match session.commit(request_id(), &changes) {
                 Ok(_) => return Ok(next + records.len() as u64 - 1),
                 Err(libssdb::client::Error::Rejected) => {
@@ -577,7 +576,7 @@ impl Directory {
         let session = self.bind(class)?;
         let width = table_for(class).ok_or(StoreError::Decode)?.columns.len();
         let columns: Vec<u8> = (0..width as u8).collect();
-        self.pace();
+        self.pacing.admit()?;
         let outcome = session
             .submit(
                 request_id(),
@@ -626,7 +625,7 @@ impl Directory {
     }
 
     fn locate(&self, session: &Session, id: &str) -> Result<Option<u64>, StoreError> {
-        self.pace();
+        self.pacing.admit()?;
         session
             .locate(request_id(), 0, ScalarRef::Text(id))
             .map_err(|error| StoreError::Engine(format!("locate: {error}")))
@@ -640,7 +639,7 @@ impl Directory {
     ) -> Result<Option<(u64, Vec<Scalar>)>, StoreError> {
         let width = table_for(class).ok_or(StoreError::Decode)?.columns.len();
         let columns: Vec<u8> = (0..width as u8).collect();
-        self.pace();
+        self.pacing.admit()?;
         match session
             .read(request_id(), row, &columns)
             .map_err(|error| StoreError::Engine(format!("read: {error}")))?
@@ -656,6 +655,7 @@ impl Directory {
     fn bind(&self, class: i64) -> Result<Session, StoreError> {
         let table = table_for(class).ok_or(StoreError::Decode)?;
         let session = Session::open(&self.path).map_err(engine)?;
+        self.pacing.check_endpoint(session.endpoint())?;
         if !session.profile().allows_ordinary() {
             return Err(StoreError::Vault);
         }
@@ -664,6 +664,7 @@ impl Directory {
 
     fn migrate_legacy(&self) -> Result<(), StoreError> {
         let session = Session::open(&self.path).map_err(engine)?;
+        self.pacing.check_endpoint(session.endpoint())?;
         let width = session
             .endpoint()
             .tables
@@ -671,7 +672,7 @@ impl Directory {
             .find(|table| table.name == "records")
             .map(|table| table.columns as usize)
             .unwrap_or(2);
-        self.pace();
+        self.pacing.admit()?;
         let read = session
             .read(request_id(), 1, &[0, 1])
             .map_err(|error| StoreError::Engine(format!("legacy read: {error}")))?;
@@ -711,37 +712,11 @@ impl Directory {
         }
         let mut refs = vec![ScalarRef::Text(marker), ScalarRef::Integer(1)];
         refs.extend(extra);
-        self.pace();
+        self.pacing.admit()?;
         session
             .update(request_id(), 1, version, &refs)
             .map_err(|error| StoreError::Engine(format!("legacy mark: {error}")))?;
         Ok(())
-    }
-
-    fn pace(&self) {
-        let mut guard = self
-            .pace
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        loop {
-            let now = Instant::now();
-            guard.retain(|stamp| {
-                now.duration_since(*stamp) < Duration::from_millis(u64::from(WAKE_WINDOW_MS))
-            });
-            if guard.len() < WAKE_MAXIMUM as usize {
-                guard.push(now);
-                return;
-            }
-            let wait = Duration::from_millis(u64::from(WAKE_WINDOW_MS))
-                .saturating_sub(now.duration_since(guard[0]))
-                + Duration::from_millis(20);
-            drop(guard);
-            std::thread::sleep(wait);
-            guard = self
-                .pace
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-        }
     }
 }
 

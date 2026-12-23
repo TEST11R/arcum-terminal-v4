@@ -470,6 +470,18 @@ fn native_tables_migrate_restart_backup_and_reconnect() {
     guard.child = Some(serve(&bin, &dir));
     wait_for(&socket);
     wait_for(&dir.join("apps").join("arcum-restored").join("nsoe.sock"));
+    // A valid restored connection may replace a connection file. Handles
+    // opened before the change must not follow it using the old caller budget.
+    let alternate = parent.join("selected-connection");
+    let original = libssdb::client::Endpoint::read(&connection).unwrap();
+    original.write(&alternate).unwrap();
+    let pinned = Directory::open_read_only(&alternate).unwrap();
+    let restored_endpoint = libssdb::client::Endpoint::read(&reconnected).unwrap();
+    restored_endpoint.write(&alternate).unwrap();
+    assert!(matches!(
+        pinned.get(CLASS_SERVER, legacy_server, Some(legacy_tenant)),
+        Err(StoreError::Denied)
+    ));
     let copy = Directory::open(&reconnected).unwrap();
     assert_eq!(
         copy.get(CLASS_SERVER, legacy_server, Some(legacy_tenant))

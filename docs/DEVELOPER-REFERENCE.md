@@ -525,3 +525,43 @@ Asset staging attaches it only to the three stylesheet constructors in the
 locked xterm build. The page keeps scripts restricted to its own origin.
 The browser suite verifies all staged bytes against the embedded Console
 directory and rejects missing styles. Review the constructors on xterm upgrades.
+
+### Upgrade journal backup contract
+
+On a platform `POST /v1/upgrades` with a configured files root, every accepted
+request uses a separate sibling directory named `arcum-upgrade-<deployment UUID>`.
+Keep the source quiescent and its parent under exclusive trusted control. The
+updater creates the backup directory with mode 0700, preserves ordinary file
+permission bits and synchronizes files and directories before journaling.
+It rejects an existing destination, overlap, symlinks, hard-linked files,
+special files and files with special mode bits. A failed copy returns 503.
+Backups do not preserve ownership, directory modes, ACLs or extended attributes.
+
+A crash, failed synchronization or failed journal write can leave an unrecorded
+directory. Never infer successful backup or activation from directory existence.
+Keep unrecorded directories for reconciliation. The journal remains separate
+from the file copy. `applied` and rollback `restored` remain false. Older
+backup names remain untouched.
+
+### Directory pacing and local SSDB verification
+
+The compatibility Directory and native ShipAuthorityReader share proof
+reservations by reception and principal. Reopening a Directory keeps recent
+reservations. A changed caller requires a fresh Directory. Directory operations
+fail closed on budget exhaustion or invalid pacing state. Client limits remain
+24 calls per 1.1 seconds, 48 per 5.2 seconds and 1,000 per 60 seconds. A wait
+for proof capacity is bounded to six seconds, independently of I/O time.
+This does not retry rejected writes or change SSDB policy.
+
+On Linux, set `ARCUM_SSDB_PACING_DIR` to the same absolute, canonical private
+directory for all cooperating same-UID processes. Leave it unset for process-local
+accounting. Do not change modes while callers are active. A private directory
+does not coordinate different hosts or guarantee independent custody.
+
+Run `sh scripts/verify-ssdb.sh` with a locked offline Cargo cache, Python 3,
+`ARCUM_SSDB_BIN` pointing to the absolute pinned release engine executable,
+and `ARCUM_MAP_LAB` set to a short absolute scratch parent. Use a lab build
+directory through `CARGO_TARGET_DIR`. The script creates disposable state,
+runs workspace tests, builds the schema tool and serially runs release-profile
+live tests for storage, the mapper, panels, connector and MCP. Capture output
+outside the scratch directory. Run the native browser suite separately.

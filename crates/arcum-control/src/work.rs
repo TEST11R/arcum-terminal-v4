@@ -1089,20 +1089,16 @@ pub async fn upgrade(
         };
         accept_release(&installed, &public, &release).map_err(|_| bad("release"))?;
         let mut detail = format!("journal {version}");
+        let deployment = Uuid::new_v4();
         let mut copied = false;
         if let Some(root) = files_root {
-            let dest = root.with_file_name(format!(
-                "arcum-upgrade-{}-{}",
-                std::process::id(),
-                version.replace('.', "-")
-            ));
+            let dest = root.with_file_name(format!("arcum-upgrade-{deployment}"));
             backup_tree(&root, &dest).map_err(|_| unavailable())?;
             detail = format!("journal {version} backup={}", dest.display());
             copied = true;
         }
         let digest = hex::encode(Sha256::digest(&payload));
         let artifact = Uuid::new_v4();
-        let deployment = Uuid::new_v4();
         store
             .put_many(&[
                 Record::new(

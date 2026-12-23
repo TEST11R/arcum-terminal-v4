@@ -5,6 +5,33 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-SSDB-SUITE",
+      "work": "Offline serial storage, mapper, panel, connector and MCP live checks with fresh shared pacing",
+      "requires": "Pinned release SSDB engine and short local lab path",
+      "command": ["sh", "scripts/verify-ssdb.sh"],
+      "status": "pending"
+    },
+    {
+      "id": "T4-DIRECTORY-PACING",
+      "work": "Drive migration, bulk writes, backup, restore and reconnect under shared per-caller proof budgets",
+      "requires": "Pinned local SSDB and disposable TMPDIR",
+      "command": ["cargo","test","--release","--offline","--locked","-p","arcum-store","--features","live","--test","live","--","--test-threads=1"],
+      "status": "pending"
+    },
+    {
+      "id": "T4-M08-BACKUP-HTTP",
+      "work": "Confirm signed journal requests retain both backups and reject linked entries",
+      "requires": "Pinned local SSDB binary in ARCUM_SSDB_BIN and disposable TMPDIR",
+      "command": ["cargo","test","--release","--offline","--locked","-p","arcum-control","--features","live","--test","live","upgrade_journal_retains_separate_private_backups","--","--exact"],
+      "status": "pending"
+    },
+    {
+      "id": "T4-M08-BACKUP",
+      "work": "Fresh private backup trees, overlap and incomplete tree refusal, deployment-scoped journal backups",
+      "command": ["cargo", "test", "--offline", "--locked", "-p", "arcum-updater"],
+      "status": "pending"
+    },
+    {
       "id": "T4-B01",
       "work": "workspace type check",
       "command": [

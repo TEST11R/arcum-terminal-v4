@@ -1029,3 +1029,88 @@ async fn native_enrollment_route_redeems_signed_tokens_and_fences_rotation() {
     assert!(second.receipt.ceiling.read_only);
     assert_eq!(redeem(&app, &original).await.0, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn upgrade_journal_retains_separate_private_backups() {
+    use std::os::unix::fs::{symlink, DirBuilderExt, MetadataExt};
+    struct Lab {
+        bin: PathBuf,
+        parent: PathBuf,
+        child: Child,
+    }
+    impl Drop for Lab {
+        fn drop(&mut self) {
+            stop(&self.bin, &self.parent.join("db"), &mut self.child);
+            let _ = fs::remove_dir_all(&self.parent);
+        }
+    }
+    let bin = ssdb_bin();
+    let parent = std::env::temp_dir().join(format!("ub-{}", std::process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&parent).unwrap();
+    let dir = parent.join("db");
+    let files = parent.join("files");
+    fs::create_dir(&files).unwrap();
+    run(&bin, &["init", dir.to_str().unwrap()]);
+    provision(&bin, &dir);
+    let child = serve(&bin, &dir);
+    let _lab = Lab {
+        bin,
+        parent: parent.clone(),
+        child,
+    };
+    let app = dir.join("apps/arcum-terminal");
+    wait_for(&app.join("nsoe.sock"));
+    let key = SigningKey::from_bytes(&[9u8; 32]);
+    let platform = router(AppState {
+        store: Some(Directory::open(&app.join("connection")).unwrap()),
+        platform_token: Some("platform-lab-token".into()),
+        files_root: Some(files.clone()),
+        release_public: Some(key.verifying_key().to_bytes()),
+        ..AppState::bare(Panel::Platform)
+    });
+    let login = call(
+        &platform,
+        "POST",
+        "/v1/login",
+        None,
+        r#"{"token":"platform-lab-token"}"#,
+    )
+    .await;
+    assert_eq!(login.0, StatusCode::OK);
+    let admin = login.1["token"].as_str().unwrap();
+    let body = serde_json::json!({
+        "version": "0.2.0", "payload_hex": hex_of(b"release"),
+        "signature_hex": hex_of(&sign_release(&key, "0.2.0", b"release"))
+    })
+    .to_string();
+    let mut snapshots = Vec::new();
+    for contents in ["first", "second"] {
+        fs::write(files.join("agent"), contents).unwrap();
+        let (status, reply) = call(&platform, "POST", "/v1/upgrades", Some(admin), &body).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        assert_eq!(reply["applied"], false);
+        assert_eq!(reply["backup"], true);
+        let id = reply["id"].as_str().unwrap();
+        let backup = parent.join(format!("arcum-upgrade-{id}"));
+        assert_eq!(fs::metadata(&backup).unwrap().mode() & 0o777, 0o700);
+        snapshots.push(backup);
+    }
+    assert_ne!(snapshots[0], snapshots[1]);
+    symlink("agent", files.join("alias")).unwrap();
+    let (status, _) = call(&platform, "POST", "/v1/upgrades", Some(admin), &body).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(fs::read(snapshots[0].join("agent")).unwrap(), b"first");
+    assert_eq!(fs::read(snapshots[1].join("agent")).unwrap(), b"second");
+    assert_eq!(
+        fs::read_dir(&parent)
+            .unwrap()
+            .filter(|e| e
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("arcum-upgrade-"))
+            .count(),
+        2
+    );
+}

@@ -1,6 +1,14 @@
 {
   "name": "arcum-terminal",
   "version": "0.1.0",
+  "upgrade_journal_backup": {
+    "route": "POST /v1/upgrades",
+    "directory": "arcum-upgrade-<deployment UUID>",
+    "mode": "0700",
+    "requires": "quiescent plain files and trusted existing parent",
+    "copy_failure_status": 503,
+    "applied": false
+  },
   "bridge_console_styles": {"scope": "authenticated Bridge page", "policy": "Per-response style-src-elem nonce for generated xterm styles. Scripts remain self-only."},
   "production": false,
   "installer_stage_recovery": {
@@ -34,6 +42,7 @@
     "PROJECTION_PAGE"
   ],
   "commands": [
+    "sh scripts/verify-ssdb.sh",
     "sh scripts/verify-native-bridge.sh",
     "arcum-operations",
     "arcum-admin",
@@ -736,6 +745,10 @@
     "automatic_retry": false
   },
   "native_shared_pacing_candidate": {
+    "clients": ["Directory", "ShipAuthorityReader"],
+    "caller_change": "reopen required",
+    "proof_windows": [{"calls":24,"ms":1100},{"calls":48,"ms":5200}],
+    "max_proof_wait_ms": 6000,
     "platform": "linux",
     "environment": "ARCUM_SSDB_PACING_DIR",
     "scope": "same host, same trusted UID, canonical private directory, exact reception and principal",

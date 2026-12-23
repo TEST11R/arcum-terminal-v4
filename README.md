@@ -12,7 +12,7 @@ This tree is an incomplete development line, not a production release. The devel
 
 ```sh
 cargo test --workspace
-# live tests need a built `ssdb` binary; see scripts/verify-ssdb.sh
+# Live checks need ARCUM_SSDB_BIN and ARCUM_MAP_LAB. See docs/DEVELOPER-REFERENCE.md.
 cargo run -p arcum-control --bin arcum-operations
 cargo run -p arcum-control --bin arcum-admin
 cargo run -p arcum-connector

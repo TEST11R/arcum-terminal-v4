@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Shared SSDB caller pacing now covers compatibility Directory operations. Reopening a handle retains recent reservations and caller replacement requires a new handle. The local SSDB script now builds its schema tool and includes the mapper tests.
+
+- Upgrade journal requests now create separate private backups by deployment ID. A backup fails if it would merge with an existing directory, follow links or omit unsupported entries.
+
 - Bridge now issues a fresh style nonce on each authenticated page. Staged xterm applies it only to its three generated stylesheets. Added a native Chromium Console fixture using a non-root PTY.
 
 - Added a serial Linux native Bridge fixture runner and a four-process pacing regression. The browser suite now includes Inventory isolation and observation expiry. The Server v1 Console reference lists the existing `TerminalOpen` operation.

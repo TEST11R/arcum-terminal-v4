@@ -164,9 +164,62 @@ fn proof_delay_honors_burst_and_live_windows() {
 pub struct ShipAuthorityReader {
     scope: ScopeKey,
     session: Arc<Session>,
+    pacing: CallerPacing,
+}
+
+/// Shared backpressure for native and compatibility handles. A reopened
+/// connection must not spend the previous caller's reservations.
+#[derive(Clone, Debug)]
+pub(crate) struct CallerPacing {
+    caller: Caller,
     wake: Arc<Wake>,
     #[cfg(target_os = "linux")]
     shared_pacing: Option<std::path::PathBuf>,
+}
+impl CallerPacing {
+    pub(crate) fn new(endpoint: &Endpoint) -> Result<Self, StoreError> {
+        let caller = (endpoint.reception, endpoint.principal);
+        Ok(Self {
+            caller,
+            wake: shared_wake(endpoint)?,
+            #[cfg(target_os = "linux")]
+            shared_pacing: shared_pacing::configured(caller)?,
+        })
+    }
+
+    pub(crate) fn check_endpoint(&self, endpoint: &Endpoint) -> Result<(), StoreError> {
+        if self.caller != (endpoint.reception, endpoint.principal) {
+            return Err(StoreError::Denied);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn admit(&self) -> Result<(), StoreError> {
+        #[cfg(target_os = "linux")]
+        if let Some(path) = &self.shared_pacing {
+            return shared_pacing::admit(path);
+        }
+        let deadline = Instant::now() + PROOF_WAIT;
+        let wake_window = Duration::from_millis(u64::from(crate::schema::WAKE_WINDOW_MS));
+        loop {
+            let mut calls = self.wake.lock().map_err(|_| StoreError::Contract)?;
+            let now = Instant::now();
+            calls.retain(|at| now.duration_since(*at) < wake_window);
+            if calls.len() >= crate::schema::WAKE_MAXIMUM as usize {
+                return Err(StoreError::Limit);
+            }
+            let wait = proof_delay(&calls, now);
+            if wait.is_zero() {
+                calls.push(now);
+                return Ok(());
+            }
+            if now + wait > deadline {
+                return Err(StoreError::Limit);
+            }
+            drop(calls);
+            std::thread::sleep(wait);
+        }
+    }
 }
 struct MemberRow {
     row: u64,
@@ -224,36 +277,11 @@ impl ShipAuthorityReader {
         Ok(Self {
             scope,
             session: Arc::new(session),
-            wake: shared_wake(&endpoint)?,
-            #[cfg(target_os = "linux")]
-            shared_pacing: shared_pacing::configured((endpoint.reception, endpoint.principal))?,
+            pacing: CallerPacing::new(&endpoint)?,
         })
     }
     fn admit(&self) -> Result<(), StoreError> {
-        #[cfg(target_os = "linux")]
-        if let Some(path) = &self.shared_pacing {
-            return shared_pacing::admit(path);
-        }
-        let deadline = Instant::now() + PROOF_WAIT;
-        let wake_window = Duration::from_millis(u64::from(crate::schema::WAKE_WINDOW_MS));
-        loop {
-            let mut calls = self.wake.lock().map_err(|_| StoreError::Contract)?;
-            let now = Instant::now();
-            calls.retain(|at| now.duration_since(*at) < wake_window);
-            if calls.len() >= crate::schema::WAKE_MAXIMUM as usize {
-                return Err(StoreError::Limit);
-            }
-            let wait = proof_delay(&calls, now);
-            if wait.is_zero() {
-                calls.push(now);
-                return Ok(());
-            }
-            if now + wait > deadline {
-                return Err(StoreError::Limit);
-            }
-            drop(calls);
-            std::thread::sleep(wait);
-        }
+        self.pacing.admit()
     }
     fn snapshot(&self, scope: ScopeKey) -> Result<Snapshot, StoreError> {
         if scope != self.scope {

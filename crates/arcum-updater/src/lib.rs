@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -67,32 +67,86 @@ pub fn manifest_bytes(version: &str, payload: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Copy a directory tree into a new backup folder. Refuses to write into the source.
-pub fn backup_tree(
-    source: &std::path::Path,
-    destination: &std::path::Path,
-) -> Result<u64, UpgradeError> {
-    if !source.is_dir() || destination.starts_with(source) {
+/// Copy a quiescent, exclusively managed plain-file tree into a fresh private
+/// directory under an existing trusted parent. A directory left by a crash
+/// does not prove completion. Only journal a backup after this returns Ok.
+pub fn backup_tree(source: &Path, destination: &Path) -> Result<u64, UpgradeError> {
+    let _lock = UPGRADE_FILES.lock().map_err(|_| UpgradeError::Backup)?;
+    if !fs::symlink_metadata(source)
+        .map_err(|_| UpgradeError::Backup)?
+        .is_dir()
+    {
         return Err(UpgradeError::Backup);
     }
-    std::fs::create_dir_all(destination).map_err(|_| UpgradeError::Backup)?;
-    copy_dir(source, destination)
+    let source = source.canonicalize().map_err(|_| UpgradeError::Backup)?;
+    let name = destination.file_name().ok_or(UpgradeError::Backup)?;
+    let parent = destination.parent().ok_or(UpgradeError::Backup)?;
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    let parent = parent.canonicalize().map_err(|_| UpgradeError::Backup)?;
+    if parent.starts_with(&source) {
+        return Err(UpgradeError::Backup);
+    }
+    let directory = File::open(&parent).map_err(|_| UpgradeError::Backup)?;
+    let destination = parent.join(name);
+    // Exclusive creation is also the ownership boundary for cleanup on error.
+    private_directory(&destination)?;
+    match copy_dir(&source, &destination) {
+        Ok(count) => {
+            directory
+                .sync_all()
+                .map_err(|_| UpgradeError::CommitUncertain)?;
+            Ok(count)
+        }
+        Err(error) => {
+            let _ = fs::remove_dir_all(&destination);
+            Err(error)
+        }
+    }
 }
 
-fn copy_dir(source: &std::path::Path, destination: &std::path::Path) -> Result<u64, UpgradeError> {
+fn private_directory(path: &Path) -> Result<(), UpgradeError> {
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(path)
+        .map_err(|_| UpgradeError::Backup)
+}
+
+fn copy_dir(source: &Path, destination: &Path) -> Result<u64, UpgradeError> {
     let mut count = 0u64;
-    for entry in std::fs::read_dir(source).map_err(|_| UpgradeError::Backup)? {
+    for entry in fs::read_dir(source).map_err(|_| UpgradeError::Backup)? {
         let entry = entry.map_err(|_| UpgradeError::Backup)?;
         let target = destination.join(entry.file_name());
-        let file_type = entry.file_type().map_err(|_| UpgradeError::Backup)?;
-        if file_type.is_dir() {
-            std::fs::create_dir_all(&target).map_err(|_| UpgradeError::Backup)?;
+        if entry
+            .file_type()
+            .map_err(|_| UpgradeError::Backup)?
+            .is_dir()
+        {
+            private_directory(&target)?;
             count += copy_dir(&entry.path(), &target)?;
-        } else if file_type.is_file() {
-            std::fs::copy(entry.path(), &target).map_err(|_| UpgradeError::Backup)?;
+        } else {
+            // Reject links, sockets and special files instead of silently omitting them.
+            let (mut input, mode) = open_regular(&entry.path())?;
+            let mut output = OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(&target)
+                .map_err(|_| UpgradeError::Backup)?;
+            io::copy(&mut input, &mut output).map_err(|_| UpgradeError::Backup)?;
+            output
+                .set_permissions(fs::Permissions::from_mode(mode))
+                .and_then(|()| output.sync_all())
+                .map_err(|_| UpgradeError::Backup)?;
             count += 1;
         }
     }
+    File::open(destination)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|_| UpgradeError::Backup)?;
     Ok(count)
 }
 
@@ -453,6 +507,56 @@ mod tests {
         );
         assert_eq!(fs::read(&unrelated).unwrap(), b"canary");
         assert_eq!(fs::read(f.file()).unwrap(), b"original");
+    }
+
+    #[test]
+    fn backup_never_merges_or_replaces_existing_bytes() {
+        let f = Fixture::new();
+        let source = f.0.join("source");
+        let dest = f.0.join("saved");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("agent"), b"original").unwrap();
+        fs::set_permissions(source.join("agent"), fs::Permissions::from_mode(0o750)).unwrap();
+        assert_eq!(backup_tree(&source, &dest), Ok(1));
+        assert_eq!(fs::metadata(&dest).unwrap().mode() & 0o777, 0o700);
+        assert_eq!(
+            fs::metadata(dest.join("agent")).unwrap().mode() & 0o777,
+            0o750
+        );
+        fs::write(source.join("agent"), b"changed").unwrap();
+        assert_eq!(backup_tree(&source, &dest), Err(UpgradeError::Backup));
+        assert_eq!(fs::read(dest.join("agent")).unwrap(), b"original");
+    }
+
+    #[test]
+    fn backup_rejects_aliases_and_incomplete_trees() {
+        let f = Fixture::new();
+        let source = f.0.join("source");
+        let dest = f.0.join("saved");
+        let alias = f.0.join("alias");
+        fs::create_dir(&source).unwrap();
+        symlink(&source, &alias).unwrap();
+        for (src, dst) in [
+            (&alias, &dest),
+            (&source, &alias),
+            (&source, &alias.join("inside")),
+        ] {
+            assert_eq!(backup_tree(src, dst), Err(UpgradeError::Backup));
+        }
+        assert!(!source.join("inside").exists());
+        fs::write(source.join("agent"), b"original").unwrap();
+        let special = source.join("special");
+        symlink("agent", &special).unwrap();
+        assert_eq!(backup_tree(&source, &dest), Err(UpgradeError::Backup));
+        assert!(!dest.exists());
+        fs::remove_file(&special).unwrap();
+        fs::hard_link(source.join("agent"), &special).unwrap();
+        assert_eq!(backup_tree(&source, &dest), Err(UpgradeError::Backup));
+        assert!(!dest.exists());
+        fs::remove_file(&special).unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(&special).unwrap();
+        assert_eq!(backup_tree(&source, &dest), Err(UpgradeError::Backup));
+        assert!(!dest.exists());
     }
 
     #[test]
