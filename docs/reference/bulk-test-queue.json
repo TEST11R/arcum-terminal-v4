@@ -65,6 +65,8 @@
     },
     {
       "id": "T4-CONSOLE-HTTP-01",
+      "local_check": "sh scripts/verify-native-bridge.sh",
+      "local_scope": "Separate PTY worker and AFP1 proof process. Observe local worker exit after HTTP and Chromium close. No cross-host closure claim.",
       "status": "pending",
       "work": "Qualify real native browser console with separate worker and independent closure, exact credential scope, input/output, resize and cancellation; connect Mini Horizon cross-host carrier and verify live topology.",
       "requires": "Qualified runtime provider, canonical ANP/ZERO, signed current terminal proof and full locked build",

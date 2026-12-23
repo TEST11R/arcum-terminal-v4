@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Split the native Console test into Bridge, PTY and proof processes. The fixture now checks worker exit and the unresolved native claim separately.
+
 - Moved native fixture signing material to single-use pipes and added scoped Mini Horizon discovery tests.
 
 - Added a non-root PTY regression that terminates the separate terminal proof process during a live session.
