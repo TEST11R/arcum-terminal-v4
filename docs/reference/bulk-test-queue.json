@@ -5,172 +5,10 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
-      "id": "T4-B04",
-      "work": "full workspace unit and native suite",
-      "command": [
-        "cargo",
-        "test",
-        "--workspace",
-        "--locked",
-        "--features",
-        "arcum-control/live,arcum-connector/live,arcum-store/live"
-      ],
-      "status": "pending",
-      "requires": "Isolated engine and full live-test environment per developer reference; explicitly run ignored non-root tests separately. Zero-test runs do not qualify a gate."
-    },
-    {
       "id": "T4-B08",
       "work": "real remote File Manager, xterm and MCP handover",
       "status": "blocked",
       "requires": "Native HTTP admission and independent transport qualification, actual AMF/Auth/ANP/ZERO wiring, installer qualification; not completed in this candidate."
-    },
-    {
-      "id": "T4-F01",
-      "local_check": "sh scripts/verify-native-bridge.sh",
-      "work": "Hold four authorized file workers open in a disposable Bridge fixture, expect HTTP 503 for a fifth without a native admission, disconnect a client and verify capacity stays held until the native worker finishes",
-      "requires": "Extend the isolated native File Manager integration fixture with a controllable provisioned runtime",
-      "source_base": "626d759287b035f61ac67c8484393388de67fc5c",
-      "status": "pending",
-      "environment": "isolated Linux sandbox",
-      "source_revision": "a52965cbc5e01489926bddba305078256613bd6c"
-    },
-    {
-      "id": "T4-G01",
-      "local_check": "sh scripts/verify-native-bridge.sh",
-      "work": "Native copy between two enrolled resources. Verify exact grants, same-Ship context, destination generation change, the 2 KiB bound, create-only behavior, uncertain response handling and source retention.",
-      "status": "pending",
-      "source_base": "33d8db3273643995081c003460a2b4a471bedda5",
-      "environment": "isolated native Bridge fixture; extend fixture with two qualified resources",
-      "source_revision": "f3eda6f62fd21501f806583e4dbe99cf6d30879c"
-    },
-    {
-      "id": "T4-G02",
-      "local_check": "cd ui/server-components && node transfer-browser-test.mjs",
-      "work": "Qualify the browser copy picker by toolbar and context click, destination lookup failure, expired grant, cancellation, stale tab, confirmed byte count, and timeout without auto-replay",
-      "status": "pending",
-      "environment": "isolated Chromium Bridge fixture",
-      "requires": "Extend the browser fixture with two visible file-enabled resources and signed native read/create operations",
-      "source_revision": "5dde18479f29b305065db1c7fc42d82aa1f2de49"
-    },
-    {
-      "id": "T4-P01",
-      "local_check": "sh scripts/verify-native-bridge.sh && cargo test --offline --locked -p arcum-control native_observation",
-      "work": "Reject observations that expire during native authority lookup; enforce the same age/skew at cache publication and projection; never compute CPU across Ships",
-      "command": [
-        "cargo",
-        "test",
-        "--locked",
-        "-p",
-        "arcum-control",
-        "native_observation::tests"
-      ],
-      "status": "pending",
-      "source_base": "3b1c30b96e0bcb7e16b361d1e9e32dd46e8b811b",
-      "environment": "isolated Linux native lab",
-      "requires": "Native delayed-verification end-to-end fixture remains separate"
-    },
-    {
-      "id": "T4-P02",
-      "local_check": "sh scripts/verify-native-bridge.sh && cargo test --offline --locked -p arcum-control native_observation",
-      "work": "Verify a signed sample that completes after a newer sample cannot replace it. Cover same-generation timestamp regression and connector generation rotation.",
-      "command": [
-        "cargo",
-        "test",
-        "--locked",
-        "-p",
-        "arcum-control",
-        "native_observation::tests"
-      ],
-      "source_base": "1856439",
-      "status": "pending",
-      "environment": "isolated local Linux sandbox",
-      "source_revision": "0ce59f7a0de2bf9814692ac995dcda58650b5a44"
-    },
-    {
-      "id": "T4-G03",
-      "local_check": "sh scripts/verify-native-bridge.sh",
-      "work": "Confirm private copy response correlates the authorized source and destination jobs with their entries in the scoped operation history",
-      "requires": "T4-G01 two-resource native fixture",
-      "status": "pending",
-      "environment": "isolated Linux sandbox",
-      "source_revision": "821fffc8046213cb8f6978b259de529dcb1ea03a"
-    },
-    {
-      "id": "T4-G04",
-      "local_check": "cargo test --offline --locked --workspace --no-fail-fast",
-      "work": "Conditional delete refuses a same-content replacement inode. The legacy delete encoding remains byte-compatible and the conditional identity is signed.",
-      "status": "pending",
-      "environment": "isolated native Linux sandbox",
-      "command": [
-        "cargo",
-        "test",
-        "--locked",
-        "-p",
-        "arcum-connector",
-        "actual_directory_and_file_operations"
-      ],
-      "source_revision": "6a9bbaacaa91d92b61df6168ebfb04047aaa278c"
-    },
-    {
-      "id": "T4-G05",
-      "local_check": "cargo test --offline --locked --workspace --no-fail-fast",
-      "work": "Verify signed conditional file identity and backward-compatible legacy delete encoding",
-      "status": "pending",
-      "environment": "isolated Linux sandbox",
-      "command": [
-        "cargo",
-        "test",
-        "--locked",
-        "-p",
-        "arcum-domain",
-        "typed_read"
-      ],
-      "source_revision": "6a9bbaacaa91d92b61df6168ebfb04047aaa278c"
-    },
-    {
-      "id": "T4-G06",
-      "local_check": "cargo test --offline --locked --release -p arcum-connector --features live --test native_file_fast_browser_flow native_move_ -- --nocapture --test-threads=1",
-      "status": "pending",
-      "environment": "isolated native Bridge fixture",
-      "requires": "Two enrolled resources with exact stat/read/create/remove grants",
-      "work": "Qualify same-Ship cross-resource move: require signed source identity, retain source on failed or uncertain create, refuse replaced source, report partial success, verify returned native jobs, reject stale grants and manual replay without overwriting destination",
-      "source_revision": "b2550dbf22c2c420748b681bd0d6e377b2e33a86"
-    },
-    {
-      "id": "T4-W01",
-      "local_check": "cargo test --release --offline --locked -p arcum-store --features live --test mapper_live native_current_claimed_file_write_authority -- --exact --nocapture",
-      "work": "Native claimed file-write authority: valid exact worker, read-path denial, wrong worker key, forged/substituted dispatch and cancellation",
-      "command": [
-        "cargo",
-        "test",
-        "--locked",
-        "-p",
-        "arcum-store",
-        "--features",
-        "live",
-        "--test",
-        "mapper_live",
-        "native_current_claimed_file_write_authority",
-        "--",
-        "--exact",
-        "--nocapture"
-      ],
-      "status": "pending",
-      "requires": "Pinned disposable native engine and short non-production ARCUM_MAP_LAB."
-    },
-    {
-      "id": "T4-W02",
-      "local_check": "cargo test --offline --locked -p arcum-connector --lib",
-      "work": "Independent read/write proof scopes and exact provisioned write pins",
-      "command": [
-        "cargo",
-        "test",
-        "--locked",
-        "-p",
-        "arcum-connector",
-        "--lib"
-      ],
-      "status": "pending"
     },
     {
       "id": "T4-W03",
@@ -191,25 +29,6 @@
         "--",
         "--exact",
         "--nocapture"
-      ]
-    },
-    {
-      "id": "T4-TAT01",
-      "local_check": "cargo test --offline --locked --release -p arcum-connector --features live --test native_file_fast_browser_flow native_terminal_independent_attestor_loss -- --exact --nocapture",
-      "work": "Actual independent native terminal attestor process, successful AFP1 5/6 exchange, peer identity, repeated fresh proof and loss revocation through actual PTY; cross-host transport and browser separate",
-      "status": "pending",
-      "requires": "Qualified deployment composition and native proof service; no cached authority",
-      "command": [
-        "cargo",
-        "test",
-        "--locked",
-        "-p",
-        "arcum-connector",
-        "--features",
-        "live",
-        "--",
-        "--include-ignored",
-        "--test-threads=1"
       ]
     },
     {
@@ -234,58 +53,11 @@
       ]
     },
     {
-      "id": "T4-CONSOLIDATED-01",
-      "local_check": "cd ui/server-components && npm run test:browser",
-      "work": "Compile consolidated main; qualify uncertain ordinary file mutation and cross-resource transfer after fresh listing, and refuse detached form submits.",
-      "status": "pending",
-      "requires": "Pinned source, existing SSDB client and isolated browser fixture",
-      "command": [
-        "node",
-        "ui/server-components/browser-test.mjs"
-      ]
-    },
-    {
-      "id": "T4-CONSOLIDATED-02",
-      "work": "Compile consolidated all-target Rust workspace; retain independent-host transport and native authority gates.",
-      "status": "pending",
-      "requires": "Pinned local SSDB engine source and locked dependencies",
-      "command": [
-        "cargo",
-        "check",
-        "--locked",
-        "--offline",
-        "--workspace",
-        "--all-targets"
-      ]
-    },
-    {
       "id": "T4-U01",
       "source_revision": "8be498d1a942c0aa44614a9036ef32f3b99b644e",
       "status": "pending",
       "environment": "local sandbox and two provisioned VPSs",
       "work": "Qualify the combined source with Bridge on srv22073 and destination on srv22075. Preserve canonical ANP and ZERO gates and verify the embedded runtime path before claiming remote execution."
-    },
-    {
-      "id": "T4-PACE-SHARED-01",
-      "local_check": "cargo test --offline --locked -p arcum-store --lib shared_pacing -- --test-threads=1",
-      "status": "pending",
-      "work": "Qualify process-shared SSDB client pacing for Bridge and independent attestor, including shared caller limits, child restart, invalid ledger, time bounds and actual native HTTP write receipt.",
-      "requires": "Same host and trusted same-UID private local pacing directory supplied to both processes through ARCUM_SSDB_PACING_DIR; distinct-UID custody and cross-host budget coordination not provided by this candidate.",
-      "command": [
-        "cargo",
-        "test",
-        "--locked",
-        "-p",
-        "arcum-connector",
-        "--features",
-        "live",
-        "--test",
-        "native_file_fast_browser_flow",
-        "native_disposable_file_write_http_flow",
-        "--",
-        "--exact",
-        "--nocapture"
-      ]
     },
     {
       "id": "T4-CONSOLE-HTTP-01",
@@ -1016,6 +788,266 @@
   },
   "completed_checks": [
     {
+      "id": "T4-B04",
+      "work": "full workspace unit and native suite",
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--locked",
+        "--features",
+        "arcum-control/live,arcum-connector/live,arcum-store/live"
+      ],
+      "status": "passed",
+      "requires": "Isolated engine and full live-test environment per developer reference; explicitly run ignored non-root tests separately. Zero-test runs do not qualify a gate.",
+      "product_revision": "36d19dca142016643e954712c0a00ae9b35016db",
+      "scope": "Release profile, all three live features, pinned release engine and serial execution. Separate non-root tests and Chromium Console in unpriv4 and bridge-all3."
+    },
+    {
+      "id": "T4-F01",
+      "local_check": "sh scripts/verify-native-bridge.sh",
+      "work": "Hold four authorized file workers open in a disposable Bridge fixture, expect HTTP 503 for a fifth without a native admission, disconnect a client and verify capacity stays held until the native worker finishes",
+      "requires": "Extend the isolated native File Manager integration fixture with a controllable provisioned runtime",
+      "source_base": "626d759287b035f61ac67c8484393388de67fc5c",
+      "status": "passed",
+      "environment": "isolated Linux sandbox",
+      "source_revision": "a52965cbc5e01489926bddba305078256613bd6c",
+      "product_revision": "a03489679a25d7d5ced04b7ef504e7a081b2cc0a",
+      "scope": "Four occupied opens. Disconnect did not free a slot, two 503 responses admitted no jobs and recovery completed one real listing."
+    },
+    {
+      "id": "T4-G01",
+      "local_check": "sh scripts/verify-native-bridge.sh",
+      "work": "Native copy between two enrolled resources. Verify exact grants, same-Ship context, destination generation change, the 2 KiB bound, create-only behavior, uncertain response handling and source retention.",
+      "status": "passed",
+      "source_base": "33d8db3273643995081c003460a2b4a471bedda5",
+      "environment": "isolated native Bridge fixture; extend fixture with two qualified resources",
+      "source_revision": "f3eda6f62fd21501f806583e4dbe99cf6d30879c",
+      "product_revision": "a03489679a25d7d5ced04b7ef504e7a081b2cc0a",
+      "scope": "Native same-Ship binary copy between two devices, exact grants, job receipts and scoped history, 2048/2049 boundary, lost response, collision and generation change."
+    },
+    {
+      "id": "T4-G02",
+      "local_check": "cd ui/server-components && node transfer-browser-test.mjs",
+      "work": "Qualify the browser copy picker by toolbar and context click, destination lookup failure, expired grant, cancellation, stale tab, confirmed byte count, and timeout without auto-replay",
+      "status": "passed",
+      "environment": "isolated Chromium Bridge fixture",
+      "requires": "Extend the browser fixture with two visible file-enabled resources and signed native read/create operations",
+      "source_revision": "5dde18479f29b305065db1c7fc42d82aa1f2de49",
+      "product_revision": "36d19dca142016643e954712c0a00ae9b35016db",
+      "scope": "Scripted Chromium toolbar and context copies. Count display, cancellation, lookup denial, 403 after lookup, bad receipt, panel disposal and timeout without replay."
+    },
+    {
+      "id": "T4-P01",
+      "local_check": "sh scripts/verify-native-bridge.sh && cargo test --offline --locked -p arcum-control native_observation",
+      "work": "Reject observations that expire during native authority lookup; enforce the same age/skew at cache publication and projection; never compute CPU across Ships",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "native_observation::tests"
+      ],
+      "status": "passed",
+      "source_base": "3b1c30b96e0bcb7e16b361d1e9e32dd46e8b811b",
+      "environment": "isolated Linux native lab",
+      "requires": "Native delayed-verification end-to-end fixture remains separate",
+      "product_revision": "a03489679a25d7d5ced04b7ef504e7a081b2cc0a",
+      "scope": "Signed delayed, out-of-order and retired-device observations refused. See obs3 for cache publication, skew and Ship isolation."
+    },
+    {
+      "id": "T4-P02",
+      "local_check": "sh scripts/verify-native-bridge.sh && cargo test --offline --locked -p arcum-control native_observation",
+      "work": "Verify a signed sample that completes after a newer sample cannot replace it. Cover same-generation timestamp regression and connector generation rotation.",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "native_observation::tests"
+      ],
+      "source_base": "1856439",
+      "status": "passed",
+      "environment": "isolated local Linux sandbox",
+      "source_revision": "0ce59f7a0de2bf9814692ac995dcda58650b5a44",
+      "product_revision": "a03489679a25d7d5ced04b7ef504e7a081b2cc0a",
+      "scope": "Signed delayed, out-of-order and retired-device observations refused. See obs3 for cache publication, skew and Ship isolation."
+    },
+    {
+      "id": "T4-G03",
+      "local_check": "sh scripts/verify-native-bridge.sh",
+      "work": "Confirm private copy response correlates the authorized source and destination jobs with their entries in the scoped operation history",
+      "requires": "T4-G01 two-resource native fixture",
+      "status": "passed",
+      "environment": "isolated Linux sandbox",
+      "source_revision": "821fffc8046213cb8f6978b259de529dcb1ea03a",
+      "product_revision": "a03489679a25d7d5ced04b7ef504e7a081b2cc0a",
+      "scope": "Native same-Ship binary copy between two devices, exact grants, job receipts and scoped history, 2048/2049 boundary, lost response, collision and generation change."
+    },
+    {
+      "id": "T4-G04",
+      "local_check": "cargo test --offline --locked --workspace --no-fail-fast",
+      "work": "Conditional delete refuses a same-content replacement inode. The legacy delete encoding remains byte-compatible and the conditional identity is signed.",
+      "status": "passed",
+      "environment": "isolated native Linux sandbox",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-connector",
+        "actual_directory_and_file_operations"
+      ],
+      "source_revision": "6a9bbaacaa91d92b61df6168ebfb04047aaa278c",
+      "product_revision": "36d19dca142016643e954712c0a00ae9b35016db",
+      "scope": "Real same-content inode substitution refused. Exact legacy JSON and binary bytes verified. Changed or removed identity invalidated the dispatch signature."
+    },
+    {
+      "id": "T4-G05",
+      "local_check": "cargo test --offline --locked --workspace --no-fail-fast",
+      "work": "Verify signed conditional file identity and backward-compatible legacy delete encoding",
+      "status": "passed",
+      "environment": "isolated Linux sandbox",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-domain",
+        "typed_read"
+      ],
+      "source_revision": "6a9bbaacaa91d92b61df6168ebfb04047aaa278c",
+      "product_revision": "36d19dca142016643e954712c0a00ae9b35016db",
+      "scope": "Real same-content inode substitution refused. Exact legacy JSON and binary bytes verified. Changed or removed identity invalidated the dispatch signature."
+    },
+    {
+      "id": "T4-G06",
+      "local_check": "cargo test --offline --locked --release -p arcum-connector --features live --test native_file_fast_browser_flow native_move_ -- --nocapture --test-threads=1",
+      "status": "passed",
+      "environment": "isolated native Bridge fixture",
+      "requires": "Two enrolled resources with exact stat/read/create/remove grants",
+      "work": "Qualify same-Ship cross-resource move: require signed source identity, retain source on failed or uncertain create, refuse replaced source, report partial success, verify returned native jobs, reject stale grants and manual replay without overwriting destination",
+      "source_revision": "b2550dbf22c2c420748b681bd0d6e377b2e33a86",
+      "product_revision": "4a1f14cad5a7a2f9da7c3508462ddd716f4d1d45",
+      "scope": "Confirmed move, job IDs, inode substitution, partial result and manual collision. See uncertain5 for lost closure and revocation."
+    },
+    {
+      "id": "T4-W01",
+      "local_check": "cargo test --release --offline --locked -p arcum-store --features live --test mapper_live native_current_claimed_file_write_authority -- --exact --nocapture",
+      "work": "Native claimed file-write authority: valid exact worker, read-path denial, wrong worker key, forged/substituted dispatch and cancellation",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-store",
+        "--features",
+        "live",
+        "--test",
+        "mapper_live",
+        "native_current_claimed_file_write_authority",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "requires": "Pinned disposable native engine and short non-production ARCUM_MAP_LAB.",
+      "product_revision": "a03489679a25d7d5ced04b7ef504e7a081b2cc0a",
+      "scope": "Pinned SSDB current claimed write authority including read-path refusal, wrong worker, substituted dispatch, forged lease and cancellation."
+    },
+    {
+      "id": "T4-W02",
+      "local_check": "cargo test --offline --locked -p arcum-connector --lib",
+      "work": "Independent read/write proof scopes and exact provisioned write pins",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-connector",
+        "--lib"
+      ],
+      "status": "passed",
+      "product_revision": "a03489679a25d7d5ced04b7ef504e7a081b2cc0a",
+      "scope": "Separate one-shot read and write frames and exact provisioned write-kind and binding checks."
+    },
+    {
+      "id": "T4-TAT01",
+      "local_check": "cargo test --offline --locked --release -p arcum-connector --features live --test native_file_fast_browser_flow native_terminal_independent_attestor_loss -- --exact --nocapture",
+      "work": "Actual independent native terminal attestor process, successful AFP1 5/6 exchange, peer identity, repeated fresh proof and loss revocation through actual PTY; cross-host transport and browser separate",
+      "status": "passed",
+      "requires": "Qualified deployment composition and native proof service; no cached authority",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-connector",
+        "--features",
+        "live",
+        "--",
+        "--include-ignored",
+        "--test-threads=1"
+      ],
+      "product_revision": "72f3febb9d632049fcdfe10f5d8b5353cda9c9fe",
+      "scope": "Linux local proof process, UID/PID-pinned AFP1 terminal proof requests, actual PTY echo and denial after killing the attestor. Same account, fixture key provisioning, no deployment or cross-host closure."
+    },
+    {
+      "id": "T4-CONSOLIDATED-01",
+      "local_check": "cd ui/server-components && npm run test:browser",
+      "work": "Compile consolidated main; qualify uncertain ordinary file mutation and cross-resource transfer after fresh listing, and refuse detached form submits.",
+      "status": "passed",
+      "requires": "Pinned source, existing SSDB client and isolated browser fixture",
+      "command": [
+        "node",
+        "ui/server-components/browser-test.mjs"
+      ],
+      "product_revision": "f8a1137baa7f01f516f30fd1ff3e2db83d998a77",
+      "scope": "Reissued submit events on detached create and transfer forms after refreshing an uncertain outcome. No requests issued. Scripted Chromium."
+    },
+    {
+      "id": "T4-CONSOLIDATED-02",
+      "work": "Compile consolidated all-target Rust workspace; retain independent-host transport and native authority gates.",
+      "status": "passed",
+      "requires": "Pinned local SSDB engine source and locked dependencies",
+      "command": [
+        "cargo",
+        "check",
+        "--locked",
+        "--offline",
+        "--workspace",
+        "--all-targets"
+      ],
+      "product_revision": "36d19dca142016643e954712c0a00ae9b35016db",
+      "scope": "Offline locked all-target check, default features. Live-feature check recorded separately. Cross-host qualification remains pending."
+    },
+    {
+      "id": "T4-PACE-SHARED-01",
+      "local_check": "cargo test --offline --locked -p arcum-store --lib shared_pacing -- --test-threads=1",
+      "status": "passed",
+      "work": "Qualify process-shared SSDB client pacing for Bridge and independent attestor, including shared caller limits, child restart, invalid ledger, time bounds and actual native HTTP write receipt.",
+      "requires": "Same host and trusted same-UID private local pacing directory supplied to both processes through ARCUM_SSDB_PACING_DIR; distinct-UID custody and cross-host budget coordination not provided by this candidate.",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-connector",
+        "--features",
+        "live",
+        "--test",
+        "native_file_fast_browser_flow",
+        "native_disposable_file_write_http_flow",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "product_revision": "4a1f14cad5a7a2f9da7c3508462ddd716f4d1d45",
+      "scope": "Nine same-account pacing cases, including full ledger after child restart, bad ledger, lock contention and burst bounds. See http5 for signed native receipt."
+    },
+    {
       "id": "T4-SSDB-SUITE",
       "work": "Offline serial storage, mapper, panel, connector and MCP live checks with fresh shared pacing",
       "requires": "Pinned release SSDB engine and short local lab path",
@@ -1356,6 +1388,261 @@
     }
   ],
   "executed_checks": [
+    {
+      "ids": [
+        "T4-F01"
+      ],
+      "scope": "Four occupied opens. Disconnect did not free a slot, two 503 responses admitted no jobs and recovery completed one real listing.",
+      "exit": 0,
+      "source_revision": "a03489679a25d7d5ced04b7ef504e7a081b2cc0a",
+      "log": "/workspace/lab/bridge-all3.log"
+    },
+    {
+      "ids": [
+        "T4-G01",
+        "T4-G03"
+      ],
+      "scope": "Native same-Ship binary copy between two devices, exact grants, job receipts and scoped history, 2048/2049 boundary, lost response, collision and generation change.",
+      "exit": 0,
+      "source_revision": "a03489679a25d7d5ced04b7ef504e7a081b2cc0a",
+      "log": "/workspace/lab/bridge-all3.log"
+    },
+    {
+      "ids": [
+        "T4-P01",
+        "T4-P02"
+      ],
+      "scope": "Signed delayed, out-of-order and retired-device observations refused. See obs3 for cache publication, skew and Ship isolation.",
+      "exit": 0,
+      "source_revision": "a03489679a25d7d5ced04b7ef504e7a081b2cc0a",
+      "log": "/workspace/lab/bridge-all3.log"
+    },
+    {
+      "ids": [],
+      "scope": "Five observation and cache tests including late publication and cross-Ship separation.",
+      "exit": 0,
+      "source_revision": "a03489679a25d7d5ced04b7ef504e7a081b2cc0a",
+      "log": "/workspace/lab/obs3.log"
+    },
+    {
+      "ids": [
+        "T4-G04",
+        "T4-G05"
+      ],
+      "scope": "Real same-content inode substitution refused. Exact legacy JSON and binary bytes verified. Changed or removed identity invalidated the dispatch signature.",
+      "exit": 0,
+      "source_revision": "36d19dca142016643e954712c0a00ae9b35016db",
+      "log": "/workspace/lab/unit4.log"
+    },
+    {
+      "ids": [
+        "T4-W01"
+      ],
+      "scope": "Pinned SSDB current claimed write authority including read-path refusal, wrong worker, substituted dispatch, forged lease and cancellation.",
+      "exit": 0,
+      "source_revision": "a03489679a25d7d5ced04b7ef504e7a081b2cc0a",
+      "log": "/workspace/lab/write3.log"
+    },
+    {
+      "ids": [
+        "T4-W02"
+      ],
+      "scope": "Separate one-shot read and write frames and exact provisioned write-kind and binding checks.",
+      "exit": 0,
+      "source_revision": "a03489679a25d7d5ced04b7ef504e7a081b2cc0a",
+      "log": "/workspace/lab/connector3.log"
+    },
+    {
+      "ids": [
+        "T4-G02"
+      ],
+      "scope": "Scripted Chromium toolbar and context copies. Count display, cancellation, lookup denial, 403 after lookup, bad receipt, panel disposal and timeout without replay.",
+      "exit": 0,
+      "source_revision": "36d19dca142016643e954712c0a00ae9b35016db",
+      "log": "/workspace/lab/ui3.log"
+    },
+    {
+      "ids": [
+        "T4-CONSOLIDATED-01"
+      ],
+      "scope": "Reissued submit events on detached create and transfer forms after refreshing an uncertain outcome. No requests issued. Scripted Chromium.",
+      "exit": 0,
+      "source_revision": "f8a1137baa7f01f516f30fd1ff3e2db83d998a77",
+      "log": "/workspace/lab/ui4.log"
+    },
+    {
+      "ids": [
+        "T4-CONSOLIDATED-02"
+      ],
+      "scope": "Offline locked all-target check, default features. Live-feature check recorded separately. Cross-host qualification remains pending.",
+      "exit": 0,
+      "source_revision": "36d19dca142016643e954712c0a00ae9b35016db",
+      "log": "/workspace/lab/default4.log"
+    },
+    {
+      "ids": [],
+      "scope": "All-target workspace check with live features.",
+      "exit": 0,
+      "source_revision": "36d19dca142016643e954712c0a00ae9b35016db",
+      "log": "/workspace/lab/check4.log"
+    },
+    {
+      "ids": [],
+      "scope": "Five unprivileged tests selected separately, including peer refusal and real PTY.",
+      "exit": 0,
+      "source_revision": "36d19dca142016643e954712c0a00ae9b35016db",
+      "log": "/workspace/lab/unpriv4.log"
+    },
+    {
+      "ids": [],
+      "scope": "Locked offline release workspace binaries.",
+      "exit": 0,
+      "source_revision": "36d19dca142016643e954712c0a00ae9b35016db",
+      "log": "/workspace/lab/build3.log"
+    },
+    {
+      "ids": [],
+      "scope": "Lab-only signed bundle, fresh SSDB bootstrap, mismatch refusals and two clean restarts.",
+      "exit": 0,
+      "source_revision": "36d19dca142016643e954712c0a00ae9b35016db",
+      "log": "/workspace/lab/smoke3.log"
+    },
+    {
+      "ids": [
+        "T4-B04"
+      ],
+      "scope": "Release profile, all three live features, pinned release engine and serial execution. Separate non-root tests and Chromium Console in unpriv4 and bridge-all3.",
+      "exit": 0,
+      "source_revision": "36d19dca142016643e954712c0a00ae9b35016db",
+      "log": "/workspace/lab/full4.log"
+    },
+    {
+      "ids": [
+        "T4-F01"
+      ],
+      "scope": "Before re-executing /proc/self/exe, recovery returned HTTP 503 while another Cargo build replaced the integration executable.",
+      "exit": 101,
+      "source_revision": "8712b816f171da05b74a479eefe6821ebe1a996a",
+      "fixture": "uncommitted changes on this base",
+      "log": "/workspace/lab/bridge-capacity.log"
+    },
+    {
+      "ids": [
+        "T4-G06"
+      ],
+      "scope": "Confirmed move, job IDs, inode substitution, partial result and manual collision. See uncertain5 for lost closure and revocation.",
+      "exit": 0,
+      "source_revision": "4a1f14cad5a7a2f9da7c3508462ddd716f4d1d45",
+      "log": "/workspace/lab/move5.log"
+    },
+    {
+      "ids": [
+        "T4-G06"
+      ],
+      "scope": "Fresh Ship. Missing create closure retained both files. Revoked write grant denied a subsequent request with unchanged job count.",
+      "exit": 0,
+      "source_revision": "4a1f14cad5a7a2f9da7c3508462ddd716f4d1d45",
+      "log": "/workspace/lab/uncertain5.log"
+    },
+    {
+      "ids": [
+        "T4-PACE-SHARED-01"
+      ],
+      "scope": "Nine same-account pacing cases, including full ledger after child restart, bad ledger, lock contention and burst bounds. See http5 for signed native receipt.",
+      "exit": 0,
+      "source_revision": "4a1f14cad5a7a2f9da7c3508462ddd716f4d1d45",
+      "log": "/workspace/lab/pace5.log"
+    },
+    {
+      "ids": [
+        "T4-PACE-SHARED-01"
+      ],
+      "scope": "HTTP create with separately authenticated worker and write attestor using the same private pacing directory.",
+      "exit": 0,
+      "source_revision": "4a1f14cad5a7a2f9da7c3508462ddd716f4d1d45",
+      "log": "/workspace/lab/http5.log"
+    },
+    {
+      "ids": [
+        "T4-G01",
+        "T4-G03"
+      ],
+      "scope": "Native copy rerun after splitting move scenarios and spacing history checks.",
+      "exit": 0,
+      "source_revision": "72f3febb9d632049fcdfe10f5d8b5353cda9c9fe",
+      "log": "/workspace/lab/copy5.log"
+    },
+    {
+      "ids": [],
+      "scope": "170 default workspace tests including restarted child.",
+      "exit": 0,
+      "source_revision": "4a1f14cad5a7a2f9da7c3508462ddd716f4d1d45",
+      "log": "/workspace/lab/unit5.log"
+    },
+    {
+      "ids": [],
+      "scope": "Live all-target compile after the move fixture and restart test.",
+      "exit": 0,
+      "source_revision": "4a1f14cad5a7a2f9da7c3508462ddd716f4d1d45",
+      "log": "/workspace/lab/live5.log"
+    },
+    {
+      "ids": [],
+      "scope": "60 Python installer, source import, bundle and configuration tests.",
+      "exit": 0,
+      "source_revision": "72f3febb9d632049fcdfe10f5d8b5353cda9c9fe",
+      "log": "/workspace/lab/python6.log"
+    },
+    {
+      "ids": [],
+      "scope": "Final offline all-target live check including the separate proof fixture.",
+      "exit": 0,
+      "source_revision": "72f3febb9d632049fcdfe10f5d8b5353cda9c9fe",
+      "log": "/workspace/lab/live6.log"
+    },
+    {
+      "ids": [],
+      "scope": "Existing signed native PTY and cancellation path rerun with the independent attestor fixture compiled.",
+      "exit": 0,
+      "source_revision": "72f3febb9d632049fcdfe10f5d8b5353cda9c9fe",
+      "log": "/workspace/lab/pty6.log"
+    },
+    {
+      "ids": [
+        "T4-TAT01"
+      ],
+      "scope": "Linux local proof process, UID/PID-pinned AFP1 terminal proof requests, actual PTY echo and denial after killing the attestor. Same account, fixture key provisioning, no deployment or cross-host closure.",
+      "exit": 0,
+      "source_revision": "72f3febb9d632049fcdfe10f5d8b5353cda9c9fe",
+      "log": "/workspace/lab/tat5.log"
+    },
+    {
+      "ids": [
+        "T4-G06"
+      ],
+      "scope": "HTTP 403 instead of expected 503 after collision. Uncommitted fixture on this base.",
+      "exit": 101,
+      "source_revision": "f8a1137baa7f01f516f30fd1ff3e2db83d998a77",
+      "log": "/workspace/lab/move.log"
+    },
+    {
+      "ids": [
+        "T4-G06"
+      ],
+      "scope": "Repeated 403 before uncertain destination could be exercised. Uncommitted fixture on this base.",
+      "exit": 101,
+      "source_revision": "f8a1137baa7f01f516f30fd1ff3e2db83d998a77",
+      "log": "/workspace/lab/move2.log"
+    },
+    {
+      "ids": [
+        "T4-G01"
+      ],
+      "scope": "Concurrent copy run failed to read job history after disconnect. Uncommitted fixture on this base.",
+      "exit": 101,
+      "source_revision": "f8a1137baa7f01f516f30fd1ff3e2db83d998a77",
+      "log": "/workspace/lab/copy4.log"
+    },
     {
       "ids": [
         "T4-M08-BACKUP"
