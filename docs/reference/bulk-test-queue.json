@@ -129,6 +129,7 @@
     },
     {
       "id": "T4-G06",
+      "local_check": "cargo test --offline --locked --release -p arcum-connector --features live --test native_file_fast_browser_flow native_move_ -- --nocapture --test-threads=1",
       "status": "pending",
       "environment": "isolated native Bridge fixture",
       "requires": "Two enrolled resources with exact stat/read/create/remove grants",
@@ -265,6 +266,7 @@
     },
     {
       "id": "T4-PACE-SHARED-01",
+      "local_check": "cargo test --offline --locked -p arcum-store --lib shared_pacing -- --test-threads=1",
       "status": "pending",
       "work": "Qualify process-shared SSDB client pacing for Bridge and independent attestor, including shared caller limits, child restart, invalid ledger, time bounds and actual native HTTP write receipt.",
       "requires": "Same host and trusted same-UID private local pacing directory supplied to both processes through ARCUM_SSDB_PACING_DIR; distinct-UID custody and cross-host budget coordination not provided by this candidate.",

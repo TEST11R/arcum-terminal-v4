@@ -20,9 +20,11 @@ use std::{io::Write, os::unix::fs::DirBuilderExt};
 pub(super) struct Destination {
     pub fixture: HttpFixture,
     visibility: Uuid,
+    manager: GrantManager,
+    uncertain_move: bool,
 }
 
-pub(super) fn enroll(source: &mut HttpFixture, parent: &Path) -> Destination {
+pub(super) fn enroll(source: &mut HttpFixture, parent: &Path, uncertain_move: bool) -> Destination {
     let uid = Uuid::new_v4;
     let ship = source.resource.ship_id;
     let scope = source.route.scope;
@@ -171,6 +173,8 @@ pub(super) fn enroll(source: &mut HttpFixture, parent: &Path) -> Destination {
     }
     Destination {
         visibility,
+        manager,
+        uncertain_move,
         fixture: HttpFixture {
             resource,
             route: source.route,
@@ -189,6 +193,7 @@ pub(super) fn enroll(source: &mut HttpFixture, parent: &Path) -> Destination {
             file_root,
             journal,
             write_grant,
+            remove_grant: None,
         },
     }
 }
@@ -204,22 +209,25 @@ pub(super) fn exercise(
     let destination = runtime.destination.as_ref().unwrap();
     let dest = &destination.fixture;
     let tool = |kind| source.tools.iter().find(|t| t.kind == kind).unwrap().id;
-    let request = serde_json::json!({
+    let mut request = serde_json::json!({
         "source":{"resource":source.resource.id,"visibility":visibility,"tool":tool(OperationKind::FileRead),"grant":grant,"path":"original.bin"},
         "destination":{"resource":dest.resource.id,"visibility":destination.visibility,"tool":tool(OperationKind::FileCreate),"grant":dest.write_grant.unwrap(),"path":"copy.bin"}
     });
+    let route = if let Some(remove) = source.remove_grant {
+        request["stat"] = serde_json::json!({"grant":grant,"tool":tool(OperationKind::FileStat)});
+        request["remove"] =
+            serde_json::json!({"grant":remove,"tool":tool(OperationKind::FileRemove)});
+        "/v4/ship/files/move"
+    } else {
+        "/v4/ship/files/copy"
+    };
     let headers = format!("Cookie: {cookie}\r\nOrigin: {ORIGIN}\r\n");
     let send = |body: &serde_json::Value, status: u16| {
-        let response = post(
-            addr,
-            "/v4/ship/files/copy",
-            "application/json",
-            &headers,
-            &body.to_string(),
-        );
+        runtime.calls.store(0, std::sync::atomic::Ordering::SeqCst);
+        let response = post(addr, route, "application/json", &headers, &body.to_string());
         assert!(
             response.starts_with(&format!("HTTP/1.1 {status} ")),
-            "copy expected {status}, got {:?}",
+            "{route} expected {status}, got {:?}",
             response.lines().next()
         );
         response
@@ -231,7 +239,11 @@ pub(super) fn exercise(
             .unwrap();
         write!(socket,"GET /v4/ship/jobs HTTP/1.1\r\nHost: bridge-fixture.invalid\r\nConnection: close\r\n{headers}\r\n").unwrap();
         let response = finish_post(socket);
-        assert!(response.starts_with("HTTP/1.1 200 "));
+        assert!(
+            response.starts_with("HTTP/1.1 200 "),
+            "job history returned {:?}",
+            response.lines().next()
+        );
         let body: serde_json::Value =
             serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
         assert_eq!(body["ship"], source.resource.ship_id.to_string());
@@ -239,6 +251,9 @@ pub(super) fn exercise(
     };
     let from = source.file_root.join("original.bin");
     let to = dest.file_root.join("copy.bin");
+    if source.remove_grant.is_some() {
+        return exercise_move(source, destination, request, send, history);
+    }
     let bytes: Vec<u8> = (0..2048).map(|i| i as u8).collect();
     fs::write(&from, &bytes).unwrap();
     let mut wrong = request.clone();
@@ -314,7 +329,7 @@ pub(super) fn exercise(
             break;
         }
         assert!(Instant::now() < until, "missing native completion");
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_secs(1));
     }
     assert_eq!(
         fs::read(&another_path).unwrap(),
@@ -373,4 +388,99 @@ pub(super) fn exercise(
     assert_eq!(fs::read(&from).unwrap(), b"retained after disconnect");
     println!("PASS 2 KiB boundary, lost client response, create-only collision and stale destination refusal");
     println!("PASS native binary copy, exact grants, distinct resources and scoped source/destination job history");
+}
+
+fn exercise_move(
+    source: &HttpFixture,
+    destination: &Destination,
+    mut request: serde_json::Value,
+    send: impl Fn(&serde_json::Value, u16) -> String,
+    history: impl Fn() -> Vec<serde_json::Value>,
+) {
+    let dest = &destination.fixture;
+    let from = source.file_root.join("original.bin");
+    let to = dest.file_root.join("copy.bin");
+    // A refused create can leave an unresolved job. Exercise loss of
+    // closure on fresh authority so an earlier job cannot fence this request.
+    if destination.uncertain_move {
+        fs::write(&from, b"retained").unwrap();
+        // The destination writes the bytes but closure cannot be established.
+        request["destination"]["path"] = "uncertain.bin".into();
+        fs::write(dest.journal.join("withhold-closure"), []).unwrap();
+        send(&request, 503);
+        assert_eq!(
+            fs::read(dest.file_root.join("uncertain.bin")).unwrap(),
+            b"retained"
+        );
+        assert_eq!(fs::read(&from).unwrap(), b"retained");
+        assert_eq!(history().len(), 3);
+        println!("PASS uncertain destination retained both files");
+        let routes = RouteRegistry::validate(vec![dest.route]).unwrap();
+        let scope = dest.route.scope;
+        let registry = ShipRuntimeRegistry::open(&routes, scope, &dest.connection).unwrap();
+        let ctx = registry.select_member(dest.user).unwrap();
+        let access = ShipAccessStore::open(&routes, scope, &dest.connection).unwrap();
+        access
+            .revoke_grant(
+                &ctx,
+                access.authority_fence(&ctx).unwrap(),
+                &destination.manager,
+                &[source.resource.clone(), dest.resource.clone()],
+                Uuid::new_v4(),
+                dest.write_grant.unwrap(),
+                1,
+                epoch(),
+            )
+            .unwrap();
+        request["destination"]["path"] = "revoked.bin".into();
+        send(&request, 403);
+        assert_eq!(history().len(), 3);
+        assert!(!dest.file_root.join("revoked.bin").exists());
+        assert_eq!(fs::read(&from).unwrap(), b"retained");
+        println!("PASS revoked destination write grant denied before move admission");
+        return;
+    }
+    let bytes = b"conditional source";
+    fs::write(&from, bytes).unwrap();
+    let receipt = |response: String| -> serde_json::Value {
+        serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap()
+    };
+    let moved = receipt(send(&request, 200));
+    assert_eq!(moved["source_removal"], "confirmed");
+    assert_eq!(moved["copied_bytes"], bytes.len());
+    assert!(!from.exists());
+    assert_eq!(fs::read(&to).unwrap(), bytes);
+    let jobs = history();
+    assert_eq!(jobs.len(), 4);
+    for (key, resource, cap) in [
+        ("source_job", source.resource.id, "FilesRead"),
+        ("destination_job", dest.resource.id, "FilesWrite"),
+        ("removal_job", source.resource.id, "FilesWrite"),
+    ] {
+        let job = jobs.iter().find(|j| j["id"] == moved[key]).unwrap();
+        assert_eq!(job["resource"], resource.to_string());
+        assert_eq!(job["capability"], cap);
+        assert_eq!(job["phase"], "Succeeded");
+    }
+    println!("PASS move receipt and three job IDs, signed source removal");
+    // Keep the old inode alive and substitute identical bytes before delete.
+    fs::write(&from, bytes).unwrap();
+    request["destination"]["path"] = "second.bin".into();
+    fs::write(source.journal.join("replace-before-remove"), []).unwrap();
+    let partial = receipt(send(&request, 200));
+    assert_eq!(partial["source_removal"], "unconfirmed");
+    assert!(partial.get("removal_job").is_none());
+    assert!(source.journal.join("stale-refused").is_file());
+    assert_eq!(fs::read(&from).unwrap(), bytes);
+    assert_eq!(fs::read(dest.file_root.join("second.bin")).unwrap(), bytes);
+    fs::remove_file(source.journal.join("replace-before-remove")).unwrap();
+    // Repeating the same target must not replace its contents.
+    fs::write(&from, b"retained").unwrap();
+    fs::write(dest.journal.join("expect-create-conflict"), []).unwrap();
+    send(&request, 503);
+    assert!(dest.journal.join("create-refused").is_file());
+    assert_eq!(fs::read(dest.file_root.join("second.bin")).unwrap(), bytes);
+    assert_eq!(fs::read(&from).unwrap(), b"retained");
+    fs::remove_file(dest.journal.join("expect-create-conflict")).unwrap();
+    println!("PASS stale inode refusal, partial move and manual replay collision");
 }

@@ -196,3 +196,7 @@ V4-011 local acceptance expansion on 8712b81. Added signed delete compatibility 
 V4-011 File Manager follow-up on a034896. Render the validated byte count for copy and move receipts. Repeat the Chromium picker fixture and rebuild the embedded Bridge assets with the locked workspace release build. The scripted picker and enrolled HTTP checks cover separate layers.
 
 V4-011 browser regression on 36d19dc. Retain the discarded create and transfer forms in Chromium, refresh the listing after an uncertain response and dispatch a delayed submit on each old form. No new request may reach the file or workspace endpoints. Run npm run test:browser in ui/server-components.
+
+V4-011 move acceptance on f8a1137. Extended the same-Ship fixture with an enrolled source write ceiling, separate remove grant and exact operation pins. Exercise confirmed removal, replacement after copy, collision on manual replay, uncertain destination closure and revocation. Repeat the native copy case to check shared fixture setup. The provider's single-request sequencing is specific to the lab.
+
+The first combined move scenarios failed twice with HTTP 403 after an intentional collision, before exercising an unconfirmed destination. Run that case on a fresh Ship. A concurrent copy run also failed reading history. The serial rerun samples pending job state once a second. Added a Linux process restart check for a full caller ledger. Keep the original failures in the acceptance record.

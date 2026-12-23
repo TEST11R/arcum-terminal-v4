@@ -592,3 +592,31 @@ the picker with scripted HTTP responses. The Chromium fixture covers
 toolbar and context submission, displayed byte counts, denied lookup, an
 expired grant at submission, an oversized receipt, a delayed response and
 panel disposal during lookup. The enrolled native test covers real authority.
+
+### Cross-resource move fixture
+
+The serial Bridge suite includes `native_move_between_enrolled_resources`.
+For the focused release command in the queue, provide ARCUM_SSDB_BIN,
+a short private ARCUM_MAP_LAB and an empty private ARCUM_SSDB_PACING_DIR.
+The fixture provisions read and write policies on the source and a create
+grant at the destination. One move runs at a time. The fixture expects
+source channels in stat, read, remove order. Each signed operation still
+requires its own exact current authorization. The remove attestor pins
+FileRemove and its tool ID independently from the destination's FileCreate.
+
+A replacement case holds the original inode under a different name, then
+copies its bytes to the original path just before the remove channel opens.
+A separate case withholds destination closure after create to check that
+no source deletion follows an unconfirmed write. Journal markers are
+fixture-local fault injection. No service consumes them.
+
+Run both native_move_ cases with one test thread. The ambiguous closure
+case uses its own fresh Ship so a preceding collision cannot affect its
+admission. A revoked destination grant must prevent a new job on either
+resource. The copy fixture checks job history once a second while waiting
+for completion after the client disconnects.
+
+The Linux shared_pacing tests include two consecutive worker processes
+using one private ledger. The first consumes the last available reservation.
+The second must receive a limit and leave the ledger unchanged. This test
+models a worker restart within one boot and one account.

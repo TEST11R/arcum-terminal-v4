@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added a Linux regression for a restarted process attempting to reserve a slot against a full shared SSDB ledger.
+
+- Extended native file tests to cover conditional moves, retained sources after uncertain destination writes and revoked grants.
+
 - File Manager now shows the confirmed byte count after a copy or move. An uncertain source removal remains visible.
 
 - Expanded native Linux coverage for two-resource copy, file capacity after disconnect, delayed observations and signed conditional removal. Disposable workers re-execute the running Linux test binary through /proc/self/exe.

@@ -152,8 +152,20 @@ fn native_copy_between_enrolled_resources() {
     disposable_file_flow(Flow::Copy);
 }
 
+#[test]
+fn native_move_between_enrolled_resources() {
+    disposable_file_flow(Flow::Move);
+}
+
+#[test]
+fn native_move_uncertain_destination_and_revocation() {
+    disposable_file_flow(Flow::UncertainMove);
+}
+
 #[derive(Clone, Copy)]
 enum Flow {
+    Move,
+    UncertainMove,
     Copy,
     Read,
     Write,
@@ -163,6 +175,7 @@ enum Flow {
 }
 
 fn disposable_file_flow(flow: Flow) {
+    let moving = matches!(flow, Flow::Move | Flow::UncertainMove);
     let terminal = matches!(flow, Flow::Pty | Flow::Console(_));
     let write = terminal || matches!(flow, Flow::Write);
     let console = match flow {
@@ -330,7 +343,7 @@ fn disposable_file_flow(flow: Flow) {
         Capability::FilesRead
     };
     let token = enrollment
-        .issue_install(&ctx, None, true, write, issued + 600, issued)
+        .issue_install(&ctx, None, true, write || moving, issued + 600, issued)
         .unwrap();
     let mut c = InstallClaim {
         token,
@@ -356,6 +369,8 @@ fn disposable_file_flow(flow: Flow) {
     let tools = [
         if terminal {
             OperationKind::TerminalOpen
+        } else if moving {
+            OperationKind::FileRemove
         } else if write {
             OperationKind::FileCreate
         } else {
@@ -423,17 +438,20 @@ fn disposable_file_flow(flow: Flow) {
                 host_identity,
                 issuer: issuers[0].clone(),
                 active: true,
-                policies: vec![ExecutionPolicy {
-                    ship,
-                    resource: rid,
-                    capability,
-                    revision: 1,
-                    policy_revision: ctx.policy_revision(),
-                    max_lease_seconds: 120,
-                    concurrency_limit: 1,
-                    maintenance_allowed: false,
-                    active: true,
-                }],
+                policies: std::iter::once(capability)
+                    .chain(moving.then_some(Capability::FilesWrite))
+                    .map(|capability| ExecutionPolicy {
+                        ship,
+                        resource: rid,
+                        capability,
+                        revision: 1,
+                        policy_revision: ctx.policy_revision(),
+                        max_lease_seconds: 120,
+                        concurrency_limit: 1,
+                        maintenance_allowed: false,
+                        active: true,
+                    })
+                    .collect(),
             },
             None,
             now(),
@@ -447,29 +465,39 @@ fn disposable_file_flow(flow: Flow) {
         policy_revision: ctx.policy_revision(),
         revision: 1,
         target: Target::Ship,
-        capabilities: vec![capability, Capability::InventoryRead],
+        capabilities: [capability, Capability::InventoryRead]
+            .into_iter()
+            .chain(moving.then_some(Capability::FilesWrite))
+            .collect(),
         expires: now() + 600,
         active: true,
     };
-    let grant = access
-        .issue_member_grant(
-            &ctx,
-            access.authority_fence(&ctx).unwrap(),
-            &manager,
-            &[resource.clone()],
-            uid(),
-            GrantRequest {
-                id: uid(),
-                user,
-                target: Target::Resource(rid),
-                capability,
-                expires: now() + 480,
-            },
-            now(),
-        )
-        .unwrap();
+    let issue = |capability| {
+        access
+            .issue_member_grant(
+                &ctx,
+                access.authority_fence(&ctx).unwrap(),
+                &manager,
+                &[resource.clone()],
+                uid(),
+                GrantRequest {
+                    id: uid(),
+                    user,
+                    target: Target::Resource(rid),
+                    capability,
+                    expires: now() + 480,
+                },
+                now(),
+            )
+            .unwrap()
+    };
 
-    let config_dir = if matches!(flow, Flow::Capacity | Flow::Copy) {
+    let grant = issue(capability);
+    let remove_grant = moving.then(|| issue(Capability::FilesWrite).id);
+    let config_dir = if matches!(
+        flow,
+        Flow::Capacity | Flow::Copy | Flow::Move | Flow::UncertainMove
+    ) {
         use std::os::unix::fs::DirBuilderExt;
         let path = parent.join("private-config");
         fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
@@ -532,6 +560,7 @@ fn disposable_file_flow(flow: Flow) {
             file_root,
             journal,
             write_grant: write.then_some(grant.id),
+            remove_grant,
         };
         if let Some(mode) = console {
             exercise_terminal_http(
@@ -543,8 +572,8 @@ fn disposable_file_flow(flow: Flow) {
             );
         } else {
             let jobs = || runtime.lease_store().own_jobs(&ctx).unwrap().0.len();
-            let destination =
-                matches!(flow, Flow::Copy).then(|| copy::enroll(&mut fixture, &parent));
+            let destination = matches!(flow, Flow::Copy | Flow::Move | Flow::UncertainMove)
+                .then(|| copy::enroll(&mut fixture, &parent, matches!(flow, Flow::UncertainMove)));
             exercise_http(
                 destination,
                 if matches!(flow, Flow::Capacity) {
@@ -982,6 +1011,13 @@ impl TerminalObserver for FixtureWorker {
         }
     }
     fn independently_closed(&mut self, d: &ReadDispatch, reply: &read_wire::SignedReply) -> bool {
+        if self
+            .path
+            .parent()
+            .is_some_and(|dir| dir.join("withhold-closure").exists())
+        {
+            return false;
+        }
         if !self
             .bound
             .as_mut()
@@ -1112,6 +1148,7 @@ fn native_http_worker_child() {
     .unwrap();
 }
 
+#[derive(Clone)]
 struct HttpFixture {
     resource: InventoryResource,
     route: RackRoute,
@@ -1130,6 +1167,7 @@ struct HttpFixture {
     file_root: PathBuf,
     journal: PathBuf,
     write_grant: Option<Uuid>,
+    remove_grant: Option<Uuid>,
 }
 impl FileRuntime for HttpFixture {
     fn available(&self, r: &InventoryResource) -> bool {
@@ -1367,6 +1405,26 @@ impl FileRuntime for ControlledRuntime {
         if let Some(d) = &self.destination {
             if d.fixture.available(resource) {
                 return d.fixture.open(resource);
+            }
+        }
+        if let Some(grant) = self.fixture.remove_grant {
+            // The single-request move fixture provisions stat, read and
+            // conditional remove in order. All three still require exact
+            // current native authority and separately verified signatures.
+            match self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 | 1 => (),
+                2 => {
+                    let mut removal = self.fixture.clone();
+                    removal.write_grant = Some(grant);
+                    if removal.journal.join("replace-before-remove").exists() {
+                        let path = removal.file_root.join("original.bin");
+                        let original = path.with_extension("held");
+                        fs::rename(&path, &original).map_err(|_| DeliveryError::Transport)?;
+                        fs::copy(original, path).map_err(|_| DeliveryError::Transport)?;
+                    }
+                    return removal.open(resource);
+                }
+                _ => return Err(DeliveryError::Transport),
             }
         }
         self.fixture.open(resource)
@@ -1635,6 +1693,7 @@ struct WriteAttestorFixture {
     worker_key: [u8; 32],
     attestor_seed: [u8; 32],
     worker_pid: u32,
+    operation: arcum_domain::typed_read::OperationKind,
     grant: Uuid,
     tool: Uuid,
 }
@@ -1673,6 +1732,14 @@ fn wait_fixture_ready(child: &mut Child, marker: &Path) -> Result<(), DeliveryEr
     Ok(())
 }
 impl HttpFixture {
+    fn write_kind(&self) -> arcum_domain::typed_read::OperationKind {
+        use arcum_domain::typed_read::OperationKind;
+        if self.remove_grant.is_some() {
+            OperationKind::FileRemove
+        } else {
+            OperationKind::FileCreate
+        }
+    }
     fn start_write_children(
         &self,
         supervisor: &mut FixtureWorker,
@@ -1716,10 +1783,11 @@ impl HttpFixture {
                 attestor_seed: self.attestor.to_bytes(),
                 worker_pid,
                 grant,
+                operation: self.write_kind(),
                 tool: self
                     .tools
                     .iter()
-                    .find(|tool| tool.kind == arcum_domain::typed_read::OperationKind::FileCreate)
+                    .find(|tool| tool.kind == self.write_kind())
                     .ok_or(DeliveryError::Transport)?
                     .id,
             },
@@ -1793,7 +1861,15 @@ fn native_http_write_worker_child() {
     );
     // The explicit duplicate-create probe must reach the filesystem and close
     // without a signed success. All other worker errors fail the fixture.
-    if cfg.journal.join("expect-create-conflict").exists() {
+    if cfg.journal.join("replace-before-remove").exists() {
+        assert!(matches!(
+            result,
+            Err(WorkerError::Operation(
+                arcum_connector::typed_read::ReadError::Stale
+            ))
+        ));
+        fs::write(cfg.journal.join("stale-refused"), []).unwrap();
+    } else if cfg.journal.join("expect-create-conflict").exists() {
         assert!(matches!(
             result,
             Err(WorkerError::Operation(
@@ -1813,7 +1889,6 @@ fn native_http_write_attestor_child() {
         file_attestor::{issue_claimed_file_write_authority, FileWriteAttestorPins},
         file_authority_channel::{serve_write_only_unix, FileAttestorPeer},
     };
-    use arcum_domain::typed_read::OperationKind;
     use arcum_store::{route_registry::RouteRegistry, ship_authority::runtime_registry::ReadQuery};
     use std::os::unix::{fs::PermissionsExt, net::UnixListener};
     let config =
@@ -1850,7 +1925,7 @@ fn native_http_write_attestor_child() {
         generation: cfg.observation.generation,
         grant: cfg.grant,
         tool: cfg.tool,
-        operation: OperationKind::FileCreate,
+        operation: cfg.operation,
     };
     let mut signer = SignerKey(SigningKey::from_bytes(&cfg.attestor_seed));
     serve_write_only_unix(&mut worker, &peer, |d, lease, dispatch| {

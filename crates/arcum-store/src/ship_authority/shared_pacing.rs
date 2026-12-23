@@ -298,6 +298,49 @@ mod tests {
     }
 
     #[test]
+    fn restarted_child_cannot_reset_a_full_caller_ledger() {
+        use std::process::{Command, Stdio};
+        const CHILD: &str = "ARCUM_TEST_RESTART_LEDGER";
+        if let Some(path) = std::env::var_os(CHILD) {
+            let path = PathBuf::from(path);
+            if std::env::var_os("ARCUM_TEST_EXPECT_LIMIT").is_some() {
+                assert!(matches!(admit(&path), Err(StoreError::Limit)));
+            } else {
+                admit(&path).unwrap();
+            }
+            return;
+        }
+        let dir = private_dir();
+        let path = dir.join("restart.pace");
+        // The first process takes the last slot. Its replacement must see the
+        // reservation and fail without modifying any timestamp.
+        let age = PROOF_LIVE_WINDOW.as_millis() as u64 + 1;
+        seed(
+            &path,
+            &vec![clock_ms().unwrap().saturating_sub(age).max(1); SLOTS - 1],
+        );
+        let run = |full: bool| {
+            let mut child = Command::new("/proc/self/exe");
+            child
+                .env(CHILD, &path)
+                .env_remove("ARCUM_TEST_EXPECT_LIMIT");
+            if full {
+                child.env("ARCUM_TEST_EXPECT_LIMIT", "1");
+            }
+            let status = child
+                .args(["--exact", "ship_authority::shared_pacing::tests::restarted_child_cannot_reset_a_full_caller_ledger"])
+                .stdout(Stdio::null()).status().unwrap();
+            assert!(status.success());
+        };
+        run(false);
+        let full = fs::read(&path).unwrap();
+        assert!(full[8..].chunks_exact(8).all(|slot| slot != [0; 8]));
+        run(true);
+        assert_eq!(fs::read(&path).unwrap(), full);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn independent_processes_preserve_each_reservation() {
         use std::process::{Command, Stdio};
         const CHILD: &str = "ARCUM_TEST_PACING_CHILD";
