@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added offline paired Ship and commercial backups with an isolated SSDB restore check for signed lab installations.
+
 - Cancel the local Console session when an in-flight exchange handler is dropped. Recheck the session before returning output.
 
 - Split the native Console test into Bridge, PTY and proof processes. The fixture now checks worker exit and the unresolved native claim separately.

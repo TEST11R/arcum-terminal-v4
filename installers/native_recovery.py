@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Offline backup and isolated restore drill for a versioned native lab."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import uuid
+
+from bundle import bounded, verify_stage
+from install import locked_parent, sync_directory, validate_release, write_durable
+from native_bridge import canonical_uuid, private_read, trusted_parent
+from native_lab import (connection_socket, connections, release_binding, run,
+                        verify_state_release)
+
+APPS = ("ship", "commercial")
+
+
+def private_dir(path):
+    path = trusted_parent(path)
+    info = path.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or path.resolve(strict=True) != path
+            or info.st_uid != os.geteuid() or info.st_mode & 0o077):
+        raise ValueError("private real directory required")
+    return path
+
+
+def fingerprint(path, *, metadata_only=False):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or info.st_uid != os.geteuid() or info.st_mode & 0o077 or not info.st_size):
+            raise ValueError("private nonempty backup file required")
+        if metadata_only:
+            return
+        digest = hashlib.sha256()
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+        return digest.hexdigest()
+
+
+def storage_identity(directory):
+    return {name: fingerprint(directory / name) for name in ("flat.id", "profile", "limits")}
+
+
+def epoch(directory):
+    path = directory / "epoch"
+    fingerprint(path, metadata_only=True)
+    raw = bounded(path, 8)
+    if len(raw) != 8 or not any(raw):
+        raise ValueError("invalid storage epoch")
+    return int.from_bytes(raw, "little")
+
+
+def offline_scope(prefix, state):
+    verify_state_release(prefix, state)
+    engine = private_dir(state / "db")
+    private_dir(engine / "apps")
+    private_dir(engine / "restores")
+    config = private_read(state / "bridge.json")
+    other = config["commercial"]
+    tenant = canonical_uuid(config["route"]["scope"]["tenant"])
+    if other["route"]["scope"]["tenant"] != tenant:
+        raise ValueError("Ship and commercial tenant mismatch")
+    sources = {}
+    for app, conn, route in zip(APPS, connections(state), (config, other)):
+        private_dir(conn.parent)
+        if route["connection"] != str(conn):
+            raise ValueError("state/route mismatch")
+        fingerprint(conn, metadata_only=True)
+        sock = connection_socket(conn, engine)
+        if sock.exists() or sock.is_symlink():
+            raise ValueError("stop the native engine before recovery")
+        sources[app] = {"identity": storage_identity(conn.parent), "epoch": epoch(conn.parent),
+                        "tables": fingerprint(conn.parent / "tables")}
+    return {"format": 1, "release": release_binding(prefix), "tenant": tenant, "sources": sources}
+
+
+def manifest(directory, scope):
+    files = {name: fingerprint(directory / (name + ".bin")) for name in APPS}
+    return json.dumps({**scope, "sha256": files}, sort_keys=True, separators=(",", ":")).encode()
+
+
+def backup(binary, engine, destination, scope):
+    # Exclusive creation. Preserve any failed work for inspection. Only a
+    # completed invocation returns the digest to retain outside this directory.
+    destination.mkdir(mode=0o700)
+    with locked_parent(destination / "manifest.json", ".backup-lock"):
+        for name in APPS:
+            run(binary, "backup", engine, name, destination / (name + ".bin"))
+        raw = manifest(destination, scope)
+        write_durable(destination / "manifest.json", raw)
+        sync_directory(destination)
+        sync_directory(destination.parent)
+    return hashlib.sha256(raw).hexdigest()
+
+
+def restore_check(binary, engine, directory, scope, expected):
+    directory = private_dir(directory)
+    with locked_parent(directory / "manifest.json", ".backup-lock"):
+        if {p.name for p in directory.iterdir()} != {"manifest.json", "ship.bin", "commercial.bin"}:
+            raise ValueError("unexpected or incomplete backup")
+        # Require the operator's external digest and recompute the entire
+        # record before invoking either restore. Never read paths from it.
+        if (fingerprint(directory / "manifest.json") != expected
+                or hashlib.sha256(manifest(directory, scope)).hexdigest() != expected):
+            raise ValueError("backup integrity or scope mismatch")
+        tag = uuid.uuid4().hex[:20]
+        restored = []
+        for name in APPS:
+            label = name + "-" + tag
+            run(binary, "restore", engine, name, directory / (name + ".bin"), label)
+            target = private_dir(engine / "restores" / label)
+            private_dir(target / "flat")
+            fingerprint(target / "flat" / "root", metadata_only=True)
+            fingerprint(target / "flat.key", metadata_only=True)
+            source = scope["sources"][name]
+            if (storage_identity(target) != source["identity"]
+                    or epoch(target) != source["epoch"] + 1):
+                raise ValueError("restored storage identity or epoch mismatch")
+            restored.append(label)
+        return restored
+
+
+def recover(args):
+    validate_release(args.expect_version, args.expect_source_revision)
+    prefix = private_dir(args.prefix)
+    state = private_dir(args.state)
+    directory = trusted_parent(args.directory)
+    if directory.resolve() != directory:
+        raise ValueError("real backup path required")
+    for path in (prefix, state, args.bundle.resolve(strict=True)):
+        if directory.is_relative_to(path) or path.is_relative_to(directory):
+            raise ValueError("backup must be separate from bundle, stage and state")
+    verify_stage(args.bundle, prefix, args.key, expected_version=args.expect_version,
+                 expected_source_revision=args.expect_source_revision)
+    with locked_parent(state / "bridge.json", ".run-lock"):
+        scope = offline_scope(prefix, state)
+        params = (prefix / "bin" / "ssdb", state / "db", directory, scope)
+        if args.command == "backup":
+            return {"manifest_sha256": backup(*params)}
+        return {"isolated_restores": restore_check(*params, args.manifest_sha256)}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("backup", "restore-check"):
+        sub = commands.add_parser(name)
+        for arg in ("bundle", "prefix", "key", "state", "directory"):
+            sub.add_argument(arg, type=Path)
+        sub.add_argument("--expect-version", required=True)
+        sub.add_argument("--expect-source-revision", required=True)
+        if name == "restore-check":
+            sub.add_argument("--manifest-sha256", required=True)
+    args = parser.parse_args()
+    if os.uname().sysname != "Linux" or os.uname().machine != "x86_64":
+        parser.error("Linux x86_64 lab required")
+    os.umask(0o077)
+    try:
+        result = recover(args)
+    except subprocess.SubprocessError:
+        parser.error("native verification or recovery failed; inspect partial output before retrying")
+    except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+        parser.error(str(exc))
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    main()

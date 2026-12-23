@@ -160,3 +160,45 @@ The installer prints the authenticated product version and source revision, also
 
 
 Versioned release restart binding: signed bundle verification, staging and native lab/Bridge launch accept `--expect-source-revision SOURCE_SHA` alongside `--expect-version`. Fresh native laboratory state records the SHA-256 of the authenticated manifest in a private `release.json`; restart checks that exact binding before starting the engine. Existing unversioned laboratory state without a binding retains legacy behavior; versioned bundles cannot implicitly adopt it. No migration or production activation is implied.
+
+## Offline native backup and restore drill
+
+Use the original Linux x86-64 versioned lab stage and the matching signed
+bundle. Stop the supervisor and all other writers first. Keep the original
+engine, its private keys, and its current storage generation available.
+A backup alone cannot recover a lost engine. This drill never activates
+restored data.
+
+Set BUNDLE, PREFIX, KEY and STATE to the original private installation
+paths. Set VERSION and REV to the verified version and full Git revision.
+Choose an unused SNAPSHOT directory under a trusted private parent, outside
+the bundle, stage and state.
+
+```sh
+python3 installers/native_recovery.py backup "$BUNDLE" "$PREFIX" "$KEY" "$STATE" "$SNAPSHOT" \
+  --expect-version "$VERSION" --expect-source-revision "$REV"
+```
+
+Retain the returned manifest_sha256 in a separate trusted record. Set
+DIGEST from that record. Do not derive it from the directory being checked.
+
+```sh
+python3 installers/native_recovery.py restore-check "$BUNDLE" "$PREFIX" "$KEY" "$STATE" "$SNAPSHOT" \
+  --expect-version "$VERSION" --expect-source-revision "$REV" --manifest-sha256 "$DIGEST"
+```
+
+Backup exports ship.bin and commercial.bin with the staged SSDB tool.
+The manifest binds their digests to the release, tenant, storage identities,
+epochs, profiles, limits and table metadata. The backup contains no account
+session file, engine keys or connection files. Protect all three files.
+
+Restore-check validates both exports before starting the first restore.
+On success it prints two labels for private directories beneath
+STATE/db/restores. The original app connections and routes stay in place.
+The drill does not reconnect these copies, migrate schemas, start services
+or prove application-level recovery. Each run consumes additional storage.
+
+A failure may leave partial backup or restore directories. Preserve them
+for inspection. Do not reuse a failed destination or treat an existing
+directory as proof of completion. The supervisor lock coordinates the
+native lab commands only. External SSDB writers must remain stopped.

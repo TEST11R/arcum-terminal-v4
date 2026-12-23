@@ -2,6 +2,18 @@
   "name": "arcum-terminal",
   "version": "0.1.0",
   "file_transfer_feedback": "Copy and move display the confirmed copied_bytes value (0 through 2048). An unconfirmed source removal is shown separately.",
+  "native_lab_recovery": {
+    "commands": [
+      "python3 installers/native_recovery.py backup BUNDLE PREFIX KEY STATE DIRECTORY --expect-version VERSION --expect-source-revision REV",
+      "python3 installers/native_recovery.py restore-check BUNDLE PREFIX KEY STATE DIRECTORY --expect-version VERSION --expect-source-revision REV --manifest-sha256 DIGEST"
+    ],
+    "requires": "Stopped Linux x86_64 lab, signed format-2 stage, same engine and source generation",
+    "backup_files": ["ship.bin", "commercial.bin", "manifest.json"],
+    "backup_result": "manifest_sha256",
+    "restore_result": "isolated_restores",
+    "restore_parent": "STATE/db/restores",
+    "activates": false
+  },
   "upgrade_journal_backup": {
     "route": "POST /v1/upgrades",
     "directory": "arcum-upgrade-<deployment UUID>",

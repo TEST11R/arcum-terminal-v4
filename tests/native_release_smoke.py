@@ -65,6 +65,21 @@ args = [sys.executable, str(source / 'installers/native_lab.py'), 'run',
         str(artifact), str(prefix), str(key), str(state), '--expect-version', a.version,
         '--expect-source-revision', revision]
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+def recovery(command, directory, digest=None, refusal=None):
+    argv = [sys.executable, str(source / 'installers/native_recovery.py'), command,
+            str(artifact), str(prefix), str(key), str(state), str(directory),
+            '--expect-version', a.version, '--expect-source-revision', revision]
+    if digest is not None:
+        argv.extend(['--manifest-sha256', digest])
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=150)
+    if refusal:
+        assert result.returncode == 2 and refusal in result.stderr, result.stderr
+        assert not result.stdout
+        return
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
 def health():
     with opener.open(f'http://127.0.0.1:{port}/health', timeout=1) as response:
         return response.status == 200 and response.read() == b'native-bridge process alive'
@@ -81,6 +96,10 @@ def launch(number):
                 try:
                     if health():
                         print(f'Restart {number}: native Bridge health 200', flush=True)
+                        if number == 1:
+                            busy = fixture / 'busy'
+                            recovery('backup', busy, refusal='installer parent busy')
+                            assert not busy.exists()
                         break
                 except (urllib.error.URLError, TimeoutError, ConnectionError):
                     pass
@@ -99,6 +118,31 @@ def launch(number):
     assert child.returncode == 0, f'unclean shutdown: {child.returncode}'
     print(f'Restart {number}: clean supervisor shutdown', flush=True)
 launch(1)
+# Exercise the signed release's actual SSDB CLI while both apps are stopped.
+snapshot = fixture / 'snapshot'
+protected = [state / 'bridge.json', state / 'auth' / 'sessions.json',
+             state / 'release.json', *native_lab.connections(state)]
+before = {p: p.read_bytes() for p in protected}
+receipt = recovery('backup', snapshot)['manifest_sha256']
+assert {p.name for p in snapshot.iterdir()} == {'manifest.json', 'ship.bin', 'commercial.bin'}
+assert not snapshot.stat().st_mode & 0o077
+assert all(not p.stat().st_mode & 0o077 for p in snapshot.iterdir())
+restores = state / 'db' / 'restores'
+assert not list(restores.iterdir())
+recovery('backup', snapshot, refusal='File exists')
+recovery('restore-check', snapshot, '0'*64, refusal='integrity or scope mismatch')
+commercial = snapshot / 'commercial.bin'
+original = commercial.read_bytes()
+commercial.write_bytes(original[:-1])
+recovery('restore-check', snapshot, receipt, refusal='integrity or scope mismatch')
+assert not list(restores.iterdir()), 'partial restore before both files verified'
+commercial.write_bytes(original)
+labels = recovery('restore-check', snapshot, receipt)['isolated_restores']
+assert len(labels) == 2 and set(labels) == {p.name for p in restores.iterdir()}
+for app, label in zip(('ship', 'commercial'), labels):
+    assert label.startswith(app + '-') and (restores / label / 'flat' / 'root').is_file()
+assert {p: p.read_bytes() for p in protected} == before
+print('PASS offline paired backup, busy/tampered refusal and isolated SSDB restores', flush=True)
 with locked_parent(state / 'release.json', '.fixture-lock') as fd:
     replace_private(state / 'release.json', {**record, 'manifest_sha256': '0'*64}, fd)
 with (fixture / 'mismatch.log').open('wb') as log:

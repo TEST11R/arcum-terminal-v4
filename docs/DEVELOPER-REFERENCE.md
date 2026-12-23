@@ -677,3 +677,20 @@ requires supervised worker exit before an attempted reuse returns 409.
 A reverse proxy that continues the upstream request after a client leaves
 can delay detection. No delivery receipt is implied by returning a response.
 Do not repeat uncertain input. Inspect the scoped native job history.
+
+### Offline native recovery
+
+Use [the recovery commands](../installers/README.md#offline-native-backup-and-restore-drill)
+for a versioned signed lab stage. Both commands take the supervisor's
+state lock and refuse existing engine sockets. The two exports are sequential
+and require exclusive offline access. The independent manifest digest
+must be retained by the operator. Only after the complete set matches
+does the pinned SSDB executable restore each app into a fresh private
+directory. A successful check requires the same flat identity, profile
+and limits, a fresh key file and the next epoch for each app.
+
+Run tests/native_release_smoke.py with a matching bundle, key, version,
+source revision and fresh private fixture parent. It verifies refusal during
+a managed run, tamper detection before either restore, isolated native
+restores, unchanged routes and sessions and restart of the original state.
+The test does not certify disaster recovery or authorize a migration.
