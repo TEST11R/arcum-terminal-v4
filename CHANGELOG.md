@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Moved native fixture signing material to single-use pipes and added scoped Mini Horizon discovery tests.
+
 - Added a non-root PTY regression that terminates the separate terminal proof process during a live session.
 
 - Added a Linux regression for a restarted process attempting to reserve a slot against a full shared SSDB ledger.

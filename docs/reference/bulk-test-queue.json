@@ -12,6 +12,8 @@
     },
     {
       "id": "T4-W03",
+      "local_check": "sh scripts/verify-native-bridge.sh",
+      "local_scope": "Anonymous one-shot provisioning pipes for worker and attestor. Require native HTTP write, copy, move and separate terminal proof renewal. Distinct-account custody remains open.",
       "work": "Provision and qualify separately authenticated write worker and write attestor for actual HTTP file writes and cross-resource transfer",
       "status": "pending",
       "requires": "Exact write grant, enrolled write ceiling, separate protected worker/attestor custody and disposable private file root. No production activation. Set ARCUM_SSDB_BIN, ARCUM_MAP_LAB and ARCUM_FILE_HTTP_WRITE_CONFIG to isolated paths and run under non-root UID. Cross-resource qualification is separate.",
@@ -54,6 +56,8 @@
     },
     {
       "id": "T4-U01",
+      "embedded_check": "sh scripts/test-embedded-horizon.sh VERIFIED_MINI_HORIZON_SOURCE FRESH_ABSOLUTE_LAB_DIR",
+      "embedded_scope": "Lab-only v1 capability discovery and refusal probes using the 22 pinned blobs. Cross-host transport remains open.",
       "source_revision": "8be498d1a942c0aa44614a9036ef32f3b99b644e",
       "status": "pending",
       "environment": "local sandbox and two provisioned VPSs",

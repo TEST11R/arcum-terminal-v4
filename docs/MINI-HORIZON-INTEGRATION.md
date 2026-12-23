@@ -111,3 +111,12 @@ The signed native observation compatibility path rechecks the 120-second age and
 ## Consolidated two-host carrier
 
 Mini Horizon main `e20ae645f5ae2453f8140d455bc261163195c851` includes the exact mutual-certificate hybrid QUIC source from the two-host Shellway branch and its recorded inert-stream evidence. This is not canonical ANP, AMF destination execution or ZERO approval. Terminal's native File Manager and PTY implementation stays on the application side of the v1 infrastructure boundary. The merged Terminal tree has not received the complete workspace qualification or live runtime mount.
+
+### Embedded discovery checks
+
+The lab probe implements Terminal v1 Capabilities over the pinned relay
+directory. It encodes the Ship separately from the resource and device,
+requires an exact generation match, and excludes the expiration instant.
+A zero-capacity entry cannot supply a catalog. The identifier format is used
+only in the test. The probe does not mount a provider or issue a dispatch.
+The local offline run passed 31 tests using the 22 pinned source files.
