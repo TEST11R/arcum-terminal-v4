@@ -444,20 +444,70 @@ async fn jobs(
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
     Ok(private(result))
 }
+const ASSET_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 fn asset(content_type: &'static str, body: &'static str) -> Response {
-    ([(header::CONTENT_TYPE,content_type),
-        (header::CACHE_CONTROL,"private, no-store"),
-        (header::CONTENT_SECURITY_POLICY,"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"),
-        (header::X_CONTENT_TYPE_OPTIONS,"nosniff"),
-        (header::REFERRER_POLICY,"same-origin")],body).into_response()
+    protected_asset(content_type, body, ASSET_CSP)
+}
+fn protected_asset(content_type: &'static str, body: impl IntoResponse, policy: &str) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::CACHE_CONTROL, "private, no-store"),
+            (header::CONTENT_SECURITY_POLICY, policy),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::REFERRER_POLICY, "same-origin"),
+        ],
+        body,
+    )
+        .into_response()
 }
 async fn bridge_page(auth: Option<Extension<VerifiedAccount>>) -> Result<Response, StatusCode> {
     account(auth)?;
-    Ok(asset(
-        "text/html; charset=utf-8",
-        include_str!("native_bridge_assets/bridge.html"),
-    ))
+    // Only xterm's generated style elements need a nonce. Never authorize inline scripts.
+    let nonce = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let policy = format!("{ASSET_CSP}; style-src-elem 'self' 'nonce-{nonce}'");
+    let html =
+        include_str!("native_bridge_assets/bridge.html").replace("{{XTERM_STYLE_NONCE}}", &nonce);
+    Ok(protected_asset("text/html; charset=utf-8", html, &policy))
 }
+#[cfg(test)]
+#[tokio::test]
+async fn bridge_styles_are_bound_to_one_authenticated_response() {
+    assert_eq!(
+        bridge_page(None).await.unwrap_err(),
+        StatusCode::UNAUTHORIZED
+    );
+    let account =
+        VerifiedAccount::from_authenticated_account(Uuid::new_v4(), now().unwrap() + 60).unwrap();
+    let mut previous = String::new();
+    for _ in 0..2 {
+        let response = bridge_page(Some(Extension(account))).await.unwrap();
+        let policy = response.headers()[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let bytes = axum::body::to_bytes(response.into_body(), 128 * 1024)
+            .await
+            .unwrap();
+        let html = std::str::from_utf8(&bytes).unwrap();
+        let nonce = html
+            .split_once("nonce=\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        assert_eq!(nonce.len(), 64);
+        assert!(nonce.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_ne!(nonce, previous);
+        assert_eq!(
+            policy,
+            format!("{ASSET_CSP}; style-src-elem 'self' 'nonce-{nonce}'")
+        );
+        previous = nonce.to_owned();
+    }
+}
+
 async fn bridge_script(auth: Option<Extension<VerifiedAccount>>) -> Result<Response, StatusCode> {
     account(auth)?;
     Ok(asset(

@@ -492,3 +492,36 @@ Native development installer: explicit `--pacing-dir` passes an existing canonic
 Native Console frame processing: drain exactly one already-available bounded input frame, including header and payload, under the same fresh authority proof; immediately attempt the bounded output frame while that proof is current. Retain partial frames with their original timeout and fresh proof on subsequent steps. No widened timeouts, cache fallback, automatic replay or completion claim. A same-host HTTP integration fixture initially reproduced HTTP 503 with worker frame timeout, then passed authenticated open, input/output, resize, close and same-account different-credential rejection with stock SSDB, persistent disk, shared pacing and a non-root PTY (64.55s, exit 0). Test uses separately scoped fixture signing keys in one process and /bin/cat, not a live remote shell or browser. Canonical ANP/ZERO, independent closure and deployed runtime remain unqualified.
 
 Development deployment 4.2.1 on srv22073, 2026-12-08: all 109 runtime src blobs matched cdb24f94d7aa2296026b611c3fa41cd0b32d45dc. Direct local Rust 1.89 build of five executable entry points against the existing tested dependency graph completed, and the original pinned SSDB executable was verified by SHA-256. Existing laboratory signing key signed the six-binary bundle, verified independently on srv22073 with its existing trusted public key. New distinct private state /data/arcum-421/state created, systemd service arcum-v4-bridge-421 enabled, shared pacing directory /run/arcum-v4-421-pacing, loopback backend 18085. Clean restart and HTTPS health/login verified from srv22075 (200/200), unauthenticated Bridge refused (401). Nginx switched to 18085; previous srv22073 state /data/arcum-install/state, service unit and pre-421 proxy config preserved; old srv22075 Bridge and engine remain running. Transfer-specific firewall rule and listener removed. Fresh state has no registered execution tools, issuers or sessions. No old Ship migration, account credential, mounted remote carrier, qualified ANP/ZERO or full production acceptance. Signed bundle remains lab-only.
+
+### Disposable native Bridge regression suite
+
+Run `sh scripts/verify-native-bridge.sh` as a non-root user on Linux. Set
+`ARCUM_MAP_LAB` to a short, absolute, private scratch directory on the lab volume.
+Set `ARCUM_SSDB_BIN` to the release binary from the pinned engine revision and
+`ARCUM_FILE_BROWSER_CHROMIUM` to the executable from the locked UI fixture.
+Prepare Cargo's locked dependencies and run `npm ci --ignore-scripts` in
+`ui/server-components` first. In that directory the following command prints
+the path to the extracted browser.
+
+```sh
+node --input-type=module -e 'import chromium from "@sparticuz/chromium"; console.log(await chromium.executablePath())'
+```
+
+The runner builds the release test offline, supplies separate private configuration
+directories for read, write and terminal cases, and shares a private pacing directory.
+It runs the native cases serially, including loopback HTTPS browser sign-in and
+file download. Capture output outside the temporary fixture, which is removed on exit.
+A successful run covers same-host fixtures only. Remote carrier, durable attached
+storage and production qualification require separate evidence.
+
+The runner also starts a separate Console fixture. A non-root PTY runs
+`/bin/cat` with a fixed greeting file and standard input. Chromium must render
+the greeting, echo input and receive HTTP 200 on disconnect. This checks the
+browser transport without granting shell access. The fixture uses a local worker
+thread and makes no claim about independent terminal closure.
+
+The Bridge page supplies a fresh style nonce on the xterm stylesheet link.
+Asset staging attaches it only to the three stylesheet constructors in the
+locked xterm build. The page keeps scripts restricted to its own origin.
+The browser suite verifies all staged bytes against the embedded Console
+directory and rejects missing styles. Review the constructors on xterm upgrades.

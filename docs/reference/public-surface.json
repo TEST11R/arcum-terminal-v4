@@ -1,6 +1,7 @@
 {
   "name": "arcum-terminal",
   "version": "0.1.0",
+  "bridge_console_styles": {"scope": "authenticated Bridge page", "policy": "Per-response style-src-elem nonce for generated xterm styles. Scripts remain self-only."},
   "production": false,
   "installer_stage_recovery": {
     "verify_command": "bundle.py verify-stage",
@@ -33,6 +34,7 @@
     "PROJECTION_PAGE"
   ],
   "commands": [
+    "sh scripts/verify-native-bridge.sh",
     "arcum-operations",
     "arcum-admin",
     "arcum-connector",

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Bridge now issues a fresh style nonce on each authenticated page. Staged xterm applies it only to its three generated stylesheets. Added a native Chromium Console fixture using a non-root PTY.
+
+- Added a serial Linux native Bridge fixture runner and a four-process pacing regression. The browser suite now includes Inventory isolation and observation expiry. The Server v1 Console reference lists the existing `TerminalOpen` operation.
+
 - Control-side streaming delivery claims the exact native terminal job once, verifies a distinct dispatch signature and supervisor binding, and sends ATO4 on a trusted carrier. Finite member and MCP delivery reject terminal operations before claiming. A successful open send is not session or closure evidence.
 
 - Terminal attestation runtime (ACT-04, MAPT-024/026/050): a separate AFP1 request/reply kind 5/6 is reserved for independently provisioned terminal proof exchange. It refuses file read/write scopes and validates the exact native member claim, enrolled worker key, resource, grant, tool and distinct issuer/dispatcher/attestor custody. The worker accepts a bounded ATO4 initial frame only from its pinned non-root peer UID/PID, matches the configured device key, durably consumes the nonce, and obtains a new signed proof on every scheduled step. Authority failure closes the actual local PTY and channel without retry or fabricated job closure. This is same-host candidate composition, not a mounted browser route or ANP/ZERO activation.

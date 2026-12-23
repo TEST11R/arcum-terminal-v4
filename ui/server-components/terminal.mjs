@@ -8,6 +8,7 @@ const mounts=new WeakMap();
 const INPUT_FRAME=8192, OUTPUT_FRAME=32768, INPUT_QUEUE=65536, OUTPUT_QUEUE=262144, EVENT_QUEUE=128;
 
 export async function mountTerminal(host, openTransport, options={}){
+  if(options.signal?.aborted)return ()=>{};
   if(typeof openTransport!=='function')throw Error('A qualified terminal transport is required');
   mounts.get(host)?.();
   host.replaceChildren();
@@ -20,14 +21,16 @@ export async function mountTerminal(host, openTransport, options={}){
     try{Promise.resolve(ch?.close()).catch(()=>{});}catch{}
   }
   function stop(reason='Disconnected'){
-    if(!active)return;active=false;term.options.disableStdin=true;
+    if(!active)return;active=false;options.signal?.removeEventListener("abort",abort);term.options.disableStdin=true;
     status.textContent=typeof reason==='string'?reason.slice(0,160):'Remote terminal closed';
     input?.dispose();binary?.dispose();size?.dispose();resizeObserver?.disconnect();
     close.disabled=true;const old=channel;channel=null;closeChannel(old);
     term.dispose();viewport.replaceChildren();
     if(mounts.get(host)===stop)mounts.delete(host);
   }
+  const abort=()=>stop();
   mounts.set(host,stop);
+  options.signal?.addEventListener("abort",abort,{once:true});
   close.addEventListener('click',()=>stop());
   function fitSize(){
     if(!active)return;

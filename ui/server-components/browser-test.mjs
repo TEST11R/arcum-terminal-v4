@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
-import {createHash} from 'node:crypto';
+import {createHash, randomBytes} from 'node:crypto';
 import chromium from '@sparticuz/chromium';
 import puppeteer from 'puppeteer-core';
 
@@ -20,6 +20,14 @@ await mkdir(join(root,'docs'));
 await writeFile(join(root,'docs','report.txt'),'actual disposable file\n');
 const staged=spawnSync(process.execPath,[join(here,'stage-assets.mjs'),assets],{stdio:'inherit'});
 assert.equal(staged.status,0);
+await assertStageParity();
+async function assertStageParity(){
+ const embedded=join(repo,"crates/arcum-control/src/native_bridge_assets/console");
+ assert.deepEqual((await readdir(assets)).sort(), (await readdir(embedded)).sort());
+ for(const file of await readdir(assets)){
+  assert.ok((await readFile(join(assets,file))).equals(await readFile(join(embedded,file))), "Staged Console asset differs: "+file);
+ }
+}
 const allowed=new Set(['DirectoryList','FileStat','FileRead','FileCreate','DirectoryCreate','FileMove','FileReplace','FileRemove']);
 const view={resource:{id:'test-resource'},tools:Array.from(allowed,operation=>({id:operation,operation,availability:'candidate',grants:['test-grant']}))};
 const bytes=value=>Array.from(Buffer.isBuffer(value)?value:Buffer.from(JSON.stringify(value)));
@@ -41,7 +49,8 @@ window.startTerminal=async(mode='normal')=>{
  },{label:'Test fixture'});
 };
 `;
-const html='<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/bridge.css"><link rel="stylesheet" href="/xterm.css"><script src="/server-files.js" defer></script><script type="module" src="/fixture.mjs"></script></head><body><main style="width:900px"><section id="files"></section><section id="terminal"></section></main></body></html>';
+const nonce=randomBytes(24).toString('base64');
+const html='<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/bridge.css"><link rel="stylesheet" href="/v4/console-assets/xterm.css" nonce="'+nonce+'"><script src="/server-files.js" defer></script><script type="module" src="/fixture.mjs"></script></head><body><main><section id="files"></section><section id="terminal"></section></main></body></html>';
 let failNextList=false,uncertainWrites=0;
 const server=createServer(async(req,res)=>{
  try{
@@ -68,10 +77,11 @@ const server=createServer(async(req,res)=>{
    res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({bytes:result}));return;
   }
   if(req.method!=='GET'){res.writeHead(405).end();return;}
-  if(url.pathname==='/'){res.writeHead(200,{'Content-Type':'text/html','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; font-src 'self'; img-src 'self' data:;"}).end(html);return;}
+  if(url.pathname==='/'){res.writeHead(200,{'Content-Type':'text/html','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'nonce-"+nonce+"'; connect-src 'self'; font-src 'self'; img-src 'self' data:;"}).end(html);return;}
   if(url.pathname==='/fixture.mjs'){res.writeHead(200,{'Content-Type':'text/javascript'}).end(fixtureJs);return;}
   let file;
-  if(['xterm.mjs','addon-fit.mjs','terminal.mjs','xterm.css'].includes(url.pathname.slice(1)))file=join(assets,url.pathname.slice(1));
+  if(url.pathname==='/v4/console-assets/xterm.css')file=join(assets,'xterm.css');
+  else if(['xterm.mjs','addon-fit.mjs','terminal.mjs','xterm.css'].includes(url.pathname.slice(1)))file=join(assets,url.pathname.slice(1));
   else if(['bridge.css','server-files.js'].includes(url.pathname.slice(1)))file=join(repo,'crates/arcum-control/src/native_bridge_assets',url.pathname.slice(1));
   else{res.writeHead(404).end();return;}
   res.writeHead(200,{'Content-Type':mime[file.split('.').pop()]});res.end(await readFile(file));
@@ -142,6 +152,10 @@ try{
  await page.evaluate(()=>window.startTerminal());
  await page.waitForFunction(()=>document.querySelector('.arcum-pty-toolbar')?.textContent.includes('Connected'));
  await page.waitForFunction(()=>Array.from(document.querySelectorAll('.xterm-rows')).some(x=>x.textContent.includes('ARCUM PTY TEST')));
+ assert.ok(await page.evaluate(()=>{
+   const styles=[...document.querySelectorAll('#terminal style')];
+   return styles.length>=3 && styles.every(s=>s.nonce && s.sheet);
+ }), 'xterm dynamic styles must load under the Bridge nonce policy');
  await page.focus('.xterm-helper-textarea');await page.keyboard.type('arcum');
  await page.waitForFunction(()=>new TextDecoder().decode(Uint8Array.from(window.sent)).includes('arcum'));
  await page.evaluate(()=>document.querySelector('#terminal').style.width='550px');

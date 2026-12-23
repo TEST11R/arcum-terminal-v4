@@ -109,25 +109,37 @@ fn route(tenant: Uuid, e: &Endpoint) -> RackRoute {
 
 #[test]
 fn native_disposable_file_flow() {
-    disposable_file_flow(false, false, false);
+    disposable_file_flow(false, false, None);
 }
 
 #[test]
 fn native_disposable_file_write_http_flow() {
-    disposable_file_flow(true, false, false);
+    disposable_file_flow(true, false, None);
 }
 
 #[test]
 fn native_terminal_claim_to_attested_pty() {
-    disposable_file_flow(true, true, false);
+    disposable_file_flow(true, true, None);
 }
 
 #[test]
 fn native_terminal_http_flow() {
-    disposable_file_flow(true, true, true);
+    disposable_file_flow(true, true, Some(ConsoleFixture::Http));
 }
 
-fn disposable_file_flow(write: bool, terminal: bool, http_terminal: bool) {
+#[test]
+#[ignore = "requires the pinned Chromium fixture and private terminal config"]
+fn native_terminal_browser_flow() {
+    disposable_file_flow(true, true, Some(ConsoleFixture::Browser));
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ConsoleFixture {
+    Http,
+    Browser,
+}
+
+fn disposable_file_flow(write: bool, terminal: bool, console: Option<ConsoleFixture>) {
     use arcum_domain::{
         common_authority::Target, enrollment::InstallClaim, execution_authority::Capability,
     };
@@ -428,7 +440,7 @@ fn disposable_file_flow(write: bool, terminal: bool, http_terminal: bool) {
         )
         .unwrap();
 
-    let config_dir = if http_terminal {
+    let config_dir = if console.is_some() {
         Some(std::env::var_os("ARCUM_TERMINAL_HTTP_CONFIG").expect("ARCUM_TERMINAL_HTTP_CONFIG"))
     } else if terminal {
         None
@@ -487,8 +499,9 @@ fn disposable_file_flow(write: bool, terminal: bool, http_terminal: bool) {
             journal,
             write_grant: write.then_some(grant.id),
         };
-        if http_terminal {
+        if let Some(mode) = console {
             exercise_terminal_http(
+                mode,
                 Path::new(&config_dir),
                 fixture,
                 visibility_grant.id,
@@ -1221,6 +1234,47 @@ fn post(
     response
 }
 
+fn run_browser(
+    script: &std::ffi::OsStr,
+    addr: std::net::SocketAddr,
+    origin: &str,
+    path: &Path,
+    token: &str,
+    mode: &str,
+) {
+    use std::io::Write;
+    let mut browser = Command::new(std::env::var_os("ARCUM_FILE_BROWSER_NODE").unwrap())
+        .arg(script)
+        .arg(addr.to_string())
+        .arg(origin)
+        .arg(path)
+        .arg(std::env::var_os("ARCUM_FILE_BROWSER_PACKAGES").unwrap())
+        .arg(std::env::var_os("ARCUM_FILE_BROWSER_CHROMIUM").unwrap())
+        .arg(mode)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    browser
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(token.as_bytes())
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(270);
+    let result = loop {
+        if let Some(status) = browser.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = browser.kill();
+            let _ = browser.wait();
+            panic!("native browser fixture timed out");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(result.success(), "native browser fixture exited {result}");
+}
+
 fn exercise_http(
     path: &Path,
     route: RackRoute,
@@ -1315,36 +1369,8 @@ fn exercise_http(
     drop(https);
 
     if let Some(script) = runner {
-        let mut browser = Command::new(std::env::var_os("ARCUM_FILE_BROWSER_NODE").unwrap())
-            .arg(script)
-            .arg(addr.to_string())
-            .arg(&origin)
-            .arg(path)
-            .arg(std::env::var_os("ARCUM_FILE_BROWSER_PACKAGES").unwrap())
-            .arg(std::env::var_os("ARCUM_FILE_BROWSER_CHROMIUM").unwrap())
-            .stdin(Stdio::piped())
-            .spawn()
-            .unwrap();
-        browser
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(token.as_bytes())
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(270);
-        let result = loop {
-            if let Some(status) = browser.try_wait().unwrap() {
-                break status;
-            }
-            if Instant::now() >= deadline {
-                let _ = browser.kill();
-                let _ = browser.wait();
-                panic!("native browser fixture timed out");
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        };
+        run_browser(&script, addr, &origin, path, &token, "files");
         server.abort();
-        assert!(result.success(), "native browser fixture exited {result}");
         return;
     }
 
@@ -1701,6 +1727,7 @@ impl Drop for TerminalFixtureObserver {
     }
 }
 struct TerminalHttpProvider {
+    browser: bool,
     fixture: std::sync::Arc<HttpFixture>,
     grant: Uuid,
     listener: std::sync::Mutex<Option<std::os::unix::net::UnixListener>>,
@@ -1758,6 +1785,7 @@ impl arcum_control::native_terminal_unix::TerminalAuthorityProvider for Terminal
         let worker_stop = stop.clone();
         let obs = observation.clone();
         let worker = f.clone();
+        let browser = self.browser;
         let grant = self.grant;
         std::thread::spawn(move || {
             let result = (|| -> Result<(), WorkerError> {
@@ -1842,15 +1870,17 @@ impl arcum_control::native_terminal_unix::TerminalAuthorityProvider for Terminal
                     attestor_public,
                     pins.authority.worker_key,
                 )?;
-                let mut session = AttestedTerminal::accept(
-                    stream,
-                    &device,
-                    loader,
-                    Command::new("/bin/cat"),
-                    uid,
-                    pid,
-                )
-                .map_err(|_| WorkerError::Authority)?;
+                // The browser requires real PTY output before enabling input.
+                let mut command = Command::new("/bin/cat");
+                if browser {
+                    let banner = worker.journal.join("greeting.txt");
+                    fs::write(&banner, b"Arcum fixture ready\n")
+                        .map_err(|_| WorkerError::Authority)?;
+                    command.arg(banner).arg("-");
+                }
+                let mut session =
+                    AttestedTerminal::accept(stream, &device, loader, command, uid, pid)
+                        .map_err(|_| WorkerError::Authority)?;
                 while !worker_stop.load(Ordering::Acquire) && Instant::now() < deadline {
                     match session.step() {
                         Ok(true) => std::thread::sleep(Duration::from_millis(50)),
@@ -1880,7 +1910,13 @@ impl arcum_control::native_terminal_unix::TerminalAuthorityProvider for Terminal
     }
 }
 
-fn exercise_terminal_http(path: &Path, fixture: HttpFixture, visibility: Uuid, grant: Uuid) {
+fn exercise_terminal_http(
+    mode: ConsoleFixture,
+    path: &Path,
+    fixture: HttpFixture,
+    visibility: Uuid,
+    grant: Uuid,
+) {
     use arcum_control::{
         native_files::unix_runtime::RoutePin,
         native_peer_channel::UnixPeerRoute,
@@ -1915,6 +1951,7 @@ fn exercise_terminal_http(path: &Path, fixture: HttpFixture, visibility: Uuid, g
     let fixture = Arc::new(fixture);
     let (finished, done) = mpsc::channel();
     let provider = Arc::new(TerminalHttpProvider {
+        browser: mode == ConsoleFixture::Browser,
         fixture: fixture.clone(),
         grant,
         listener: Mutex::new(Some(listener)),
@@ -1948,9 +1985,15 @@ fn exercise_terminal_http(path: &Path, fixture: HttpFixture, visibility: Uuid, g
     );
     let sock = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = sock.local_addr().unwrap();
+    let https = (mode == ConsoleFixture::Browser)
+        .then(|| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+    let origin = https
+        .as_ref()
+        .map(|s| format!("https://{}", s.local_addr().unwrap()))
+        .unwrap_or_else(|| ORIGIN.to_owned());
     protected(
         &config,
-        serde_json::json!({"bind":addr,"https_origin":ORIGIN,"route":fixture.route,"connection":fixture.connection,
+        serde_json::json!({"bind":addr,"https_origin":origin,"route":fixture.route,"connection":fixture.connection,
         "sessions":session,"types":fixture.types,"relations":[],"tools":fixture.tools,"issuers":fixture.issuers}),
     );
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -1966,6 +2009,14 @@ fn exercise_terminal_http(path: &Path, fixture: HttpFixture, visibility: Uuid, g
     while std::net::TcpStream::connect(addr).is_err() {
         assert!(!server.is_finished() && Instant::now() < until);
         std::thread::sleep(Duration::from_millis(25));
+    }
+    if let Some(slot) = https {
+        drop(slot);
+        let runner = std::env::var_os("ARCUM_FILE_BROWSER_RUNNER").unwrap();
+        run_browser(&runner, addr, &origin, path, &token, "console");
+        assert!(done.recv_timeout(Duration::from_secs(20)).unwrap());
+        server.abort();
+        return;
     }
     let headers = format!("Cookie: __Host-arcum-v4={token}\r\nOrigin: {ORIGIN}\r\n");
     let other = format!("Cookie: __Host-arcum-v4={second}\r\nOrigin: {ORIGIN}\r\n");

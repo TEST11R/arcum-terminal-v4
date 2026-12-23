@@ -80,7 +80,7 @@ A Ship owns Inventory resources. Each resource has one registered type and versi
 | Server v1 | `server.connection` | Connection & access |
 | Server v1 | `server.quick-code` | Reserved mapping for custom Quick Code. No runtime or UI entry yet. |
 
-Module tags are developer metadata. Bridge uses a `data-inventory-module` attribute for the selected view and quick actions without displaying tags as labels. A tag carries no Ship, resource, grant, or credential authority. File Manager uses the existing server workspace eligibility. Console waits for a qualified xterm transport. New modules need their own validated operation contracts and capabilities.
+Module tags are developer metadata. Bridge uses a `data-inventory-module` attribute for the selected view and quick actions without displaying tags as labels. A tag carries no Ship, resource, grant, or credential authority. File Manager uses the existing server workspace eligibility. Console maps to `TerminalOpen`. Opening a session still requires an eligible grant and a qualified transport. New modules need their own validated operation contracts and capabilities.
 
 ## Target logical table and field map
 

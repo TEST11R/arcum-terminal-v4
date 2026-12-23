@@ -8,7 +8,7 @@ use crate::{
 };
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
-    os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -214,6 +214,7 @@ pub(super) fn admit(path: &Path) -> Result<(), StoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     fn private_dir() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("arcum-pace-{}", uuid::Uuid::new_v4()));
@@ -294,6 +295,61 @@ mod tests {
             .count();
         assert_eq!(used, 2);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn independent_processes_preserve_each_reservation() {
+        use std::process::{Command, Stdio};
+        const CHILD: &str = "ARCUM_TEST_PACING_CHILD";
+        if let Some(dir) = std::env::var_os(CHILD) {
+            let dir = PathBuf::from(dir);
+            let path = dir.join("shared.pace");
+            let file = File::open(&path).unwrap();
+            assert!(matches!(file.try_lock(), Err(TryLockError::WouldBlock)));
+            fs::write(dir.join(std::process::id().to_string()), []).unwrap();
+            admit(&path).unwrap();
+            return;
+        }
+
+        let dir = private_dir();
+        let path = dir.join("shared.pace");
+        let ledger = open(&path).unwrap();
+        ledger.lock().unwrap();
+        let children: Vec<_> = (0..4)
+            .map(|_| {
+                Command::new(std::env::current_exe().unwrap())
+                    .env(CHILD, &dir)
+                    .args(["--exact", "ship_authority::shared_pacing::tests::independent_processes_preserve_each_reservation"])
+                    .stdout(Stdio::null())
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        // Wait until every process has observed contention before releasing.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while children
+            .iter()
+            .any(|child| !dir.join(child.id().to_string()).exists())
+        {
+            assert!(Instant::now() < deadline, "pacing children did not start");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        drop(ledger);
+        let expected = children.len();
+        for mut child in children {
+            assert!(child.wait().unwrap().success());
+        }
+        let bytes = fs::read(&path).unwrap();
+        assert_eq!(bytes.len(), BYTES);
+        assert_eq!(&bytes[..8], MAGIC);
+        assert_eq!(
+            bytes[8..]
+                .chunks_exact(8)
+                .filter(|slot| **slot != [0; 8])
+                .count(),
+            expected
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

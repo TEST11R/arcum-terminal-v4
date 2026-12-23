@@ -13,7 +13,7 @@ npm run test:browser
 npm run stage -- /absolute/path/to/new-assets-directory
 ```
 
-The stage script verifies installed versions against the lock, copies browser ESM assets and upstream MIT licenses, rewrites only local imports, and emits a deterministic SHA-256 manifest. Serve these as authenticated same-origin assets when the qualified terminal transport is integrated; include xterm.css and no CDN. Browser dev dependencies are laboratory-only and must not be included in a runtime bundle.
+The stage script verifies installed versions against the lock, copies browser ESM assets and upstream MIT licenses, rewrites local imports, includes the Bridge client, attaches the authenticated page style nonce at the three pinned xterm stylesheet constructors, and emits a deterministic SHA-256 manifest. Serve these as authenticated same-origin assets when the qualified terminal transport is integrated; include xterm.css and no CDN. Browser dev dependencies are laboratory-only and must not be included in a runtime bundle.
 
 The browser test uses real headless Chromium and a disposable loopback-only filesystem fixture and a test transport callback. It verifies the actual UI, not remote execution. The Rust connector tests independently drive real Linux file operations and PTY I/O under an unprivileged account. The native mapper test uses the real pinned SSDB engine in disposable storage, never the live Ship database.
 
