@@ -5,86 +5,6 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
-      "id": "T4-SSDB-SUITE",
-      "work": "Offline serial storage, mapper, panel, connector and MCP live checks with fresh shared pacing",
-      "requires": "Pinned release SSDB engine and short local lab path",
-      "command": ["sh", "scripts/verify-ssdb.sh"],
-      "status": "pending"
-    },
-    {
-      "id": "T4-DIRECTORY-PACING",
-      "work": "Drive migration, bulk writes, backup, restore and reconnect under shared per-caller proof budgets",
-      "requires": "Pinned local SSDB and disposable TMPDIR",
-      "command": ["cargo","test","--release","--offline","--locked","-p","arcum-store","--features","live","--test","live","--","--test-threads=1"],
-      "status": "pending"
-    },
-    {
-      "id": "T4-M08-BACKUP-HTTP",
-      "work": "Confirm signed journal requests retain both backups and reject linked entries",
-      "requires": "Pinned local SSDB binary in ARCUM_SSDB_BIN and disposable TMPDIR",
-      "command": ["cargo","test","--release","--offline","--locked","-p","arcum-control","--features","live","--test","live","upgrade_journal_retains_separate_private_backups","--","--exact"],
-      "status": "pending"
-    },
-    {
-      "id": "T4-M08-BACKUP",
-      "work": "Fresh private backup trees, overlap and incomplete tree refusal, deployment-scoped journal backups",
-      "command": ["cargo", "test", "--offline", "--locked", "-p", "arcum-updater"],
-      "status": "pending"
-    },
-    {
-      "id": "T4-B01",
-      "work": "workspace type check",
-      "command": [
-        "cargo",
-        "check",
-        "--workspace",
-        "--locked"
-      ],
-      "status": "pending"
-    },
-    {
-      "id": "T4-B02",
-      "work": "native signer refusal, exact admission, claim and cancellation",
-      "command": [
-        "cargo",
-        "test",
-        "--locked",
-        "-p",
-        "arcum-store",
-        "--features",
-        "live",
-        "--test",
-        "mapper_live",
-        "native_current_claimed_file_authority",
-        "--",
-        "--exact",
-        "--nocapture"
-      ],
-      "status": "pending",
-      "requires": "ARCUM_SSDB_BIN and ARCUM_MAP_LAB set to an isolated native engine and disposable storage."
-    },
-    {
-      "id": "T4-B03",
-      "work": "native File Manager HTTP and browser flow (prior 403)",
-      "command": [
-        "cargo",
-        "test",
-        "--locked",
-        "-p",
-        "arcum-connector",
-        "--features",
-        "live",
-        "--test",
-        "native_file_fast_browser_flow",
-        "native_disposable_file_flow",
-        "--",
-        "--exact",
-        "--nocapture"
-      ],
-      "status": "pending",
-      "requires": "Run as non-root in a disposable lab. ARCUM_SSDB_BIN, ARCUM_MAP_LAB, ARCUM_FILE_HTTP_CONFIG and browser fixture variables set; absence of HTTP config does not qualify the HTTP path."
-    },
-    {
       "id": "T4-B04",
       "work": "full workspace unit and native suite",
       "command": [
@@ -99,87 +19,10 @@
       "requires": "Isolated engine and full live-test environment per developer reference; explicitly run ignored non-root tests separately. Zero-test runs do not qualify a gate."
     },
     {
-      "id": "T4-B05",
-      "work": "server UI helpers",
-      "command": [
-        "npm",
-        "--prefix",
-        "ui/server-components",
-        "test"
-      ],
-      "status": "pending"
-    },
-    {
-      "id": "T4-B06",
-      "work": "disposable Chromium server components",
-      "command": [
-        "npm",
-        "--prefix",
-        "ui/server-components",
-        "run",
-        "test:browser"
-      ],
-      "status": "pending",
-      "requires": "Pinned dependencies and laboratory browser configuration."
-    },
-    {
-      "id": "T4-B07",
-      "work": "documentation guard",
-      "command": [
-        "sh",
-        "scripts/verify-docs.sh"
-      ],
-      "status": "pending"
-    },
-    {
       "id": "T4-B08",
       "work": "real remote File Manager, xterm and MCP handover",
       "status": "blocked",
       "requires": "Native HTTP admission and independent transport qualification, actual AMF/Auth/ANP/ZERO wiring, installer qualification; not completed in this candidate."
-    },
-    {
-      "id": "T4-E01",
-      "work": "Verify a File Manager request whose account or visibility expires during channel open returns before native admission or dispatch",
-      "command": [
-        "cargo",
-        "test",
-        "--locked",
-        "-p",
-        "arcum-control",
-        "file_authority_expiring_during_open_is_denied"
-      ],
-      "source_base": "d3e2b25a6dbe11a51ef3b2af130595f8ad350ad6",
-      "status": "pending",
-      "environment": "isolated Linux sandbox or authorized Server Lab",
-      "source_revision": "dcb06da8a3bc8e9d0ffa97050cb22d98e18f7c61"
-    },
-    {
-      "id": "T4-E02",
-      "work": "File Manager pending request deadline, no automatic replay, idle pause and fresh workspace reopen",
-      "command": [
-        "node",
-        "ui/server-components/test.mjs"
-      ],
-      "status": "pending",
-      "environment": "local sandbox, Node 22 or later",
-      "source_base": "d3e2b25a6dbe11a51ef3b2af130595f8ad350ad6",
-      "source_revision": "dcb06da8a3bc8e9d0ffa97050cb22d98e18f7c61"
-    },
-    {
-      "id": "T4-E03",
-      "work": "Native identity compatibility adapter accepts one exact nonzero 32-byte account credential; session and membership authorization remain separate",
-      "command": [
-        "cargo",
-        "test",
-        "--locked",
-        "-p",
-        "arcum-control",
-        "native_identity_uses_one_exact_nonzero_account_token"
-      ],
-      "status": "pending",
-      "environment": "isolated Linux sandbox or authorized Server Lab",
-      "source_base": "c557e0f9e40208309766cb5b0801ff43a45f4885",
-      "source_revision": "056fa4cfd52b4c3ceace7d3c2002b538c27de15a"
     },
     {
       "id": "T4-F01",
@@ -1159,6 +1002,228 @@
   },
   "completed_checks": [
     {
+      "id": "T4-SSDB-SUITE",
+      "work": "Offline serial storage, mapper, panel, connector and MCP live checks with fresh shared pacing",
+      "requires": "Pinned release SSDB engine and short local lab path",
+      "command": [
+        "sh",
+        "scripts/verify-ssdb.sh"
+      ],
+      "status": "passed",
+      "product_revision": "c7a174cb9431f29af47f4c6f27057bca42d7274a",
+      "scope": "Offline regression suite with release engine, release live targets, fresh private shared pacing, restored endpoint refusal and repeated upgrade journal requests."
+    },
+    {
+      "id": "T4-DIRECTORY-PACING",
+      "work": "Drive migration, bulk writes, backup, restore and reconnect under shared per-caller proof budgets",
+      "requires": "Pinned local SSDB and disposable TMPDIR",
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "--offline",
+        "--locked",
+        "-p",
+        "arcum-store",
+        "--features",
+        "live",
+        "--test",
+        "live",
+        "--",
+        "--test-threads=1"
+      ],
+      "status": "passed",
+      "product_revision": "c7a174cb9431f29af47f4c6f27057bca42d7274a",
+      "scope": "Offline regression suite with release engine, release live targets, fresh private shared pacing, restored endpoint refusal and repeated upgrade journal requests."
+    },
+    {
+      "id": "T4-M08-BACKUP-HTTP",
+      "work": "Confirm signed journal requests retain both backups and reject linked entries",
+      "requires": "Pinned local SSDB binary in ARCUM_SSDB_BIN and disposable TMPDIR",
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "--offline",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "--features",
+        "live",
+        "--test",
+        "live",
+        "upgrade_journal_retains_separate_private_backups",
+        "--",
+        "--exact"
+      ],
+      "status": "passed",
+      "product_revision": "c7a174cb9431f29af47f4c6f27057bca42d7274a",
+      "scope": "Offline regression suite with release engine, release live targets, fresh private shared pacing, restored endpoint refusal and repeated upgrade journal requests."
+    },
+    {
+      "id": "T4-M08-BACKUP",
+      "work": "Fresh private backup trees, overlap and incomplete tree refusal, deployment-scoped journal backups",
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "arcum-updater"
+      ],
+      "status": "passed",
+      "product_revision": "c7a174cb9431f29af47f4c6f27057bca42d7274a",
+      "scope": "Nine updater tests including link refusal, private copies and preserved rollback."
+    },
+    {
+      "id": "T4-B01",
+      "work": "workspace type check",
+      "command": [
+        "cargo",
+        "check",
+        "--workspace",
+        "--locked"
+      ],
+      "status": "passed",
+      "product_revision": "c7a174cb9431f29af47f4c6f27057bca42d7274a",
+      "scope": "Offline locked workspace check with all targets and live features."
+    },
+    {
+      "id": "T4-B02",
+      "work": "native signer refusal, exact admission, claim and cancellation",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-store",
+        "--features",
+        "live",
+        "--test",
+        "mapper_live",
+        "native_current_claimed_file_authority",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "requires": "ARCUM_SSDB_BIN and ARCUM_MAP_LAB set to an isolated native engine and disposable storage.",
+      "product_revision": "c7a174cb9431f29af47f4c6f27057bca42d7274a",
+      "scope": "Release mapper suite includes native_current_claimed_file_authority with independent signed claims."
+    },
+    {
+      "id": "T4-B03",
+      "work": "native File Manager HTTP and browser flow (prior 403)",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-connector",
+        "--features",
+        "live",
+        "--test",
+        "native_file_fast_browser_flow",
+        "native_disposable_file_flow",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "requires": "Run as non-root in a disposable lab. ARCUM_SSDB_BIN, ARCUM_MAP_LAB, ARCUM_FILE_HTTP_CONFIG and browser fixture variables set; absence of HTTP config does not qualify the HTTP path.",
+      "product_revision": "c7a174cb9431f29af47f4c6f27057bca42d7274a",
+      "scope": "Release same-host Chromium file listing, preview and verified download with write controls disabled."
+    },
+    {
+      "id": "T4-B05",
+      "work": "server UI helpers",
+      "command": [
+        "npm",
+        "--prefix",
+        "ui/server-components",
+        "test"
+      ],
+      "status": "passed",
+      "product_revision": "c7a174cb9431f29af47f4c6f27057bca42d7274a",
+      "scope": "Node and Chromium component suites with pinned dependencies. Includes request deadline and stale workspace checks."
+    },
+    {
+      "id": "T4-B06",
+      "work": "disposable Chromium server components",
+      "command": [
+        "npm",
+        "--prefix",
+        "ui/server-components",
+        "run",
+        "test:browser"
+      ],
+      "status": "passed",
+      "requires": "Pinned dependencies and laboratory browser configuration.",
+      "product_revision": "c7a174cb9431f29af47f4c6f27057bca42d7274a",
+      "scope": "Node and Chromium component suites with pinned dependencies. Includes request deadline and stale workspace checks."
+    },
+    {
+      "id": "T4-B07",
+      "work": "documentation guard",
+      "command": [
+        "sh",
+        "scripts/verify-docs.sh"
+      ],
+      "status": "passed",
+      "product_revision": "c7a174cb9431f29af47f4c6f27057bca42d7274a",
+      "scope": "Documentation and mapping guards."
+    },
+    {
+      "id": "T4-E01",
+      "work": "Verify a File Manager request whose account or visibility expires during channel open returns before native admission or dispatch",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "file_authority_expiring_during_open_is_denied"
+      ],
+      "source_base": "d3e2b25a6dbe11a51ef3b2af130595f8ad350ad6",
+      "status": "passed",
+      "environment": "isolated Linux sandbox or authorized Server Lab",
+      "source_revision": "dcb06da8a3bc8e9d0ffa97050cb22d98e18f7c61",
+      "product_revision": "c7a174cb9431f29af47f4c6f27057bca42d7274a",
+      "scope": "Workspace tests exercised file_authority_expiring_during_open_is_denied and native_identity_uses_one_exact_nonzero_account_token."
+    },
+    {
+      "id": "T4-E02",
+      "work": "File Manager pending request deadline, no automatic replay, idle pause and fresh workspace reopen",
+      "command": [
+        "node",
+        "ui/server-components/test.mjs"
+      ],
+      "status": "passed",
+      "environment": "local sandbox, Node 22 or later",
+      "source_base": "d3e2b25a6dbe11a51ef3b2af130595f8ad350ad6",
+      "source_revision": "dcb06da8a3bc8e9d0ffa97050cb22d98e18f7c61",
+      "product_revision": "c7a174cb9431f29af47f4c6f27057bca42d7274a",
+      "scope": "Node and Chromium component suites with pinned dependencies. Includes request deadline and stale workspace checks."
+    },
+    {
+      "id": "T4-E03",
+      "work": "Native identity compatibility adapter accepts one exact nonzero 32-byte account credential; session and membership authorization remain separate",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "native_identity_uses_one_exact_nonzero_account_token"
+      ],
+      "status": "passed",
+      "environment": "isolated Linux sandbox or authorized Server Lab",
+      "source_base": "c557e0f9e40208309766cb5b0801ff43a45f4885",
+      "source_revision": "056fa4cfd52b4c3ceace7d3c2002b538c27de15a",
+      "product_revision": "c7a174cb9431f29af47f4c6f27057bca42d7274a",
+      "scope": "Workspace tests exercised file_authority_expiring_during_open_is_denied and native_identity_uses_one_exact_nonzero_account_token."
+    },
+    {
       "id": "T4-CONSOLE-STAGE",
       "work": "Verify staged xterm and terminal client bytes including the manifest against the embedded assets",
       "requires": "Locked npm packages and a fresh staging directory",
@@ -1277,6 +1342,92 @@
     }
   ],
   "executed_checks": [
+    {
+      "ids": [
+        "T4-M08-BACKUP"
+      ],
+      "scope": "Nine updater tests including link refusal, private copies and preserved rollback.",
+      "exit": 0,
+      "source_revision": "c7a174cb9431f29af47f4c6f27057bca42d7274a",
+      "log": "/workspace/lab/updater.log"
+    },
+    {
+      "ids": [
+        "T4-M08-BACKUP-HTTP",
+        "T4-DIRECTORY-PACING",
+        "T4-SSDB-SUITE"
+      ],
+      "scope": "Offline regression suite with release engine, release live targets, fresh private shared pacing, restored endpoint refusal and repeated upgrade journal requests.",
+      "exit": 0,
+      "source_revision": "c7a174cb9431f29af47f4c6f27057bca42d7274a",
+      "log": "/workspace/lab/verify-all.log"
+    },
+    {
+      "ids": [
+        "T4-B01"
+      ],
+      "scope": "Offline locked workspace check with all targets and live features.",
+      "exit": 0,
+      "source_revision": "c7a174cb9431f29af47f4c6f27057bca42d7274a",
+      "log": "/workspace/lab/all-targets.log"
+    },
+    {
+      "ids": [
+        "T4-B05",
+        "T4-B06",
+        "T4-E02"
+      ],
+      "scope": "Node and Chromium component suites with pinned dependencies. Includes request deadline and stale workspace checks.",
+      "exit": 0,
+      "source_revision": "c7a174cb9431f29af47f4c6f27057bca42d7274a",
+      "log": "/workspace/lab/ui2.log"
+    },
+    {
+      "ids": [
+        "T4-E01",
+        "T4-E03"
+      ],
+      "scope": "Workspace tests exercised file_authority_expiring_during_open_is_denied and native_identity_uses_one_exact_nonzero_account_token.",
+      "exit": 0,
+      "source_revision": "c7a174cb9431f29af47f4c6f27057bca42d7274a",
+      "log": "/workspace/lab/paced-workspace.log"
+    },
+    {
+      "ids": [
+        "T4-B03"
+      ],
+      "scope": "Release same-host Chromium file listing, preview and verified download with write controls disabled.",
+      "exit": 0,
+      "source_revision": "c7a174cb9431f29af47f4c6f27057bca42d7274a",
+      "log": "/workspace/lab/bridge-final.log"
+    },
+    {
+      "ids": [
+        "T4-B02"
+      ],
+      "scope": "Release mapper suite includes native_current_claimed_file_authority with independent signed claims.",
+      "exit": 0,
+      "source_revision": "c7a174cb9431f29af47f4c6f27057bca42d7274a",
+      "log": "/workspace/lab/store-shared.log"
+    },
+    {
+      "ids": [
+        "T4-B07"
+      ],
+      "scope": "Documentation and mapping guards.",
+      "exit": 0,
+      "source_revision": "c7a174cb9431f29af47f4c6f27057bca42d7274a",
+      "log": "/workspace/lab/docs-final.log"
+    },
+    {
+      "ids": [
+        "T4-DIRECTORY-PACING"
+      ],
+      "scope": "Pre-fix Directory failed during bulk writes. SSDB rejected locate at live.rs:301.",
+      "exit": 101,
+      "source_revision": "3da81f6",
+      "log": "/workspace/lab/store-live.log"
+    },
     {
       "ids": ["T4-PACE-SHARED-01", "T4-B03", "T4-CONSOLE-HTTP-01"],
       "scope": "Initial a7563bd debug engine and debug client on Debian 13. Enrollment passed. Listing timed out, write and Console exchange returned 503, PTY claim denied.",
