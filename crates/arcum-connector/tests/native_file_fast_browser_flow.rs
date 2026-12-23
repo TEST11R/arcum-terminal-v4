@@ -123,6 +123,11 @@ fn native_terminal_claim_to_attested_pty() {
 }
 
 #[test]
+fn native_terminal_independent_attestor_loss() {
+    disposable_file_flow(Flow::AttestorLoss);
+}
+
+#[test]
 fn native_terminal_http_flow() {
     disposable_file_flow(Flow::Console(ConsoleFixture::Http));
 }
@@ -171,12 +176,13 @@ enum Flow {
     Write,
     Capacity,
     Pty,
+    AttestorLoss,
     Console(ConsoleFixture),
 }
 
 fn disposable_file_flow(flow: Flow) {
     let moving = matches!(flow, Flow::Move | Flow::UncertainMove);
-    let terminal = matches!(flow, Flow::Pty | Flow::Console(_));
+    let terminal = matches!(flow, Flow::Pty | Flow::AttestorLoss | Flow::Console(_));
     let write = terminal || matches!(flow, Flow::Write);
     let console = match flow {
         Flow::Console(mode) => Some(mode),
@@ -697,9 +703,65 @@ fn disposable_file_flow(flow: Flow) {
             &mut control,
         )
         .unwrap();
+        let mut independent = matches!(flow, Flow::AttestorLoss).then(|| {
+            let t = now();
+            let observation = HostObservation {
+                id: Uuid::new_v4(),
+                ship,
+                resource: rid,
+                connector,
+                generation,
+                host_identity,
+                observed_at: t,
+                expires: t + 90,
+            };
+            let signature = device
+                .sign(&observation_bytes(&observation))
+                .to_bytes()
+                .to_vec();
+            start_terminal_attestor(
+                &parent,
+                AttestorFixture {
+                    route: r,
+                    connection: connection.clone(),
+                    user,
+                    types: types.clone(),
+                    tools: tools.to_vec(),
+                    issuers: issuers.to_vec(),
+                    observation,
+                    signature,
+                    dispatcher_key: pins.authority.dispatcher_key,
+                    worker_key: pins.authority.worker_key,
+                    attestor_seed: attestor.0.to_bytes(),
+                    worker_pid: std::process::id(),
+                    operation: OperationKind::TerminalOpen,
+                    grant: grant.id,
+                    tool: tools[0].id,
+                },
+            )
+        });
+        let endpoint = independent.as_ref().map(|owner| {
+            (
+                owner.path.join("attestor.sock"),
+                owner.attestor.as_ref().unwrap().id(),
+            )
+        });
         let calls = Cell::new(0);
         let proof_source = NativeProof(|d: &ReadDispatch, l: &[u8; 64], s: &[u8; 64]| {
             calls.set(calls.get() + 1);
+            if let Some((path, pid)) = &endpoint {
+                use arcum_connector::file_authority_channel::{
+                    FileAttestorPeer, OneShotTerminalProofChannel,
+                };
+                let peer = FileAttestorPeer::new(uid, *pid)?;
+                let stream = UnixStream::connect(path).map_err(|_| WorkerError::Authority)?;
+                return OneShotTerminalProofChannel::from_unix_peer(
+                    stream,
+                    &peer,
+                    Duration::from_secs(10),
+                )?
+                .fetch_proof(d, l, s);
+            }
             issue_claimed_terminal_authority(&resolve(), &ctx, d, l, s, &pins, &mut attestor)
         });
         let loader =
@@ -756,6 +818,21 @@ fn disposable_file_flow(flow: Flow) {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(calls.get() >= 2);
+        if let Some(owner) = &mut independent {
+            let mut child = owner.attestor.take().unwrap();
+            assert!(child.try_wait().unwrap().is_none());
+            child.kill().unwrap();
+            child.wait().unwrap();
+            let prior = calls.get();
+            assert!(session.step().is_err());
+            assert_eq!(calls.get(), prior + 1);
+            assert!(!session.step().unwrap());
+            assert_eq!(fs::read_dir(&journal).unwrap().count(), 1);
+            println!(
+                "PASS separate PID AFP1 terminal proofs, PTY echo and fail-closed attestor loss"
+            );
+            return;
+        }
         let store = runtime.lease_store();
         let (before, fence) = store.inspect(&ctx, job, false).unwrap();
         let cancel = store
@@ -1680,7 +1757,7 @@ struct WriteWorkerFixture {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct WriteAttestorFixture {
+struct AttestorFixture {
     route: RackRoute,
     connection: PathBuf,
     user: Uuid,
@@ -1769,7 +1846,7 @@ impl HttpFixture {
         let attestor = supervisor.path.join("write-attestor.json");
         protected_config(
             &attestor,
-            &WriteAttestorFixture {
+            &AttestorFixture {
                 route: self.route,
                 connection: self.connection.clone(),
                 user: self.user,
@@ -1882,6 +1959,119 @@ fn native_http_write_worker_child() {
     }
 }
 
+fn start_terminal_attestor(parent: &Path, cfg: AttestorFixture) -> FixtureWorker {
+    use std::os::unix::fs::DirBuilderExt;
+    let path = parent.join("ta");
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    let config = path.join("terminal.json");
+    protected_config(&config, &cfg).unwrap();
+    let mut owner = FixtureWorker {
+        path,
+        child: None,
+        attestor: None,
+        bound: None,
+    };
+    owner.attestor = Some(
+        start_fixture_child(
+            "native_terminal_attestor_child",
+            "ARCUM_TERMINAL_ATTESTOR",
+            &config,
+        )
+        .unwrap(),
+    );
+    wait_fixture_ready(
+        owner.attestor.as_mut().unwrap(),
+        &owner.path.join("attestor.ready"),
+    )
+    .unwrap();
+    owner
+}
+
+#[test]
+#[ignore = "isolated terminal proof service"]
+fn native_terminal_attestor_child() {
+    use arcum_connector::{
+        file_attestor::{issue_claimed_terminal_authority, TerminalAttestorPins},
+        file_authority_channel::{serve_terminal_only_unix, FileAttestorPeer},
+    };
+    use arcum_store::route_registry::RouteRegistry;
+    use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+    let config = PathBuf::from(std::env::var_os("ARCUM_TERMINAL_ATTESTOR").unwrap());
+    let cfg: AttestorFixture = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    fs::remove_file(&config).unwrap();
+    assert_eq!(
+        cfg.operation,
+        arcum_domain::typed_read::OperationKind::TerminalOpen
+    );
+    let uid = unsafe { libc::geteuid() };
+    assert_ne!(uid, 0);
+    let peer = FileAttestorPeer::new(uid, cfg.worker_pid).unwrap();
+    let route = RouteRegistry::validate(vec![cfg.route]).unwrap();
+    let registry = ShipRuntimeRegistry::open(&route, cfg.route.scope, &cfg.connection).unwrap();
+    let signature: [u8; 64] = cfg.signature.try_into().unwrap();
+    let pins = TerminalAttestorPins {
+        authority: FileAttestorPins {
+            dispatcher_key: cfg.dispatcher_key,
+            dispatcher_expires_at: cfg.observation.expires,
+            worker_key: cfg.worker_key,
+        },
+        ship: cfg.observation.ship,
+        resource: cfg.observation.resource,
+        connector: cfg.observation.connector,
+        generation: cfg.observation.generation,
+        grant: cfg.grant,
+        tool: cfg.tool,
+    };
+    let relations = HashSet::new();
+    let cat = Catalog {
+        types: &cfg.types,
+        relations: &relations,
+        tools: &cfg.tools,
+        issuers: &cfg.issuers,
+    };
+    let mut signer = SignerKey(SigningKey::from_bytes(&cfg.attestor_seed));
+    let path = config.with_file_name("attestor.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(config.with_file_name("attestor.ready"), []).unwrap();
+    loop {
+        let (mut worker, _) = listener.accept().unwrap();
+        serve_terminal_only_unix(&mut worker, &peer, |d, lease, dispatch| {
+            let ctx = registry
+                .select_member(cfg.user)
+                .map_err(|_| WorkerError::Authority)?;
+            let resolved = registry
+                .resolve_operation(
+                    &ctx,
+                    &cat,
+                    &ReadQuery {
+                        resource: pins.resource,
+                        tool: pins.tool,
+                        grant: pins.grant,
+                        job: d.lease.binding.job,
+                        operation: &d.operation,
+                        observation: &cfg.observation,
+                        observation_signature: &signature,
+                        independent_host_identity: cfg.observation.host_identity,
+                        allocation: None,
+                        now: epoch(),
+                    },
+                )
+                .map_err(|_| WorkerError::Authority)?;
+            issue_claimed_terminal_authority(
+                &resolved,
+                &ctx,
+                d,
+                lease,
+                dispatch,
+                &pins,
+                &mut signer,
+            )
+        })
+        .unwrap();
+    }
+}
+
 #[test]
 #[ignore = "isolated supervisor child"]
 fn native_http_write_attestor_child() {
@@ -1893,7 +2083,7 @@ fn native_http_write_attestor_child() {
     use std::os::unix::{fs::PermissionsExt, net::UnixListener};
     let config =
         PathBuf::from(std::env::var_os("ARCUM_NATIVE_WRITE_ATTESTOR").expect("supervisor config"));
-    let cfg: WriteAttestorFixture = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    let cfg: AttestorFixture = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
     fs::remove_file(&config).unwrap();
     let uid = unsafe { libc::geteuid() };
     assert_ne!(uid, 0);

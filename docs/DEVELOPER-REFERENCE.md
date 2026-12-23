@@ -620,3 +620,18 @@ The Linux shared_pacing tests include two consecutive worker processes
 using one private ledger. The first consumes the last available reservation.
 The second must receive a limit and leave the ledger unchanged. This test
 models a worker restart within one boot and one account.
+
+### Independent terminal proof fixture
+
+Run `native_terminal_independent_attestor_loss` under the same non-root
+Linux conditions as the native move fixtures. A supervised child accepts
+one terminal proof request per Unix stream. Both sides check the expected
+UID and PID. The child selects the current member and resolves the operation
+against native state every time. The test waits for PTY echo and repeated
+proofs before killing and reaping the child. The next step must fail and
+the session must stop. The original native cancellation test runs separately.
+
+This is a local test with disposable keys provisioned by a common supervisor.
+The worker cannot switch proof providers when the peer disappears. A shared
+account and a single machine do not establish independent production key
+custody, transport security across hosts or remote closure evidence.

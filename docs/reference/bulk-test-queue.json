@@ -195,6 +195,7 @@
     },
     {
       "id": "T4-TAT01",
+      "local_check": "cargo test --offline --locked --release -p arcum-connector --features live --test native_file_fast_browser_flow native_terminal_independent_attestor_loss -- --exact --nocapture",
       "work": "Actual independent native terminal attestor process, successful AFP1 5/6 exchange, peer identity, repeated fresh proof and loss revocation through actual PTY; cross-host transport and browser separate",
       "status": "pending",
       "requires": "Qualified deployment composition and native proof service; no cached authority",

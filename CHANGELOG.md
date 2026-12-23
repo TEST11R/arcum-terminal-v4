@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a non-root PTY regression that terminates the separate terminal proof process during a live session.
+
 - Added a Linux regression for a restarted process attempting to reserve a slot against a full shared SSDB ledger.
 
 - Extended native file tests to cover conditional moves, retained sources after uncertain destination writes and revoked grants.
