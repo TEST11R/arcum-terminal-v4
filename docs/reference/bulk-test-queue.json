@@ -5,13 +5,6 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
-      "id": "T4-M08-RECOVERY",
-      "work": "Offline paired native SSDB backup and isolated restore drill. Verify release pin, lock contention, tamper refusal, private storage, no session export or activation and healthy restart.",
-      "command": ["python3", "tests/native_release_smoke.py", "--bundle", "BUNDLE", "--key", "KEY", "--version", "VERSION", "--source-revision", "REV", "--fixture-parent", "PRIVATE_PARENT"],
-      "requires": "Run the smoke fixture with a real signed versioned bundle, matching key, revision, version and fresh private scratch directory.",
-      "status": "pending"
-    },
-    {
       "id": "T4-B08",
       "work": "real remote File Manager, xterm and MCP handover",
       "status": "blocked",
@@ -802,6 +795,28 @@
   },
   "completed_checks": [
     {
+      "id": "T4-M08-RECOVERY",
+      "work": "Offline paired native SSDB backup and isolated restore drill. Verify release pin, lock contention, tamper refusal, private storage, no session export or activation and healthy restart.",
+      "command": [
+        "python3",
+        "tests/native_release_smoke.py",
+        "--bundle",
+        "BUNDLE",
+        "--key",
+        "KEY",
+        "--version",
+        "VERSION",
+        "--source-revision",
+        "REV",
+        "--fixture-parent",
+        "PRIVATE_PARENT"
+      ],
+      "requires": "Run the smoke fixture with a real signed versioned bundle, matching key, revision, version and fresh private scratch directory.",
+      "status": "passed",
+      "product_revision": "812414ae75cfcb2f27942d30f58284b5506b6d8e",
+      "scope": "Offline paired lab backup and isolated native restore only. Original engine keys and generation still required. No activation."
+    },
+    {
       "id": "T4-B04",
       "work": "full workspace unit and native suite",
       "command": [
@@ -1402,6 +1417,36 @@
     }
   ],
   "executed_checks": [
+    {
+      "ids": [
+        "T4-M08-RECOVERY"
+      ],
+      "scope": "67 Python tests, including seven recovery refusal cases.",
+      "exit": 0,
+      "source_revision": "812414ae75cfcb2f27942d30f58284b5506b6d8e",
+      "bundle_revision": "0c077f979e70570028557535ffc3d7f465b3a2d7",
+      "log": "/workspace/lab/python9.log"
+    },
+    {
+      "ids": [
+        "T4-M08-RECOVERY"
+      ],
+      "scope": "Native restore with identity, profile, limits and epoch checks. Busy and tampered input refusals. Original state restarted.",
+      "exit": 0,
+      "source_revision": "812414ae75cfcb2f27942d30f58284b5506b6d8e",
+      "bundle_revision": "0c077f979e70570028557535ffc3d7f465b3a2d7",
+      "log": "/workspace/lab/recovery9b.log"
+    },
+    {
+      "ids": [
+        "T4-M08-RECOVERY"
+      ],
+      "scope": "Extracted recovery kit with original signed bundle. Seven focused unit tests plus real native initialization, isolated restoration and two restarts.",
+      "exit": 0,
+      "source_revision": "812414ae75cfcb2f27942d30f58284b5506b6d8e",
+      "bundle_revision": "0c077f979e70570028557535ffc3d7f465b3a2d7",
+      "log": "/workspace/lab/kit9.log"
+    },
     {
       "ids": [
         "T4-TAT02",
