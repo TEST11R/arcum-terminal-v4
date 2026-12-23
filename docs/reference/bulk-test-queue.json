@@ -5,13 +5,6 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
-      "id": "T4-M08-READBACK",
-      "status": "pending",
-      "work": "Reconnect isolated restore copies only in a new signed smoke fixture. Compare all bootstrap rows and revisions, revalidate the Master and commercial fence, reject stale route identities and restart the original Bridge.",
-      "command": ["python3", "tests/native_release_smoke.py", "--check-restored-rows", "--bundle", "BUNDLE", "--key", "KEY", "--version", "VERSION", "--source-revision", "REV", "--fixture-parent", "PRIVATE_PARENT"],
-      "requires": "Pinned native release and locked offline Rust workspace in a disposable non-root Linux lab."
-    },
-    {
       "id": "T4-B08",
       "work": "real remote File Manager, xterm and MCP handover",
       "status": "blocked",
@@ -802,6 +795,29 @@
   },
   "completed_checks": [
     {
+      "id": "T4-M08-READBACK",
+      "status": "passed",
+      "work": "Reconnect isolated restore copies only in a new signed smoke fixture. Compare all bootstrap rows and revisions, revalidate the Master and commercial fence, reject stale route identities and restart the original Bridge.",
+      "command": [
+        "python3",
+        "tests/native_release_smoke.py",
+        "--check-restored-rows",
+        "--bundle",
+        "BUNDLE",
+        "--key",
+        "KEY",
+        "--version",
+        "VERSION",
+        "--source-revision",
+        "REV",
+        "--fixture-parent",
+        "PRIVATE_PARENT"
+      ],
+      "requires": "Pinned native release and locked offline Rust workspace in a disposable non-root Linux lab.",
+      "product_revision": "72fefd3314f8450d12075bace85ed69ff04daba8",
+      "scope": "Two disposable engines only. Authenticated restart and denied revoked session in the first. Reconnect and readback of six bootstrap rows in the second. No active route replacement."
+    },
+    {
       "id": "T4-M08-RECOVERY",
       "work": "Offline paired native SSDB backup and isolated restore drill. Verify release pin, lock contention, tamper refusal, private storage, no session export or activation and healthy restart.",
       "command": [
@@ -1424,6 +1440,76 @@
     }
   ],
   "executed_checks": [
+    {
+      "ids": [
+        "T4-M08-READBACK"
+      ],
+      "scope": "Initial uncommitted readback failed to compile because row buffers were zeroizing. Cargo exit 101.",
+      "exit": 1,
+      "source_revision": "9a083e44af040b3bc0f61e6f7c6b99e621905da7",
+      "bundle_revision": "0c077f979e70570028557535ffc3d7f465b3a2d7",
+      "log": "/workspace/lab/readback10.log"
+    },
+    {
+      "ids": [
+        "T4-M08-READBACK"
+      ],
+      "scope": "Second uncommitted attempt failed the old route identity assertion after reconnect advanced policy epochs. Cargo exit 101.",
+      "exit": 1,
+      "source_revision": "9a083e44af040b3bc0f61e6f7c6b99e621905da7",
+      "bundle_revision": "0c077f979e70570028557535ffc3d7f465b3a2d7",
+      "log": "/workspace/lab/readback10b.log"
+    },
+    {
+      "ids": [
+        "T4-M08-READBACK"
+      ],
+      "scope": "Final signed smoke with two fresh engines. Read exact rows and versions, checked Master and commercial fence, denied stale and crossed routes. Original authenticated restart and revocation passed.",
+      "exit": 0,
+      "source_revision": "72fefd3314f8450d12075bace85ed69ff04daba8",
+      "bundle_revision": "0c077f979e70570028557535ffc3d7f465b3a2d7",
+      "log": "/workspace/lab/readback10e.log"
+    },
+    {
+      "ids": [
+        "T4-M08-READBACK"
+      ],
+      "scope": "170 default Rust tests.",
+      "exit": 0,
+      "source_revision": "72fefd3314f8450d12075bace85ed69ff04daba8",
+      "bundle_revision": "0c077f979e70570028557535ffc3d7f465b3a2d7",
+      "log": "/workspace/lab/unit10.log"
+    },
+    {
+      "ids": [
+        "T4-M08-READBACK"
+      ],
+      "scope": "67 Python tests.",
+      "exit": 0,
+      "source_revision": "72fefd3314f8450d12075bace85ed69ff04daba8",
+      "bundle_revision": "0c077f979e70570028557535ffc3d7f465b3a2d7",
+      "log": "/workspace/lab/python10.log"
+    },
+    {
+      "ids": [
+        "T4-M08-READBACK"
+      ],
+      "scope": "Live all-target workspace check.",
+      "exit": 0,
+      "source_revision": "72fefd3314f8450d12075bace85ed69ff04daba8",
+      "bundle_revision": "0c077f979e70570028557535ffc3d7f465b3a2d7",
+      "log": "/workspace/lab/check10.log"
+    },
+    {
+      "ids": [
+        "T4-M08-READBACK"
+      ],
+      "scope": "Packaged smoke against extracted 0c077f9 lab release, two authenticated restarts and isolated restore without reconnect.",
+      "exit": 0,
+      "source_revision": "72fefd3314f8450d12075bace85ed69ff04daba8",
+      "bundle_revision": "0c077f979e70570028557535ffc3d7f465b3a2d7",
+      "log": "/workspace/lab/kit10.log"
+    },
     {
       "ids": [
         "T4-M08-RECOVERY"
