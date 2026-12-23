@@ -26,6 +26,7 @@
     },
     {
       "id": "T4-F01",
+      "local_check": "sh scripts/verify-native-bridge.sh",
       "work": "Hold four authorized file workers open in a disposable Bridge fixture, expect HTTP 503 for a fifth without a native admission, disconnect a client and verify capacity stays held until the native worker finishes",
       "requires": "Extend the isolated native File Manager integration fixture with a controllable provisioned runtime",
       "source_base": "626d759287b035f61ac67c8484393388de67fc5c",
@@ -35,6 +36,7 @@
     },
     {
       "id": "T4-G01",
+      "local_check": "sh scripts/verify-native-bridge.sh",
       "work": "Native copy between two enrolled resources. Verify exact grants, same-Ship context, destination generation change, the 2 KiB bound, create-only behavior, uncertain response handling and source retention.",
       "status": "pending",
       "source_base": "33d8db3273643995081c003460a2b4a471bedda5",
@@ -51,6 +53,7 @@
     },
     {
       "id": "T4-P01",
+      "local_check": "sh scripts/verify-native-bridge.sh && cargo test --offline --locked -p arcum-control native_observation",
       "work": "Reject observations that expire during native authority lookup; enforce the same age/skew at cache publication and projection; never compute CPU across Ships",
       "command": [
         "cargo",
@@ -67,6 +70,7 @@
     },
     {
       "id": "T4-P02",
+      "local_check": "sh scripts/verify-native-bridge.sh && cargo test --offline --locked -p arcum-control native_observation",
       "work": "Verify a signed sample that completes after a newer sample cannot replace it. Cover same-generation timestamp regression and connector generation rotation.",
       "command": [
         "cargo",
@@ -83,6 +87,7 @@
     },
     {
       "id": "T4-G03",
+      "local_check": "sh scripts/verify-native-bridge.sh",
       "work": "Confirm private copy response correlates the authorized source and destination jobs with their entries in the scoped operation history",
       "requires": "T4-G01 two-resource native fixture",
       "status": "pending",
@@ -91,6 +96,7 @@
     },
     {
       "id": "T4-G04",
+      "local_check": "cargo test --offline --locked --workspace --no-fail-fast",
       "work": "Conditional delete refuses a same-content replacement inode. The legacy delete encoding remains byte-compatible and the conditional identity is signed.",
       "status": "pending",
       "environment": "isolated native Linux sandbox",
@@ -106,6 +112,7 @@
     },
     {
       "id": "T4-G05",
+      "local_check": "cargo test --offline --locked --workspace --no-fail-fast",
       "work": "Verify signed conditional file identity and backward-compatible legacy delete encoding",
       "status": "pending",
       "environment": "isolated Linux sandbox",
@@ -129,6 +136,7 @@
     },
     {
       "id": "T4-W01",
+      "local_check": "cargo test --release --offline --locked -p arcum-store --features live --test mapper_live native_current_claimed_file_write_authority -- --exact --nocapture",
       "work": "Native claimed file-write authority: valid exact worker, read-path denial, wrong worker key, forged/substituted dispatch and cancellation",
       "command": [
         "cargo",
@@ -150,6 +158,7 @@
     },
     {
       "id": "T4-W02",
+      "local_check": "cargo test --offline --locked -p arcum-connector --lib",
       "work": "Independent read/write proof scopes and exact provisioned write pins",
       "command": [
         "cargo",

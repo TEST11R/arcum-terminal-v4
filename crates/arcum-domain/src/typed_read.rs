@@ -431,6 +431,28 @@ mod small_mutation_tests {
     use super::*;
     use crate::execution_authority::operation_digest;
     #[test]
+    fn file_remove_preserves_legacy_json_and_exact_v1_bytes() {
+        let legacy = serde_json::json!({
+            "operation": "file_remove", "path": "docs/a", "expected_digest": vec![7u8; 32]
+        });
+        let remove: OperationRequest = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&remove).unwrap(), legacy);
+        // Fixed v1 prefix, discriminator, big-endian path length, path and digest.
+        // Do not derive the legacy bytes from the encoder being checked.
+        let mut bytes = b"arcum-v4/connector-read/v1\0\x0c\x00\x00\x00\x06docs/a".to_vec();
+        bytes.extend_from_slice(&[7; 32]);
+        assert_eq!(remove.canonical_bytes().unwrap(), bytes);
+        let guarded = |identity| OperationRequest::FileRemove {
+            path: "docs/a".into(),
+            expected_digest: [7; 32],
+            expected_identity: Some(identity),
+        };
+        assert_eq!(guarded([0; 32]).canonical_bytes(), Err(Error::Invalid));
+        bytes.extend_from_slice(&[8; 32]);
+        assert_eq!(guarded([8; 32]).canonical_bytes().unwrap(), bytes);
+    }
+
+    #[test]
     fn small_mutations_bind_old_and_new_content_and_path() {
         let old = operation_digest(b"old");
         let replacement = |path: &str, expected_digest: [u8; 32]| OperationRequest::FileReplace {

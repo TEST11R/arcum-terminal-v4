@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Expanded native Linux coverage for two-resource copy, file capacity after disconnect, delayed observations and signed conditional removal. Disposable workers re-execute the running Linux test binary through /proc/self/exe.
+
 - Shared SSDB caller pacing now covers compatibility Directory operations. Reopening a handle retains recent reservations and caller replacement requires a new handle. The local SSDB script now builds its schema tool and includes the mapper tests.
 
 - Upgrade journal requests now create separate private backups by deployment ID. A backup fails if it would merge with an existing directory, follow links or omit unsupported entries.

@@ -313,6 +313,31 @@ mod write_tests {
     use arcum_domain::typed_read::ReadRequest;
 
     #[test]
+    fn conditional_remove_dispatch_signature_binds_file_identity() {
+        let remove = |identity| ReadRequest::FileRemove {
+            path: "docs/a".into(),
+            expected_digest: arcum_domain::execution_authority::operation_digest(b"same bytes"),
+            expected_identity: identity,
+        };
+        let mut dispatch = proof_test_dispatch(remove(Some([4; 32])));
+        let key = arcum_domain::generate_connector_key();
+        let public = key.verifying_key().to_bytes();
+        let signature = arcum_domain::sign_connector(&key, &dispatch.signing_bytes().unwrap());
+        let verify = |dispatch: &ReadDispatch| {
+            arcum_domain::verify_execution_outcome(
+                &public,
+                &dispatch.signing_bytes().unwrap(),
+                &signature,
+            )
+        };
+        assert!(verify(&dispatch).is_ok());
+        for identity in [None, Some([5; 32])] {
+            dispatch.operation = remove(identity);
+            assert!(verify(&dispatch).is_err());
+        }
+    }
+
+    #[test]
     fn write_attestor_requires_exact_provisioned_binding_and_kind() {
         let d = proof_test_dispatch(ReadRequest::FileCreate {
             path: "fixture".into(),

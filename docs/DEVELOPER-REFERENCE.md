@@ -565,3 +565,24 @@ directory through `CARGO_TARGET_DIR`. The script creates disposable state,
 runs workspace tests, builds the schema tool and serially runs release-profile
 live tests for storage, the mapper, panels, connector and MCP. Capture output
 outside the scratch directory. Run the native browser suite separately.
+
+### Native Linux file and observation regression coverage
+
+Run `sh scripts/verify-native-bridge.sh` with the same private lab, pinned
+release engine and Chromium prerequisites above. Linux procfs must be available.
+The child processes launch through /proc/self/exe so a replaced build path
+cannot change which binary runs. The observation test detects a second open
+descriptor on its own locked pacing ledger before letting the signed sample
+expire. Run `cargo test --offline --locked -p arcum-control native_observation`
+to include cache publication, clock boundaries and Ship separation.
+
+The capacity case holds four authorized runtime opens before job admission.
+A disconnected HTTP peer must not release a slot early. Once a held open
+finishes, a real directory read must succeed. The copy case provisions two
+distinct devices on one Ship with separate roots and grants. It checks job
+IDs through the authenticated history route, refuses a stale destination
+generation and checks the 2048-byte limit. A dropped client reads history
+before any retry. The collision case observes a create refusal in the
+destination worker and withholds the signed result. Bridge must report
+uncertainty and preserve both files. These tests use local process separation
+under one account. Independent host custody still needs qualification.

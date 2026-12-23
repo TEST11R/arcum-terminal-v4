@@ -109,28 +109,28 @@ fn route(tenant: Uuid, e: &Endpoint) -> RackRoute {
 
 #[test]
 fn native_disposable_file_flow() {
-    disposable_file_flow(false, false, None);
+    disposable_file_flow(Flow::Read);
 }
 
 #[test]
 fn native_disposable_file_write_http_flow() {
-    disposable_file_flow(true, false, None);
+    disposable_file_flow(Flow::Write);
 }
 
 #[test]
 fn native_terminal_claim_to_attested_pty() {
-    disposable_file_flow(true, true, None);
+    disposable_file_flow(Flow::Pty);
 }
 
 #[test]
 fn native_terminal_http_flow() {
-    disposable_file_flow(true, true, Some(ConsoleFixture::Http));
+    disposable_file_flow(Flow::Console(ConsoleFixture::Http));
 }
 
 #[test]
 #[ignore = "requires the pinned Chromium fixture and private terminal config"]
 fn native_terminal_browser_flow() {
-    disposable_file_flow(true, true, Some(ConsoleFixture::Browser));
+    disposable_file_flow(Flow::Console(ConsoleFixture::Browser));
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -139,7 +139,36 @@ enum ConsoleFixture {
     Browser,
 }
 
-fn disposable_file_flow(write: bool, terminal: bool, console: Option<ConsoleFixture>) {
+#[test]
+fn native_file_capacity_survives_disconnect() {
+    disposable_file_flow(Flow::Capacity);
+}
+
+#[path = "native_file_fast_browser_flow/copy.rs"]
+mod copy;
+
+#[test]
+fn native_copy_between_enrolled_resources() {
+    disposable_file_flow(Flow::Copy);
+}
+
+#[derive(Clone, Copy)]
+enum Flow {
+    Copy,
+    Read,
+    Write,
+    Capacity,
+    Pty,
+    Console(ConsoleFixture),
+}
+
+fn disposable_file_flow(flow: Flow) {
+    let terminal = matches!(flow, Flow::Pty | Flow::Console(_));
+    let write = terminal || matches!(flow, Flow::Write);
+    let console = match flow {
+        Flow::Console(mode) => Some(mode),
+        _ => None,
+    };
     use arcum_domain::{
         common_authority::Target, enrollment::InstallClaim, execution_authority::Capability,
     };
@@ -440,7 +469,12 @@ fn disposable_file_flow(write: bool, terminal: bool, console: Option<ConsoleFixt
         )
         .unwrap();
 
-    let config_dir = if console.is_some() {
+    let config_dir = if matches!(flow, Flow::Capacity | Flow::Copy) {
+        use std::os::unix::fs::DirBuilderExt;
+        let path = parent.join("private-config");
+        fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+        Some(path.into_os_string())
+    } else if console.is_some() {
         Some(std::env::var_os("ARCUM_TERMINAL_HTTP_CONFIG").expect("ARCUM_TERMINAL_HTTP_CONFIG"))
     } else if terminal {
         None
@@ -480,7 +514,7 @@ fn disposable_file_flow(write: bool, terminal: bool, console: Option<ConsoleFixt
             b"private native HTTP fixture",
         )
         .unwrap();
-        let fixture = HttpFixture {
+        let mut fixture = HttpFixture {
             resource,
             route: r,
             connection: connection.clone(),
@@ -508,7 +542,16 @@ fn disposable_file_flow(write: bool, terminal: bool, console: Option<ConsoleFixt
                 grant.id,
             );
         } else {
+            let jobs = || runtime.lease_store().own_jobs(&ctx).unwrap().0.len();
+            let destination =
+                matches!(flow, Flow::Copy).then(|| copy::enroll(&mut fixture, &parent));
             exercise_http(
+                destination,
+                if matches!(flow, Flow::Capacity) {
+                    Some(&jobs)
+                } else {
+                    None
+                },
                 Path::new(&config_dir),
                 r,
                 &connection,
@@ -1163,7 +1206,8 @@ impl FileRuntime for HttpFixture {
             .map_err(|_| DeliveryError::Transport)?;
             (&f).flush().map_err(|_| DeliveryError::Transport)?;
             drop(f);
-            let exe = std::env::current_exe().map_err(|_| DeliveryError::Transport)?;
+            // Re-exec this exact Linux test binary even if another build replaced its path.
+            let exe = "/proc/self/exe";
             supervised.child = Some(
                 Command::new(exe)
                     .args([
@@ -1224,11 +1268,26 @@ fn post(
     headers: &str,
     bytes: &str,
 ) -> String {
-    use std::io::{Read, Write};
+    finish_post(start_post(addr, route, content_type, headers, bytes))
+}
+
+fn start_post(
+    addr: std::net::SocketAddr,
+    route: &str,
+    content_type: &str,
+    headers: &str,
+    bytes: &str,
+) -> std::net::TcpStream {
+    use std::io::Write;
     let mut sock = std::net::TcpStream::connect(addr).unwrap();
     sock.set_read_timeout(Some(Duration::from_secs(110)))
         .unwrap();
     write!(sock, "POST {route} HTTP/1.1\r\nHost: bridge-fixture.invalid\r\nConnection: close\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{headers}\r\n{bytes}", bytes.len()).unwrap();
+    sock
+}
+
+fn finish_post(mut sock: std::net::TcpStream) -> String {
+    use std::io::Read;
     let mut response = String::new();
     sock.read_to_string(&mut response).unwrap();
     response
@@ -1275,7 +1334,85 @@ fn run_browser(
     assert!(result.success(), "native browser fixture exited {result}");
 }
 
+// Block after real workspace authorization and before a channel can admit
+// a lease. Only the recovery request opens the normal supervised worker.
+struct ControlledRuntime {
+    destination: Option<copy::Destination>,
+    fixture: HttpFixture,
+    entered: Option<std::sync::mpsc::Sender<std::sync::mpsc::Sender<()>>>,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl FileRuntime for ControlledRuntime {
+    fn available(&self, resource: &InventoryResource) -> bool {
+        self.fixture.available(resource)
+            || self
+                .destination
+                .as_ref()
+                .is_some_and(|d| d.fixture.available(resource))
+    }
+
+    fn open(&self, resource: &InventoryResource) -> Result<Channel, DeliveryError> {
+        if let Some(entered) = &self.entered {
+            if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 4 {
+                let (release, wait) = std::sync::mpsc::channel();
+                entered
+                    .send(release)
+                    .map_err(|_| DeliveryError::Transport)?;
+                // A dropped test controller also unblocks all workers on panic.
+                let _ = wait.recv_timeout(Duration::from_secs(180));
+                return Err(DeliveryError::Transport);
+            }
+        }
+        if let Some(d) = &self.destination {
+            if d.fixture.available(resource) {
+                return d.fixture.open(resource);
+            }
+        }
+        self.fixture.open(resource)
+    }
+}
+
+type HeldWorker = (Option<std::net::TcpStream>, std::sync::mpsc::Sender<()>);
+
+fn hold_file_workers(
+    addr: std::net::SocketAddr,
+    headers: &str,
+    request: &str,
+    runtime: &ControlledRuntime,
+    arrivals: std::sync::mpsc::Receiver<std::sync::mpsc::Sender<()>>,
+    jobs: &dyn Fn() -> usize,
+) -> Vec<HeldWorker> {
+    let route = "/v4/ship/files";
+    let mut held = Vec::new();
+    assert_eq!(jobs(), 0);
+    for _ in 0..4 {
+        let client = start_post(addr, route, "application/json", headers, request);
+        // Pair each socket with its own worker without guessing scheduling order.
+        let release = arrivals.recv_timeout(Duration::from_secs(45)).unwrap();
+        held.push((Some(client), release));
+    }
+    let saturated = || {
+        let result = post(addr, route, "application/json", headers, request);
+        assert!(result.starts_with("HTTP/1.1 503 "), "expected saturation");
+        assert_eq!(runtime.calls.load(std::sync::atomic::Ordering::SeqCst), 4);
+        assert_eq!(jobs(), 0, "saturation must not create a native job");
+    };
+    saturated();
+    drop(held[0].0.take().unwrap());
+    // A native round trip gives the listener time to observe EOF. The worker
+    // stays blocked until explicitly released, even if the HTTP future is gone.
+    assert_eq!(jobs(), 0);
+    saturated();
+    let (client, release) = held.pop().unwrap();
+    release.send(()).unwrap();
+    assert!(finish_post(client.unwrap()).starts_with("HTTP/1.1 503 "));
+    held
+}
+
 fn exercise_http(
+    destination: Option<copy::Destination>,
+    capacity_jobs: Option<&dyn Fn() -> usize>,
     path: &Path,
     route: RackRoute,
     endpoint: &Path,
@@ -1303,7 +1440,7 @@ fn exercise_http(
     let addr = slot.local_addr().unwrap();
     let write = fixture.write_grant.is_some();
     let root = fixture.file_root.clone();
-    let runner = if write {
+    let runner = if write || capacity_jobs.is_some() || destination.is_some() {
         None
     } else {
         std::env::var_os("ARCUM_FILE_BROWSER_RUNNER")
@@ -1354,9 +1491,15 @@ fn exercise_http(
         .build()
         .unwrap();
     drop(slot);
-    let server = rt.spawn(async move {
-        serve_native_with_file_runtime(&config, std::sync::Arc::new(fixture)).await
+    let (entered, arrivals) = std::sync::mpsc::channel();
+    let runtime = std::sync::Arc::new(ControlledRuntime {
+        destination,
+        fixture,
+        entered: capacity_jobs.map(|_| entered),
+        calls: std::sync::atomic::AtomicUsize::new(0),
     });
+    let provider = runtime.clone();
+    let server = rt.spawn(async move { serve_native_with_file_runtime(&config, provider).await });
     let until = Instant::now() + Duration::from_secs(20);
     while std::net::TcpStream::connect(addr).is_err() {
         assert!(
@@ -1394,6 +1537,11 @@ fn exercise_http(
         .next()
         .unwrap();
     assert!(cookie.starts_with("__Host-arcum-v4="));
+    if runtime.destination.is_some() {
+        copy::exercise(addr, cookie, &runtime, visibility, grant);
+        server.abort();
+        return;
+    }
     let file_route = "/v4/ship/files";
     let missing = post(addr, file_route, "application/json", &headers, &req);
     assert!(missing.starts_with("HTTP/1.1 401 "));
@@ -1405,6 +1553,16 @@ fn exercise_http(
         &req,
     );
     assert!(wrong.starts_with("HTTP/1.1 403 "));
+    let held = capacity_jobs.map(|jobs| {
+        hold_file_workers(
+            addr,
+            &format!("Cookie: {cookie}\r\n{headers}"),
+            &req,
+            &runtime,
+            arrivals,
+            jobs,
+        )
+    });
     let valid = post(
         addr,
         file_route,
@@ -1436,6 +1594,17 @@ fn exercise_http(
             listing["entries"],
             serde_json::json!([{"name":"owner-fixture.txt","kind":"file"}])
         );
+    }
+    if let (Some(jobs), Some(held)) = (capacity_jobs, held) {
+        assert_eq!(runtime.calls.load(std::sync::atomic::Ordering::SeqCst), 5);
+        assert_eq!(jobs(), 1, "only the successful listing may admit a job");
+        for (client, release) in held {
+            release.send(()).unwrap();
+            if let Some(client) = client {
+                assert!(finish_post(client).starts_with("HTTP/1.1 503 "));
+            }
+        }
+        println!("PASS four occupied file slots, disconnect retains capacity, fifth denied without admission, listing recovers");
     }
     server.abort();
     println!("PASS native login, TLS-proxy origin contract, anonymous/wrong-origin denial, and signed typed directory listing over loopback HTTP to a separate kernel-verified worker process");
@@ -1481,7 +1650,7 @@ fn protected_config<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), D
     serde_json::to_writer(file, value).map_err(|_| DeliveryError::Transport)
 }
 fn start_fixture_child(test: &str, env: &str, config: &Path) -> Result<Child, DeliveryError> {
-    Command::new(std::env::current_exe().map_err(|_| DeliveryError::Transport)?)
+    Command::new("/proc/self/exe")
         .args(["--ignored", "--exact", test, "--nocapture"])
         .env(env, config)
         .stdin(Stdio::null())
@@ -1547,7 +1716,12 @@ impl HttpFixture {
                 attestor_seed: self.attestor.to_bytes(),
                 worker_pid,
                 grant,
-                tool: self.tools[0].id,
+                tool: self
+                    .tools
+                    .iter()
+                    .find(|tool| tool.kind == arcum_domain::typed_read::OperationKind::FileCreate)
+                    .ok_or(DeliveryError::Transport)?
+                    .id,
             },
         )?;
         supervisor.attestor = Some(start_fixture_child(
@@ -1610,14 +1784,26 @@ fn native_http_write_worker_child() {
         write_root: Some(&cfg.file_root),
     };
     let mut loader = AttestedAuthorityLoader::new(channel, cfg.attestor_key, public_key).unwrap();
-    serve_unix(
+    let result = serve_unix(
         &mut worker,
         uid,
         &descriptor,
         &mut loader,
         &mut WorkerKey(device),
-    )
-    .unwrap();
+    );
+    // The explicit duplicate-create probe must reach the filesystem and close
+    // without a signed success. All other worker errors fail the fixture.
+    if cfg.journal.join("expect-create-conflict").exists() {
+        assert!(matches!(
+            result,
+            Err(WorkerError::Operation(
+                arcum_connector::typed_read::ReadError::Io
+            ))
+        ));
+        fs::write(cfg.journal.join("create-refused"), []).unwrap();
+    } else {
+        result.unwrap();
+    }
 }
 
 #[test]
@@ -2282,12 +2468,69 @@ fn native_enrollment_observation_http_flow() {
         serde_json::from_str::<serde_json::Value>(response.split_once("\r\n\r\n").unwrap().1)
             .unwrap()
     };
+    if let Some(dir) = std::env::var_os("ARCUM_SSDB_PACING_DIR") {
+        // Hold this disposable caller's pacing lock across the freshness
+        // boundary. A second open descriptor proves the native lookup reached
+        // the ledger before expiry, avoiding a sleep-based ingress assumption.
+        use std::os::unix::fs::MetadataExt;
+        let path = PathBuf::from(dir).join(format!(
+            "{}-{}.pace",
+            Uuid::from_bytes(ep.reception).simple(),
+            Uuid::from_bytes(ep.principal).simple()
+        ));
+        let ledger = fs::File::open(path).unwrap();
+        ledger.try_lock().unwrap();
+        let meta = ledger.metadata().unwrap();
+        let opens = || {
+            fs::read_dir("/proc/self/fd")
+                .unwrap()
+                .flatten()
+                .filter_map(|fd| fs::metadata(fd.path()).ok())
+                .filter(|m| m.dev() == meta.dev() && m.ino() == meta.ino())
+                .count()
+        };
+        assert_eq!(opens(), 1);
+        let mut delayed = observe(&first, &device, 80, 20);
+        delayed.observed_at -= 116;
+        delayed.signature = device
+            .sign(&delayed.signing_bytes().unwrap())
+            .to_bytes()
+            .to_vec();
+        let waiting = start_post(
+            addr,
+            "/v4/observe",
+            "application/json",
+            "",
+            &serde_json::to_string(&delayed).unwrap(),
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while opens() < 2 {
+            assert!(
+                epoch() <= delayed.observed_at + 120 && Instant::now() < deadline,
+                "verification did not reach the ledger before expiry"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(epoch() <= delayed.observed_at + 120);
+        submit(&delayed, 503);
+        while epoch() <= delayed.observed_at + 120 {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(ledger);
+        assert!(finish_post(waiting).starts_with("HTTP/1.1 403 "));
+        assert!(workspace(first.resource)["observation"].is_null());
+        println!(
+            "PASS signed observation expired during native lookup, simultaneous ingestion refused"
+        );
+    }
     let sample = observe(&first, &device, 100, 40);
     submit(&sample, 204);
     submit(&sample, 409);
     let view = workspace(first.resource);
     assert_eq!(view["mode"], "locked");
     assert_eq!(view["observation"]["generation"], 1);
+    assert!(view["observation"]["cpu_percent"].is_null());
     assert_eq!(view["file_manager"], false);
     assert_eq!(view["terminal_ready"], false);
     std::thread::sleep(Duration::from_secs(1));
@@ -2296,6 +2539,14 @@ fn native_enrollment_observation_http_flow() {
     tampered.metrics.memory_available_bytes = 1024;
     submit(&tampered, 403);
     submit(&second_sample, 204);
+    // An independently signed earlier result cannot replace the latest sample.
+    let mut late = observe(&first, &device, 140, 70);
+    late.observed_at = second_sample.observed_at - 1;
+    late.signature = device
+        .sign(&late.signing_bytes().unwrap())
+        .to_bytes()
+        .to_vec();
+    submit(&late, 409);
     assert_eq!(
         workspace(first.resource)["observation"]["cpu_percent"],
         50.0
@@ -2318,6 +2569,7 @@ fn native_enrollment_observation_http_flow() {
     submit(&retired, 403);
     let current = observe(&second, &successor, 100, 50);
     submit(&current, 204);
+    submit(&second_sample, 409);
     let view = workspace(second.resource);
     assert_eq!(view["observation"]["generation"], 2);
     assert!(view["observation"]["cpu_percent"].is_null());
