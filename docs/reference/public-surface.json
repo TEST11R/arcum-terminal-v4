@@ -1,6 +1,7 @@
 {
   "name": "arcum-terminal",
   "version": "0.1.0",
+  "file_transfer_feedback": "Copy and move display the confirmed copied_bytes value (0 through 2048). An unconfirmed source removal is shown separately.",
   "upgrade_journal_backup": {
     "route": "POST /v1/upgrades",
     "directory": "arcum-upgrade-<deployment UUID>",

@@ -45,6 +45,7 @@
     },
     {
       "id": "T4-G02",
+      "local_check": "cd ui/server-components && node transfer-browser-test.mjs",
       "work": "Qualify the browser copy picker by toolbar and context click, destination lookup failure, expired grant, cancellation, stale tab, confirmed byte count, and timeout without auto-replay",
       "status": "pending",
       "environment": "isolated Chromium Bridge fixture",

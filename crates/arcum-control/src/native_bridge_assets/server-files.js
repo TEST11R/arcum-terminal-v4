@@ -216,14 +216,15 @@
             if(!active||seq!==serial)return;
             if(!Number.isInteger(result?.copied_bytes)||result.copied_bytes<0||result.copied_bytes>2048||
               (moving&&!['confirmed','unconfirmed'].includes(result.source_removal)))throw Error('Transfer outcome could not be confirmed.');
+            const size=result.copied_bytes+(result.copied_bytes===1?' byte':' bytes');
             dialog.close();
             if(moving){
               const notice=result.source_removal==='confirmed'
-                ?'Moved to '+resource.name+'.'
-                :'Copied to '+resource.name+'. Source removal is unconfirmed. Check both resources before trying again.';
+                ?'Moved '+size+' to '+resource.name+'.'
+                :'Copied '+size+' to '+resource.name+'. Source removal is unconfirmed. Check both resources before trying again.';
               await mutationDone(seq,notice);
             }else{
-              message.textContent='Copied to '+resource.name+'.';
+              message.textContent='Copied '+size+' to '+resource.name+'.';
             }
           }catch(error){if(active&&seq===serial){
             if(posted){

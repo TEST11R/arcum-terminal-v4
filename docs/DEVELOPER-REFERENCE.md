@@ -586,3 +586,9 @@ before any retry. The collision case observes a create refusal in the
 destination worker and withholds the signed result. Bridge must report
 uncertainty and preserve both files. These tests use local process separation
 under one account. Independent host custody still needs qualification.
+
+Run `node transfer-browser-test.mjs` in ui/server-components to exercise
+the picker with scripted HTTP responses. The Chromium fixture covers
+toolbar and context submission, displayed byte counts, denied lookup, an
+expired grant at submission, an oversized receipt, a delayed response and
+panel disposal during lookup. The enrolled native test covers real authority.

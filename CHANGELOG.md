@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- File Manager now shows the confirmed byte count after a copy or move. An uncertain source removal remains visible.
+
 - Expanded native Linux coverage for two-resource copy, file capacity after disconnect, delayed observations and signed conditional removal. Disposable workers re-execute the running Linux test binary through /proc/self/exe.
 
 - Shared SSDB caller pacing now covers compatibility Directory operations. Reopening a handle retains recent reservations and caller replacement requires a new handle. The local SSDB script now builds its schema tool and includes the mapper tests.
