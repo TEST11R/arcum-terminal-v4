@@ -5,50 +5,6 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
-      "id": "T4-CONSOLE-STAGE",
-      "work": "Verify staged xterm and terminal client bytes including the manifest against the embedded assets",
-      "requires": "Locked npm packages and a fresh staging directory",
-      "status": "pending"
-    },
-    {
-      "id": "T4-XTERM-CSP",
-      "work": "Check authenticated page nonce rotation, restricted CSP and generated styles in both browser fixtures",
-      "command": ["cargo", "test", "--offline", "--locked", "-p", "arcum-control", "bridge_styles_are_bound"],
-      "status": "pending"
-    },
-    {
-      "id": "T4-CONSOLE-BROWSER-LOCAL",
-      "work": "Confirm native same-host browser PTY greeting, input echo and HTTP close with the release engine",
-      "command": ["sh", "scripts/verify-native-bridge.sh"],
-      "requires": "Private non-root Linux lab and pinned Chromium. Independent closure and remote carrier remain separate.",
-      "status": "pending"
-    },
-    {
-      "id": "T4-BROWSER-INVENTORY",
-      "work": "Run versioned Inventory isolation and observation expiry with the default browser suite",
-      "command": ["npm", "--prefix", "ui/server-components", "run", "test:browser"],
-      "status": "pending"
-    },
-    {
-      "id": "T4-PACE-PROCESSES",
-      "work": "Check reservation accounting across four independent Linux processes",
-      "command": ["cargo", "test", "--offline", "--locked", "-p", "arcum-store", "shared_pacing"],
-      "status": "pending"
-    },
-    {
-      "id": "T4-BRIDGE-NATIVE-SUITE",
-      "work": "Run serial native HTTP, browser, enrollment and PTY regressions with shared pacing",
-      "command": ["sh", "scripts/verify-native-bridge.sh"],
-      "requires": "Non-root isolated Linux lab, pinned SSDB, locked offline dependencies, installed UI packages and fixture Chromium",
-      "status": "pending"
-    },
-    {
-      "id": "T4-CONSOLE-MAPPING",
-      "work": "Verify Server v1 Console operation parity with Bridge on a7563bd plus mapping correction",
-      "command": ["npm", "--prefix", "ui/server-components", "test"],
-      "status": "pending"
-    },
-    {
       "id": "T4-B01",
       "work": "workspace type check",
       "command": [
@@ -1176,6 +1132,104 @@
   },
   "completed_checks": [
     {
+      "id": "T4-CONSOLE-STAGE",
+      "work": "Verify staged xterm and terminal client bytes including the manifest against the embedded assets",
+      "requires": "Locked npm packages and a fresh staging directory",
+      "status": "passed",
+      "source_revision": "bcd70f483e933ebaa18b040218d2155902a99864",
+      "environment": "Debian 13 local sandbox, Rust 1.93.0, pinned release SSDB, Chromium 158",
+      "scope": "Local regression only. Native suite ran in two stages during development. First five cases preceded the style nonce fix. The separate Console case passed twice after the fix. No cross-host or durable volume qualification."
+    },
+    {
+      "id": "T4-XTERM-CSP",
+      "work": "Check authenticated page nonce rotation, restricted CSP and generated styles in both browser fixtures",
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "arcum-control",
+        "bridge_styles_are_bound"
+      ],
+      "status": "passed",
+      "source_revision": "bcd70f483e933ebaa18b040218d2155902a99864",
+      "environment": "Debian 13 local sandbox, Rust 1.93.0, pinned release SSDB, Chromium 158",
+      "scope": "Local regression only. Native suite ran in two stages during development. First five cases preceded the style nonce fix. The separate Console case passed twice after the fix. No cross-host or durable volume qualification."
+    },
+    {
+      "id": "T4-CONSOLE-BROWSER-LOCAL",
+      "work": "Confirm native same-host browser PTY greeting, input echo and HTTP close with the release engine",
+      "command": [
+        "sh",
+        "scripts/verify-native-bridge.sh"
+      ],
+      "requires": "Private non-root Linux lab and pinned Chromium. Independent closure and remote carrier remain separate.",
+      "status": "passed",
+      "source_revision": "bcd70f483e933ebaa18b040218d2155902a99864",
+      "environment": "Debian 13 local sandbox, Rust 1.93.0, pinned release SSDB, Chromium 158",
+      "scope": "Local regression only. Native suite ran in two stages during development. First five cases preceded the style nonce fix. The separate Console case passed twice after the fix. No cross-host or durable volume qualification."
+    },
+    {
+      "id": "T4-BROWSER-INVENTORY",
+      "work": "Run versioned Inventory isolation and observation expiry with the default browser suite",
+      "command": [
+        "npm",
+        "--prefix",
+        "ui/server-components",
+        "run",
+        "test:browser"
+      ],
+      "status": "passed",
+      "source_revision": "bcd70f483e933ebaa18b040218d2155902a99864",
+      "environment": "Debian 13 local sandbox, Rust 1.93.0, pinned release SSDB, Chromium 158",
+      "scope": "Local regression only. Native suite ran in two stages during development. First five cases preceded the style nonce fix. The separate Console case passed twice after the fix. No cross-host or durable volume qualification."
+    },
+    {
+      "id": "T4-PACE-PROCESSES",
+      "work": "Check reservation accounting across four independent Linux processes",
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "arcum-store",
+        "shared_pacing"
+      ],
+      "status": "passed",
+      "source_revision": "bcd70f483e933ebaa18b040218d2155902a99864",
+      "environment": "Debian 13 local sandbox, Rust 1.93.0, pinned release SSDB, Chromium 158",
+      "scope": "Local regression only. Native suite ran in two stages during development. First five cases preceded the style nonce fix. The separate Console case passed twice after the fix. No cross-host or durable volume qualification."
+    },
+    {
+      "id": "T4-BRIDGE-NATIVE-SUITE",
+      "work": "Run serial native HTTP, browser, enrollment and PTY regressions with shared pacing",
+      "command": [
+        "sh",
+        "scripts/verify-native-bridge.sh"
+      ],
+      "requires": "Non-root isolated Linux lab, pinned SSDB, locked offline dependencies, installed UI packages and fixture Chromium",
+      "status": "passed",
+      "source_revision": "bcd70f483e933ebaa18b040218d2155902a99864",
+      "environment": "Debian 13 local sandbox, Rust 1.93.0, pinned release SSDB, Chromium 158",
+      "scope": "Local regression only. Native suite ran in two stages during development. First five cases preceded the style nonce fix. The separate Console case passed twice after the fix. No cross-host or durable volume qualification."
+    },
+    {
+      "id": "T4-CONSOLE-MAPPING",
+      "work": "Verify Server v1 Console operation parity with Bridge on a7563bd plus mapping correction",
+      "command": [
+        "npm",
+        "--prefix",
+        "ui/server-components",
+        "test"
+      ],
+      "status": "passed",
+      "source_revision": "bcd70f483e933ebaa18b040218d2155902a99864",
+      "environment": "Debian 13 local sandbox, Rust 1.93.0, pinned release SSDB, Chromium 158",
+      "scope": "Local regression only. Native suite ran in two stages during development. First five cases preceded the style nonce fix. The separate Console case passed twice after the fix. No cross-host or durable volume qualification."
+    },
+    {
       "ids": [
         "T4-D01",
         "T4-D02"
@@ -1196,6 +1250,18 @@
     }
   ],
   "executed_checks": [
+    {
+      "ids": ["T4-PACE-SHARED-01", "T4-B03", "T4-CONSOLE-HTTP-01"],
+      "scope": "Initial a7563bd debug engine and debug client on Debian 13. Enrollment passed. Listing timed out, write and Console exchange returned 503, PTY claim denied.",
+      "exit": 101,
+      "log": "/workspace/lab/native.log"
+    },
+    {
+      "ids": ["T4-BRIDGE-NATIVE-SUITE", "T4-CONSOLE-BROWSER-LOCAL"],
+      "scope": "Optimized same-host native suite. Five release cases and separately selected Chromium Console passed. Original debug failures retained.",
+      "exit": 0,
+      "log": "/workspace/lab/optimized.log"
+    },
     {
       "ids": [
         "T4-TAT01"
