@@ -76,6 +76,20 @@ arcum-connector pty SERVER_ID PROGRAM [ARG...] -- TEXT
 
 `POST /v1/stages` checks the release signature, copies the current file to `name.arcum-prev`, and writes the payload. `process_replaced` is false. `POST /v1/stages/restore` copies the previous bytes back. The file and the audit row are not one commit. `/v1/upgrades` is still a journal: `applied` is false, and its rollback does not restore bytes.
 
+The exact `.arcum-prev` suffix identifies updater-owned retained recovery
+artifacts, not ordinary stage or restore targets. Both relative target
+validators refuse a component ending in that suffix before any replacement
+or backup copy. This prevents nesting a second stage over the retained
+original or restoring a nested rollback into it. Existing retained artifacts
+(including unexpected nested historical artifacts) stay untouched for
+operator reconciliation. Restoring the original target still uses its
+retained prior bytes, and the plain-file tree backup still includes those
+recovery files. The signature, release-version check, existing target-error
+response, trusted exclusive-root requirement and rollback lifetime contract
+are unchanged. This is not a production upgrade, signed activation or
+automatic rollback-retirement mechanism.
+
+
 ## HTTP
 
 Panels do not share sessions. Routes are listed in `public-surface.json`.

@@ -435,3 +435,36 @@ backup digest. No native listener, reconnect, row/authorization readback,
 signed release, production data or deployment. Rust implementation was
 unchanged; the actual pinned prebuilt engine was exercised rather than
 claiming a new build. Documentation and whitespace guards passed.
+
+
+### T4-M08-ROLLBACK-NAMESPACE retained original cannot be an update target
+
+Two baseline actual inert-file updater tests failed (exit 101). After
+stage_file on the original application file, a second stage directed at
+the generated `.arcum-prev` path returned success, replaced the sole
+retained original with unrelated bytes and poisoned subsequent restore of
+the legitimate original path. Likewise restore_file accepted a retained
+rollback path with an existing nested artifact and replaced the retained
+original. The shared actual target validator now reserves every relative
+component ending exactly in the updater-owned `.arcum-prev` suffix,
+before any copy or replacement. The internal derived rollback path for
+the legitimate original remains available. Unexpected historical nested
+artifacts are preserved for operator reconciliation, not deleted or
+silently accepted. Nearby ordinary names still stage and restore
+normally; a whole-tree backup continues to copy the retained rollback
+rather than discarding it. No signature, release version, API response
+shape, recovery format, native authority or production activation change.
+The existing exclusive trusted-root and separate audit constraints remain.
+
+Optimized locked offline Rust 1.89 updater suite: 11 passed, one known
+socket-bound case filtered. Both baseline failures now pass, along with
+the reserved-directory/ordinary-nearby-name and actual retained backup
+test, and the existing signature/tampering/version synthetic tests.
+Actual optimized Operations and Administration executables built in
+40.14 s, SHA-256 respectively
+`dca1cc9f4a0ea326d37ac89b0a39022b320074b751b207a3c897b8ee5a9217e8` and
+`1cfb908530e9641dc0a96895dd6dea58b23f4be8df2f955971d351c28723888a`.
+Documentation and whitespace guards passed. No actual native signed
+installation, authorized operator stage/rollback entrypoint, durable
+audit, native browser, remote or production qualification was performed
+in this batch.

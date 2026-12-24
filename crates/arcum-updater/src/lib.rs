@@ -296,6 +296,8 @@ impl Drop for Temporary {
     }
 }
 
+const ROLLBACK_SUFFIX: &str = ".arcum-prev";
+
 fn rooted(root: &Path, relative: &str) -> Result<PathBuf, UpgradeError> {
     let mut parts = relative.split('/').peekable();
     let mut path = root.canonicalize().map_err(|_| UpgradeError::Backup)?;
@@ -303,7 +305,10 @@ fn rooted(root: &Path, relative: &str) -> Result<PathBuf, UpgradeError> {
         return Err(UpgradeError::Backup);
     }
     while let Some(part) = parts.next() {
-        if matches!(part, "" | "." | "..") {
+        // The updater owns rollback names. Treating its retained original
+        // as a normal target would allow a later stage/restore to replace
+        // the sole recovery copy via a nested rollback.
+        if matches!(part, "" | "." | "..") || part.ends_with(ROLLBACK_SUFFIX) {
             return Err(UpgradeError::Backup);
         }
         path.push(part);
@@ -321,7 +326,7 @@ fn rooted(root: &Path, relative: &str) -> Result<PathBuf, UpgradeError> {
 fn previous_path(target: &Path) -> Result<PathBuf, UpgradeError> {
     let name = target.file_name().ok_or(UpgradeError::Backup)?;
     let mut backup = OsString::from(name);
-    backup.push(".arcum-prev");
+    backup.push(ROLLBACK_SUFFIX);
     Ok(target.with_file_name(backup))
 }
 
@@ -447,6 +452,82 @@ mod tests {
         assert_eq!(fs::read(f.file()).unwrap(), b"original");
         assert_eq!(fs::metadata(f.file()).unwrap().mode() & 0o777, 0o750);
         assert_eq!(fs::read_dir(&f.0).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn rollback_artifact_cannot_be_staged_as_an_ordinary_target() {
+        let f = Fixture::new();
+        fs::write(f.file(), b"original").unwrap();
+        stage_file(&f.0, "agent.bin", b"candidate").unwrap();
+        let refused = stage_file(&f.0, "agent.bin.arcum-prev", b"wrong-recovery");
+        let retained = fs::read(f.rollback()).unwrap();
+        restore_file(&f.0, "agent.bin").unwrap();
+        let restored = fs::read(f.file()).unwrap();
+        assert_eq!(
+            (refused, retained, restored),
+            (
+                Err(UpgradeError::Backup),
+                b"original".to_vec(),
+                b"original".to_vec()
+            ),
+            "retained rollback must not be an ordinary stage target or poison subsequent restore"
+        );
+        assert!(!previous_path(&f.rollback()).unwrap().exists());
+    }
+
+    #[test]
+    fn rollback_artifact_cannot_be_restored_from_a_nested_rollback() {
+        let f = Fixture::new();
+        fs::write(f.file(), b"original").unwrap();
+        stage_file(&f.0, "agent.bin", b"candidate").unwrap();
+        let nested = previous_path(&f.rollback()).unwrap();
+        // Existing malformed historical artifact must not be removed or
+        // used to replace the retained original.
+        fs::write(&nested, b"unrelated").unwrap();
+        let refused = restore_file(&f.0, "agent.bin.arcum-prev");
+        let retained = fs::read(f.rollback()).unwrap();
+        assert_eq!(
+            (refused, retained),
+            (Err(UpgradeError::Backup), b"original".to_vec()),
+            "restore must refuse a rollback artifact as a target"
+        );
+        assert_eq!(fs::read(nested).unwrap(), b"unrelated");
+        restore_file(&f.0, "agent.bin").unwrap();
+        assert_eq!(fs::read(f.file()).unwrap(), b"original");
+    }
+
+    #[test]
+    fn rollback_namespace_is_reserved_but_nearby_ordinary_names_and_backups_still_work() {
+        let f = Fixture::new();
+        let reserved = f.0.join("reserved.arcum-prev");
+        fs::create_dir(&reserved).unwrap();
+        fs::write(reserved.join("file"), b"unchanged").unwrap();
+        assert_eq!(
+            stage_file(&f.0, "reserved.arcum-prev/file", b"x"),
+            Err(UpgradeError::Backup)
+        );
+        assert_eq!(
+            restore_file(&f.0, "reserved.arcum-prev/file"),
+            Err(UpgradeError::Backup)
+        );
+        assert_eq!(fs::read(reserved.join("file")).unwrap(), b"unchanged");
+        let ordinary = "file.arcum-prev.notes";
+        fs::write(f.0.join(ordinary), b"note").unwrap();
+        stage_file(&f.0, ordinary, b"new-note").unwrap();
+        restore_file(&f.0, ordinary).unwrap();
+        assert_eq!(fs::read(f.0.join(ordinary)).unwrap(), b"note");
+        // The ordinary backup operation must preserve retained recovery
+        // files; the restriction only applies to stage/restore targets.
+        let source = f.0.join("source");
+        let destination = f.0.join("saved");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("agent.bin"), b"candidate").unwrap();
+        fs::write(source.join("agent.bin.arcum-prev"), b"original").unwrap();
+        assert_eq!(backup_tree(&source, &destination), Ok(2));
+        assert_eq!(
+            fs::read(destination.join("agent.bin.arcum-prev")).unwrap(),
+            b"original"
+        );
     }
 
     #[test]

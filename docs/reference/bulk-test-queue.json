@@ -5,6 +5,16 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M08-ROLLBACK-NAMESPACE",
+      "work": "Qualify the supported operator stage/restore lifecycle and original retained rollback through the actual authorized laboratory entrypoint; confirm no production activation",
+      "status": "pending",
+      "source_revision": "f91eb13f3354d674610f914fcb76082eb8680f76 (candidate base)",
+      "requires": "Disposable trusted file root, existing qualified signed release and exact runtime authority, native audit and independent post-stage verification. No real operator keys in fixtures, no deployment.",
+      "command": ["cargo", "test", "--locked", "--offline", "-p", "arcum-updater", "--lib", "rollback_"],
+      "local_scope": "Actual updater inert-file stage/restore and backup, baseline retained original corruption reproduced; existing signature and version unit fixture unchanged. No native route or authorized signed release activated.",
+      "local_evidence": {"baseline_failures":2,"updater_tests_passed":11,"socket_bound_filtered":1,"operations_release_sha256":"dca1cc9f4a0ea326d37ac89b0a39022b320074b751b207a3c897b8ee5a9217e8","admin_release_sha256":"1cfb908530e9641dc0a96895dd6dea58b23f4be8df2f955971d351c28723888a","native_route":"not executed"}
+    },
+    {
       "id": "T4-M08-PAIR-CONSISTENCY",
       "work": "Qualify same original engine, independently signed stage and full authenticated restore readback while preserving the paired offline source consistency checks",
       "status": "pending",

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prevent the updater from staging or restoring a retained .arcum-prev artifact as an ordinary target, preserving the original recovery bytes and whole-tree backup behavior.
+
 - Refuse paired offline recovery receipts when original source metadata or opaque committed roots drift between native operations, completed exports change or unexpected files appear. Preserve partial isolated evidence; no format change or activation.
 
 - Bound the visible Inventory and derived File Manager/Console lifetimes to the exact selected bootstrap grant expiry; refuse delayed responses and detached actions without automatic scope switching or replay.
