@@ -22,6 +22,15 @@ Requirements: Linux, Python 3.9+, OpenSSL with Ed25519 pkeyutl support, and a ca
 
 Omit --fetch to require cached dependencies. A fresh run directory contains logs, revisions and per-step exits. Cargo home and targets are in the lab. On private dependency fetch, use the operator's existing authorized Git access; no credentials are embedded. The runner is not a full release qualification or automatic deployment.
 
+For explicitly build-only work, without a native test/listener environment:
+
+    sh scripts/build-local.sh V4_CHECKOUT ENGINE_CHECKOUT LAB_DIR --build-only
+    sh scripts/build-local.sh V4_CHECKOUT ENGINE_CHECKOUT LAB_DIR --build-only --vendor VENDOR_DIR
+
+Use trusted complete clean checkouts, Rust 1.89+ and the same locked dependency inputs. --fetch is still an explicit opt-in and cannot be combined with --vendor. Both existing full mode and build-only verify exact committed engine pin and lock bytes, the supplied vendor identity/config if applicable, documentation and stable observed source revisions. Both optimized builds write to a fresh lab run. Build-only does not run installer, Rust unit or native integration tests and does not create the native socket fixture directory. The six regular ELF outputs, their absolute paths, SHA-256, byte sizes, ELF machine/class from the headers and captured revisions/lock hashes are recorded in the local artifacts.json with tests: not-run and qualification: lab-only. This informational receipt is not a signing or staging input, does not establish platform compatibility, and never implies a native pass. Omit --build-only to execute the original test pipeline; a failed native test must remain a failure. The source/toolchain and lab directories are caller-controlled; observed drift refusal does not lock other developers.
+
+The mode/receipt regression was executed with real disposable Git histories and inert command fixtures, not a real Rust or pinned engine build. Actual full pinned source checkout and toolchain must be provided for artifact production.
+
 Given a trusted local build output directory and a separately managed Ed25519 signing key:
 
     python3 installers/bundle.py pack /path/to/release /path/to/new-bundle /path/to/signing-key.pem

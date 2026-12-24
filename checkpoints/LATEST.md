@@ -668,3 +668,39 @@ pinned engine source import/vendor preparation and locked source build
 remain pending; previous binary evidence is not a new qualification.
 No service, listener, live state, signing or deployment.
 AI work, NOT RELEASE, not independently reviewed by a human specialist.
+
+### T4-M08-BUILD-ONLY explicit optimized local artifacts
+
+The existing local runner supports an opt-in --build-only mode in addition
+to cached dependencies, explicit --fetch or --vendor VENDOR_DIR. Both modes
+verify the exact committed pin and lock bytes and source revisions, correct
+the vendor lock-plan caller to use exact bytes, and recheck source/vendor
+metadata before builds, between stages and before completion. The original
+default documentation, installer, engine, unit/live and optimized build
+sequence remains; an actual failing test is not silently skipped.
+Build-only invokes both original locked offline optimized build commands
+and writes six local regular ELF output observations (absolute path,
+byte size, SHA-256, header class and machine), exact revisions and lock
+hashes to artifacts.json in its fresh run. It creates no native fixture
+directory and explicitly records all tests not run. This is local lab
+build evidence only, not a package signature, install/stage input, platform
+qualification, native browser pass or service activation. No versioned
+manifest format or native authority change.
+
+Candidate base `f71df3961c52203e86bda46b5e9035b67d567872`.
+Fresh public canonical clone and docs guard passed; original runner
+rejected requested build-only mode (exit 2) and its vendor caller still
+supplied Paths instead of the new raw lock bytes. Seven actual shell
+runner fixture regressions passed: explicit optimized two-command build
+sequence without tests or socket-root creation, exact vendor config
+acceptance/mismatch refusal, explicit fetch only, failed/missing artifact
+refusal, wrong engine pin, original full mode propagating failed unit
+test, and real disposable Git commit move after engine step preventing
+Terminal build and receipt. All 90 installer Python tests passed.
+The fixtures use inert command scripts and ordinary ELF file copies, not
+compiled engine/V4 executables. Shell syntax and documentation guard
+passed. Real build remains pending: the local computer has no Cargo/Rust
+toolchain and the full pinned private SSDB source checkout is unavailable.
+No anonymous private clone or source reconstruction. No listener, actual
+native/browser qualification, live state, signing or deployment.
+AI work, NOT RELEASE, not independently reviewed by a human specialist.

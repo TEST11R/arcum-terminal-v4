@@ -423,7 +423,10 @@
     },
     "inherited_evidence_only": true,
     "local_build": {
-      "command": "sh scripts/build-local.sh V4_CHECKOUT ENGINE_CHECKOUT LAB_DIR [--fetch | --vendor VENDOR_DIR]",
+      "command": "sh scripts/build-local.sh V4_CHECKOUT ENGINE_CHECKOUT LAB_DIR [--build-only] [--fetch | --vendor VENDOR_DIR]",
+      "build_only": "Both locked offline optimized builds with exact committed inputs and artifact paths/hash/ELF observations, no native fixture and tests not-run. Default full test pipeline unchanged; no package/signing/activation.",
+      "build_only_fixture_tests": 7,
+      "actual_build_only_compilation": "not executed",
       "syntax_checked": true,
       "full_pipeline_run": false,
       "missing_cargo_exit": 2,

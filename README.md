@@ -47,7 +47,7 @@ The full V3 MAP-011 tree was imported at 458187d3cecec51501366f0b9281d8b391fcd4e
 
 ## V4-002 — local build runner and signed lab bundles
 
-Run the pinned local build/test sequence from clean checkouts with `sh scripts/build-local.sh V4_CHECKOUT ENGINE_CHECKOUT LAB_DIR --fetch` (omit `--fetch` when dependencies are cached). See [installer guide](installers/README.md). Signed bundle creation and independent-key verification were exercised with synthetic executable fixtures; all 18 installer tests passed locally. Real Rust/native compilation remains blocked by missing toolchain and unavailable dependency downloads in the sandbox. No production installation or deployment is claimed.
+Run the pinned local build/test sequence from clean checkouts with `sh scripts/build-local.sh V4_CHECKOUT ENGINE_CHECKOUT LAB_DIR --fetch` (omit `--fetch` when dependencies are cached). Add `--build-only` to compile the pinned engine and optimized V4 binaries without running installer, unit or native tests; its local artifact receipt explicitly marks tests not run. See [installer guide](installers/README.md). Signed bundle creation and independent-key verification were exercised with synthetic executable fixtures; all 18 installer tests passed locally. Real Rust/native compilation remains blocked by missing toolchain and unavailable dependency downloads in the sandbox. No production installation or deployment is claimed.
 
 ## V4-003 — milestone operation and offline dependency import
 

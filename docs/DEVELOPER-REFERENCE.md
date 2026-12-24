@@ -1020,3 +1020,21 @@ not a lock on other developers or independent authenticity of untrusted Git
 material. No manifest format, dependency-source rule, signature or runtime
 authority change. Full pinned production-source import and locked build
 qualification remain separately required.
+
+### T4-M08-BUILD-ONLY explicit optimized local artifacts
+
+The existing local runner supports an opt-in --build-only mode in addition
+to cached dependencies, explicit --fetch or --vendor VENDOR_DIR. Both modes
+verify the exact committed pin and lock bytes and source revisions, correct
+the vendor lock-plan caller to use exact bytes, and recheck source/vendor
+metadata before builds, between stages and before completion. The original
+default documentation, installer, engine, unit/live and optimized build
+sequence remains; an actual failing test is not silently skipped.
+Build-only invokes both original locked offline optimized build commands
+and writes six local regular ELF output observations (absolute path,
+byte size, SHA-256, header class and machine), exact revisions and lock
+hashes to artifacts.json in its fresh run. It creates no native fixture
+directory and explicitly records all tests not run. This is local lab
+build evidence only, not a package signature, install/stage input, platform
+qualification, native browser pass or service activation. No versioned
+manifest format or native authority change.

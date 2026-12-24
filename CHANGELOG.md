@@ -359,3 +359,11 @@ Baseline actual renderer synthetic fixture reproduced both false downloads (one 
 - Read exact committed pin and lock bytes at the captured clean revisions,
   use them for both package plan and receipt, and refuse observed source
   changes before vendor publication. Preserve existing checked Git export.
+
+### T4-M08-BUILD-ONLY
+
+- Add explicit local optimized engine and V4 artifact build mode without
+  native fixture execution; leave the original full test path as default.
+- Fix vendor preflight to use exact committed lock bytes and refuse
+  observed source changes or missing artifacts; local-only build receipt
+  marks all tests not run.

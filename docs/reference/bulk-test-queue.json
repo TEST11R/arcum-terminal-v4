@@ -5,6 +5,31 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M08-BUILD-ONLY",
+      "work": "Run actual build-only locked offline optimized engine plus V4 builds with complete authenticated pinned source and verified toolchain; independently verify artifact receipt, then qualify full native tests separately",
+      "status": "pending",
+      "source_revision": "f71df3961c52203e86bda46b5e9035b67d567872 (candidate base)",
+      "requires": "Complete clean V4 and exact pinned full SSDB source checkout, Rust 1.89+, Cargo and locked dependency cache or validated vendor directory, trusted fresh lab output; native tests and signing are separate qualification.",
+      "command": [
+        "sh",
+        "scripts/build-local.sh",
+        "V4_CHECKOUT",
+        "ENGINE_CHECKOUT",
+        "LAB_DIR",
+        "--build-only",
+        "--vendor",
+        "VENDOR_DIR"
+      ],
+      "local_scope": "Actual shell flow with real disposable Git fixture and inert mock commands/ELF copies; all real compilation and native qualification unrun.",
+      "local_evidence": {
+        "baseline_build_only_usage_exit": 2,
+        "runner_fixture_tests_passed": 7,
+        "python_tests_passed": 90,
+        "actual_build_only": "not executed",
+        "native_tests": "not run"
+      }
+    },
+    {
       "id": "T4-M08-VENDOR-CUSTODY",
       "work": "Qualify actual authenticated V4 and pinned full SSDB source imports, exact committed dependency plan, vendor receipt and locked offline build on qualified host",
       "status": "pending",
