@@ -1129,3 +1129,18 @@ Missing or malformed measurements fail evaluation. Apparent and allocated
 bytes must each remain within 256 MiB and grow by at most 64 MiB relative
 to that initial sample, even if the supervisor reports a positive budget flag.
 The browser result never qualifies independent closure or slot recovery.
+
+### Fixed operation in the repeated Console fixture
+
+The repeated lane retains the echo smoke test. Each newly opened PTY runs
+one test-only Rust responder, with the supervisor's numbered cycle. After
+echo, the browser sends a fresh 16-digit lowercase hexadecimal challenge.
+The responder accepts one fixed line for that cycle and emits the digits
+in reverse order with a distinct completion prefix. No shell or executable
+selection is available. Single-cycle and non-browser fixtures retain cat.
+
+Each cycle requires both echo_ms and operation_ms below 1000 ms. The latter
+runs from keyboard input through matching same-session exchange output
+and visible completion after the echo in xterm. This measures a fixed
+local operation only. Independent closure, slot recovery, remote execution
+and general command performance require separate evidence.

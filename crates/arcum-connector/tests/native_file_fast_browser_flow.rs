@@ -151,6 +151,8 @@ fn native_terminal_browser_repeated() {
 
 #[path = "native_file_fast_browser_flow/console_acceptance.rs"]
 mod console_acceptance;
+#[path = "native_file_fast_browser_flow/fixed_operation.rs"]
+mod fixed_operation;
 
 #[derive(Clone, Copy, PartialEq)]
 enum ConsoleFixture {
@@ -2170,6 +2172,7 @@ struct ConsoleWorker {
     attestor_pid: u32,
     bridge_pid: u32,
     browser: bool,
+    operation_cycle: Option<usize>,
 }
 
 #[test]
@@ -2213,7 +2216,10 @@ fn native_console_worker_child() {
     });
     let loader = AttestedAuthorityLoader::new(proof, cfg.attestor_key, public_key).unwrap();
     let mut command = Command::new("/bin/cat");
-    if cfg.browser {
+    if let Some(cycle) = cfg.operation_cycle {
+        assert!(cfg.browser);
+        command = fixed_operation::command(cycle);
+    } else if cfg.browser {
         let banner = dir.join("greeting.txt");
         fs::write(&banner, b"Arcum fixture ready\n").unwrap();
         command.arg(banner).arg("-");
@@ -2354,6 +2360,7 @@ impl arcum_control::native_terminal_unix::TerminalAuthorityProvider for Terminal
                 attestor_pid,
                 bridge_pid: std::process::id(),
                 browser: self.browser,
+                operation_cycle: observation_slot,
             },
         )?;
         wait_fixture_ready(worker, &owner.path.join("ready"))?;

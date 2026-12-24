@@ -11,7 +11,7 @@ import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {createHash, X509Certificate} from 'node:crypto';
 import {once} from 'node:events';
-import {assessCycle,assessRun,TARGET_CYCLES,watchCycleEcho} from './console-acceptance.mjs';
+import {assessCycle,assessRun,TARGET_CYCLES,watchCycleEcho,watchFixedOperation,operationRendered} from './console-acceptance.mjs';
 
 const [backendRaw, originRaw, dir, packages, chromiumPath, mode='files'] = process.argv.slice(2);
 assert.ok(['files','console','console-repeated'].includes(mode));
@@ -141,7 +141,7 @@ try {
           row.open_ms=performance.now()-openStart;
           await page.focus('#native-console textarea');
           const echoStart=performance.now();
-          // Synthetic /bin/cat PTY echo, not an arbitrary command or shell.
+          // PTY echo remains a separate smoke check.
           // Match bounded ordered native chunks from this opened session,
           // and still require the complete marker in the actual xterm DOM.
           const echo=watchCycleEcho(page,origin.origin+prefix+'exchange',cycle,session);
@@ -153,6 +153,16 @@ try {
             row.echo_ms=performance.now()-echoStart;
             row.visible_echo=true;
           } finally {echo.dispose();}
+          const operation=watchFixedOperation(page,origin.origin+prefix+'exchange',cycle,session);
+          try {
+            const start=performance.now();
+            await page.keyboard.sendCharacter(operation.challenge);
+            await page.keyboard.press('Enter');
+            await operation.promise;
+            await page.waitForFunction(operationRendered,{timeout:1000},echo.marker,operation.marker);
+            row.operation_ms=performance.now()-start;
+            row.visible_operation=true;
+          } finally {operation.dispose();}
           const closeStart=performance.now();
           const closed=page.waitForResponse(r=>r.url()===origin.origin+prefix+'close',{timeout:15000});
           await page.click('#native-console .arcum-pty-toolbar button');

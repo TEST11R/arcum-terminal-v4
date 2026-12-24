@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import {assessCycle,assessRun,TARGET_CYCLES} from './console-acceptance.mjs';
 const prefix='/v4/ship/console/';
 const baseline={regular_files:2,apparent_bytes:512,allocated_bytes:4096};
-const row={storage:baseline,cycle:1,open_ms:400,echo_ms:999,close_ms:300,statuses:[['open',200],['exchange',200],['close',200]].map(([p,s])=>[prefix+p,s]),local_worker_exit:true,storage_within_budget:true,visible_echo:true,csp_violations:0,transport_failures:0};
+const row={operation_ms:999,visible_operation:true,storage:baseline,cycle:1,open_ms:400,echo_ms:999,close_ms:300,statuses:[['open',200],['exchange',200],['close',200]].map(([p,s])=>[prefix+p,s]),local_worker_exit:true,storage_within_budget:true,visible_echo:true,csp_violations:0,transport_failures:0};
 assert.equal(assessCycle(row,baseline),true);
-for(const patch of [{echo_ms:1000},{echo_ms:NaN},{local_worker_exit:false},{storage_within_budget:false},{visible_echo:false},{csp_violations:1},{transport_failures:1},{statuses:[...row.statuses,[prefix+'exchange',403]]},{statuses:[...row.statuses,[prefix+'close',409]]},{statuses:[...row.statuses,[prefix+'open',200]]}])
+for(const patch of [{operation_ms:undefined},{operation_ms:1000},{operation_ms:NaN},{operation_ms:-1},{visible_operation:false},{echo_ms:1000},{echo_ms:NaN},{local_worker_exit:false},{storage_within_budget:false},{visible_echo:false},{csp_violations:1},{transport_failures:1},{statuses:[...row.statuses,[prefix+'exchange',403]]},{statuses:[...row.statuses,[prefix+'close',409]]},{statuses:[...row.statuses,[prefix+'open',200]]}])
   assert.equal(assessCycle({...row,...patch},baseline),false);
 const rows=Array.from({length:TARGET_CYCLES},(_,i)=>({...row,cycle:i+1}));
 assert.deepEqual(assessRun(rows,baseline),{browser_target_met:true,qualified:false,independent_closure:'UNQUALIFIED'});
@@ -126,3 +126,37 @@ assert.throws(()=>createCycleEchoMatcher(0,session));
 assert.throws(()=>createCycleEchoMatcher(21,session));
 assert.throws(()=>createCycleEchoMatcher(1,'00000000-0000-0000-0000-000000000000'));
 console.log('Repeated native echo watcher: every split, bounded carry, event-order decode, exact session/cycle isolation, disposal and malformed output passed. No browser or native operation executed.');
+
+import {watchFixedOperation,operationRendered} from './console-acceptance.mjs';
+const op=watchFixedOperation(page,url,1,session);
+assert.match(op.challenge,/^probe-01-[a-f0-9]{16}$/);
+assert.equal(op.marker,'done-01-'+[...op.challenge.slice(9)].reverse().join(''));
+const emit=(text,scope=session)=>page.emit('response',response(scope,wire(text,scope)));
+emit('Arcum fixture ready\n'+marker+'\n'+op.challenge);
+emit(op.marker,different);
+emit(op.marker.replace('done-01','done-02'));
+emit(op.marker.slice(0,10));
+emit('other',different);
+emit(op.marker.slice(10));
+let completed=false;
+op.promise.then(()=>{completed=true;});
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(completed,false);
+emit(op.marker.slice(0,10));
+emit(op.marker.slice(10));
+await op.promise;
+op.dispose();
+const late=watchFixedOperation(page,url,1,session);
+emit(op.marker); // stale response for a prior challenge
+emit(late.challenge); // line discipline echo only
+await assert.rejects(late.promise,/timed out/);
+emit(late.marker);
+assert.equal(page.listenerCount('response'),0);
+try {
+  for(const [text,expected] of [[marker+op.challenge,false],[op.marker+marker,false],
+    [marker+late.marker,false],[marker+'\n'+op.marker,true]]) {
+    globalThis.document={querySelector:()=>({textContent:text})};
+    assert.equal(operationRendered(marker,op.marker),expected);
+  }
+} finally {delete globalThis.document;}
+console.log('Fixed operation requires fresh, ordered, visible, same-session completion below one second.');

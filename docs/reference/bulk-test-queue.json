@@ -5,6 +5,15 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M07-CONSOLE-FIXED-OP",
+      "work": "Measure separate echo and fixed worker operation completion below one second in each of 20 repeated cycles",
+      "status": "pending",
+      "source_revision": "d0f16ceb0c30a53c63ac12a6a19610e3fbfd4383 (candidate base)",
+      "requires": "Locked native non-root lab, pinned SSDB, Chromium, independent worker closure and slot recovery",
+      "command": ["env", "ARCUM_CONSOLE_REPEATED=1", "sh", "scripts/verify-native-bridge.sh"],
+      "local_scope": "Standalone fixture and synthetic response controls only. No remote command qualification."
+    },
+    {
       "id": "T4-M07-CONSOLE-ORDER-STORAGE",
       "work": "Verify ordered Console responses and measured storage against one supervisor baseline across 20 cycles",
       "status": "pending",

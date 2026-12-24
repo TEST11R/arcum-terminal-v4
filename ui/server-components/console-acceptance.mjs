@@ -1,3 +1,4 @@
+import {randomBytes} from 'node:crypto';
 // Pure acceptance evaluation for the repeated synthetic Console lab.
 export const TARGET_CYCLES=20;
 // Mirror the native supervisor limits. Never promote a positive flag
@@ -22,6 +23,8 @@ export function assessCycle(row,baseline) {
     orderedResponses(row.statuses)&&
     Number.isFinite(row.open_ms)&&row.open_ms>=0 &&
     Number.isFinite(row.echo_ms)&&row.echo_ms>=0&&row.echo_ms<1000&&
+    row.visible_operation===true&&Number.isFinite(row.operation_ms)&&
+    row.operation_ms>=0&&row.operation_ms<1000&&
     Number.isFinite(row.close_ms)&&row.close_ms>=0&&
     row.local_worker_exit===true&&row.storage_within_budget===true&&
     row.visible_echo===true&&row.csp_violations===0&&row.transport_failures===0;
@@ -40,9 +43,13 @@ const MAX_PENDING_OBSERVATIONS=128;
 const MAX_EXCHANGE_BYTES=32768;
 
 export function createCycleEchoMatcher(cycle,session) {
+  return cycleMatcher(cycle,session);
+}
+
+function cycleMatcher(cycle,session,answer) {
   if(!Number.isSafeInteger(cycle)||cycle<1||cycle>TARGET_CYCLES||typeof session!=='string'||!UUID.test(session)||session==='00000000-0000-0000-0000-000000000000')
     throw Error('invalid fixture echo scope');
-  const marker='arcum-pty-cycle-'+String(cycle).padStart(2,'0');
+  const marker=answer??'arcum-pty-cycle-'+String(cycle).padStart(2,'0');
   const expected=Buffer.from(marker);
   let carry=Buffer.alloc(0), active=true, found=false, pending=0, tail=Promise.resolve();
   const dispose=()=>{active=false;carry=Buffer.alloc(0);found=false;};
@@ -81,7 +88,26 @@ export function createCycleEchoMatcher(cycle,session) {
  * No request body/session value is printed or retained beyond the cycle.
  */
 export function watchCycleEcho(page,exchangeUrl,cycle,session,timeoutMs=30000) {
-  const matcher=createCycleEchoMatcher(cycle,session);
+  return watchMarker(page,exchangeUrl,createCycleEchoMatcher(cycle,session),timeoutMs);
+}
+
+export function watchFixedOperation(page,exchangeUrl,cycle,session) {
+  const id=String(cycle).padStart(2,'0');
+  const nonce=randomBytes(8).toString('hex');
+  const challenge='probe-'+id+'-'+nonce;
+  const answer='done-'+id+'-'+[...nonce].reverse().join('');
+  const matcher=cycleMatcher(cycle,session,answer);
+  return {...watchMarker(page,exchangeUrl,matcher,1000),challenge};
+}
+
+// Also used in Chromium. Only the current terminal may supply visible evidence.
+export function operationRendered(echo,answer) {
+  const text=document.querySelector('#native-console .xterm-rows')?.textContent??'';
+  const first=text.indexOf(echo);
+  return first>=0 && text.indexOf(answer)>first;
+}
+
+function watchMarker(page,exchangeUrl,matcher,timeoutMs) {
   let settled=false,timer,resolve,reject;
   const promise=new Promise((ok,fail)=>{resolve=ok;reject=fail;});
   // A typing/click failure may dispose the watch before awaiting it. Keep

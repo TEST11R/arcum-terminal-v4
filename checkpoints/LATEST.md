@@ -846,3 +846,14 @@ Chromium ELF, without launch. Local Rust 1.89.0 installed. Locked Cargo
 fetch encountered HTTP 401 on pinned private SSDB. No native browser,
 independent closure, install or release claim. AI work, NOT RELEASE,
 not independently reviewed by a human specialist.
+
+Repeated Console fixed operation on d0f16ce. Echo alone could satisfy the
+former timing probe. The repeated PTY now runs a one-operation Rust test
+child with a cycle-bound challenge. Separate visible operation and echo
+times must each be below one second. Storage and closure gates unchanged.
+Rust 1.89 standalone tests passed (2, with the ignored child invoked by
+the pipe test). All 20 Node challenges matched Rust pipe responses through
+synthetic exchange events. npm test and browser runner syntax passed.
+No full connector build, real PTY/browser timing, independent closure or
+slot recovery evidence. Private SSDB source still required. AI work,
+NOT RELEASE, not independently reviewed by a human specialist.
