@@ -79,7 +79,7 @@
       try{
         const signal=AbortSignal.any([abort.signal,deadline.signal]);
         const res=await fetch(url,{credentials:'same-origin',cache:'no-store',redirect:'error',signal,...options});
-        if(!res.ok)throw Error(res.status===401?'Session expired':res.status===403?'Access denied':res.status===409?'Authority changed; reselect server. Check operation history before retrying a write.':res.status===413?'Transfer is limited to 2 KiB.':'Server operation unavailable or unconfirmed. No automatic retry.');
+        if(!res.ok)throw Object.assign(Error(res.status===401?'Session expired':res.status===403?'Access denied':res.status===409?'Authority changed; reselect server. Check operation history before retrying a write.':res.status===413?'Transfer is limited to 2 KiB.':'Server operation unavailable or unconfirmed. No automatic retry.'),{status:res.status});
         return await res.json();
       }catch(error){
         if(deadline.signal.aborted)throw Error('Server operation timed out. Check operation history before trying again.');
@@ -97,6 +97,9 @@
         return decode(result.bytes);
       }catch(e){
         if(mutating&&active){invalidateListing();throw Error(e.message+' Refresh directory before modifying files.');}
+        // A current source operation denial invalidates cached previews and
+        // object choices. Only the user may explicitly refresh the listing.
+        if(active&&[401,403,409].includes(e.status))invalidateListing();
         throw e;
       }
     }

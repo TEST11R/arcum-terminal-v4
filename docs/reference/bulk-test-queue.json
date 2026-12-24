@@ -5,6 +5,27 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M07-FILE-DENIAL",
+      "work": "Qualify real authenticated File Manager source denial, stale view invalidation and explicit refresh in disposable native browser",
+      "status": "pending",
+      "source_revision": "7a53b3dcabcd759f91403cf5069437990c5ec12a (candidate base)",
+      "requires": "Native scoped FileStat/FileRead denial and authority revision changes in a real browser, distinct non-authority fault, exact current refresh and no replay; no real user data.",
+      "command": [
+        "npm",
+        "--prefix",
+        "ui/server-components",
+        "test"
+      ],
+      "local_scope": "Actual embedded renderer synthetic DOM, no native listener or real browser.",
+      "local_evidence": {
+        "node_package_exit": 0,
+        "locked_offline_operations_release_exit": 0,
+        "operations_sha256": "e08a4b1338adba66a5cb881b620dc8e8961750276c1d0ef8beaa9a4c7cee55ef",
+        "real_browser": "not executed",
+        "native_listener": "not executed"
+      }
+    },
+    {
       "id": "T4-M08-RESTORE-CATALOGUE",
       "work": "Rerun signed native release smoke and independent restored row readback with exact table catalogue validation",
       "status": "pending",

@@ -17,6 +17,7 @@ class Element extends EventTarget {
   append(...items){this.children.push(...items);}
   replaceChildren(...items){this.children=items;}
   setAttribute(){}
+  removeAttribute(){}
 }
 const timers=new Map();
 let timerId=0;
@@ -75,3 +76,61 @@ assert.deepEqual([...timers.values()].map(t=>t.delay),[300000]);
 cleanup();
 assert.equal(timers.size,0);
 console.log('File Manager request deadline checks passed.');
+
+// A scoped native denial during a new read must not leave a previously read
+// preview or operation controls usable in the stale file-manager view.
+const readView={resource:{id:'resource'},tools:['DirectoryList','FileRead','FileStat','FileReplace','FileRemove','FileMove'].map(operation=>({id:operation,operation,availability:'candidate',grants:['grant']}))};
+const closeDenied=f.mount(host,readView,'visibility',()=>{reopenCalls++;});
+const bytes=value=>({bytes:Array.from(new TextEncoder().encode(value))});
+finish({ok:true,json:async()=>bytes('{"entries":[{"name":"example.txt","kind":"file"}]}')});
+await new Promise(resolve=>setImmediate(resolve));
+host.children[4].children[0].dispatchEvent(new Event('click'));
+finish({ok:true,json:async()=>bytes('synthetic preview')});
+await new Promise(resolve=>setImmediate(resolve));
+const toolbar=host.children[1];
+assert.equal(host.children[5].children.at(-1).textContent,'synthetic preview');
+assert.equal(toolbar.children.find(b=>b.textContent==='Edit text').disabled,false);
+const beforeDenial=fetchCalls;
+toolbar.children.find(b=>b.textContent==='Download').dispatchEvent(new Event('click'));
+finish({ok:false,status:403});
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(fetchCalls,beforeDenial+1,'Denied stat must not automatically read or retry');
+assert.equal(host.children[5].children.length,0,'Stale preview must be cleared');
+assert.equal(host.children[4].children.length,0,'Stale directory choices must be cleared');
+for(const label of ['Rename / move','Edit text','Delete file','Download'])assert.equal(toolbar.children.find(b=>b.textContent===label).disabled,true,label+' disabled after native denial');
+assert.match(host.children[3].textContent,/Access denied/);
+closeDenied();
+console.log('File Manager native denial invalidates stale visible state without retry.');
+
+for(const status of [401,409,503]){
+  const close=f.mount(host,readView,'visibility',()=>{reopenCalls++;});
+  finish({ok:true,json:async()=>bytes('{"entries":[{"name":"example.txt","kind":"file"}]}')});
+  await new Promise(resolve=>setImmediate(resolve));
+  host.children[4].children[0].dispatchEvent(new Event('click'));
+  finish({ok:true,json:async()=>bytes('synthetic preview')});
+  await new Promise(resolve=>setImmediate(resolve));
+  const tools=host.children[1];
+  tools.children.find(b=>b.textContent==='Download').dispatchEvent(new Event('click'));
+  finish({ok:true,json:async()=>bytes('{"size_bytes":3}')});
+  await new Promise(resolve=>setImmediate(resolve));
+  const beforeRefusal=fetchCalls;
+  finish({ok:false,status});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(fetchCalls,beforeRefusal);
+  if(status===503){
+    assert.equal(host.children[5].children.at(-1).textContent,'synthetic preview','A service fault is not an authority denial');
+  }else{
+    assert.equal(host.children[5].children.length,0);
+    assert.equal(host.children[4].children.length,0);
+    assert.equal(tools.children.find(b=>b.textContent==='Delete file').disabled,true);
+    tools.children.find(b=>b.textContent==='Refresh').dispatchEvent(new Event('click'));
+    assert.equal(fetchCalls,beforeRefusal+1,'Only explicit refresh may fetch the directory again');
+    finish({ok:true,json:async()=>bytes('{"entries":[{"name":"fresh.txt","kind":"file"}]}')});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(host.children[4].children.length,1);
+    assert.equal(host.children[5].children.length,0,'No old preview is restored');
+    assert.equal(tools.children.find(b=>b.textContent==='Delete file').disabled,true);
+  }
+  close();
+}
+console.log('File Manager source session/authority denial, explicit refresh and independent service failure passed.');

@@ -760,6 +760,7 @@
   },
   "file_manager_mutation_recovery": {
     "uncertain_response": "invalidate listing and form; explicit successful listing required before further writes",
+    "current_source_denial": "HTTP 401/403/409 clears listing, preview, cached bytes and selected controls; explicit fresh refresh only, no retry; independent destination and non-authority fault handling unchanged",
     "automatic_retry": false
   },
   "native_shared_pacing_candidate": {
