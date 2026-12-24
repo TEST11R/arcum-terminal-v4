@@ -5,6 +5,16 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M07-ADMIN-AUDIT-PAIR",
+      "work": "Qualify actual Platform and protected Audit RACK source-pair append/read, idempotent acknowledgement, duplicate source refusal and authenticated scoped Administration browser projection",
+      "status": "pending",
+      "source_revision": "12f28ddfcf07d7958a3d54c2ce62f0ead52e37f1 (candidate base)",
+      "requires": "Disposable independently pinned SSDB, ARCUM_SSDB_BIN, ARCUM_SCHEMA_BIN, private short ARCUM_MAP_LAB, separate Platform/Audit RACKs, synthetic fixture grants, independently verified source projector and actual authenticated browser. No real operator keys.",
+      "command": ["cargo", "test", "--release", "--locked", "--offline", "-p", "arcum-control", "--features", "live", "--test", "live", "native_admin_audit_source_pair", "--", "--exact", "--nocapture"],
+      "local_scope": "Actual native store decoder/read and replay guard with malformed synthetic rows; dedicated two-RACK native fixture compiled with no listener, native execution not run.",
+      "local_evidence": {"baseline_failures":2,"workspace_lib_passed":178,"ignored":3,"socket_bound_filtered":4,"native_audit_fixture_compiled":true,"admin_release_sha256":"d83a8256a61e945a2ad88ee014026c51ea0aa743e31235d1696951e77f056ce7","operations_release_sha256":"96ff0568c64e9c81f89e15fa7eed126fc07fd5117735752bdb22d4d896fb9427","native_browser":"not executed"}
+    },
+    {
       "id": "T4-M08-ROLLBACK-NAMESPACE",
       "work": "Qualify the supported operator stage/restore lifecycle and original retained rollback through the actual authorized laboratory entrypoint; confirm no production activation",
       "status": "pending",

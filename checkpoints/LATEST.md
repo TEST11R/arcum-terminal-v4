@@ -498,3 +498,41 @@ documentation/whitespace guards passed. No actual Chromium, listener,
 native echo timing, 20-cycle qualification or independent worker
 closure run. Fixed /bin/cat echo remains synthetic, not shell
 command execution evidence. Rust and production assets are unchanged.
+
+
+### T4-M07-ADMIN-AUDIT-PAIR exact immutable record/source consistency
+
+Two failure-first production Audit-validation tests failed (exit 101):
+the old record projection returned a plausible audit row even when its
+required immutable source index was missing or crossed, and accepted
+metadata that append would reject (nil source event or actor, zero or
+future committed time, zero digest). The actual native Audit read and
+existing idempotent append path now require the exact granted
+object/subject and revision-1 record, valid committed metadata, and
+the exact existing AUDIT_SOURCE index at subject/source event with
+revision 1 and identical record ID, under their original Audit RACK
+fence. Missing/crossed index, malformed row and native lookup errors
+fail closed. Read and idempotent acknowledgement recheck the fence
+and already issued exact signed grant after this lookup. No broad
+list, new write capability, changed source verification, schema/route
+or response shape. The new-append atomic pair remains unchanged.
+Consistency of the local immutable pair does not independently prove
+the external source event; trusted source-projector qualification
+remains pending (MAPT-043/MAPT-072, SCP-08).
+
+Final optimized locked offline Rust 1.89 workspace library tests:
+178 passed, three existing ignored, four known socket-bound cases
+filtered. Both baseline failures now pass, plus wrong scope/revision
+and native lookup failure regression. The existing live test target
+with new disposable two-RACK `native_admin_audit_source_pair`
+fixture (exact synthetic append/read and idempotent replay, duplicate
+source refused without partial projection) compiled with `--no-run`
+in 18.14 s. Actual optimized Administration and Operations binaries
+built in 4.36 s, SHA-256 respectively
+`d83a8256a61e945a2ad88ee014026c51ea0aa743e31235d1696951e77f056ce7`
+and `96ff0568c64e9c81f89e15fa7eed126fc07fd5117735752bdb22d4d896fb9427`.
+Documentation and whitespace guards passed. Native Audit fixture
+execution, real authenticated Administration browser, source-projector
+custody, all native worker/remote and release qualification remain
+unexecuted. No actual operator signing, listener, live state or
+production activation in this batch.

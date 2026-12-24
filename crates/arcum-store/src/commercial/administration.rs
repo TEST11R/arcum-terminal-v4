@@ -1203,6 +1203,152 @@ pub struct AuditRecord {
     pub committed_at: u64,
     pub digest: [u8; 32],
 }
+fn valid_audit_metadata(value: &AuditRecord, now: u64) -> bool {
+    [value.id, value.subject, value.source_event, value.actor]
+        .iter()
+        .all(|id| !id.is_nil())
+        && value.committed_at != 0
+        && value.committed_at <= now
+        && value.digest != [0; 32]
+}
+
+fn audit_source_key(value: &AuditRecord) -> String {
+    format!("@audit-source/{}/{}", value.subject, value.source_event)
+}
+
+// An append commits the immutable row and unique source index together.
+// A display projection or idempotent acknowledgement must see that exact
+// pair, not just a plausible record body. The lookup runs under the
+// caller's original native RACK fence; no different scope is inferred.
+fn validate_audit_projection(
+    value: &AuditRecord,
+    row_revision: u64,
+    subject: Uuid,
+    object: Uuid,
+    now: u64,
+    source: impl FnOnce(&str) -> Result<Option<(Uuid, u64)>, StoreError>,
+) -> Result<(), StoreError> {
+    if row_revision != 1
+        || value.id != object
+        || value.subject != subject
+        || !valid_audit_metadata(value, now)
+    {
+        return Err(StoreError::Decode);
+    }
+    if source(&audit_source_key(value))? != Some((value.id, 1)) {
+        return Err(StoreError::Decode);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod audit_projection_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn fixture() -> AuditRecord {
+        AuditRecord {
+            id: Uuid::from_u128(101),
+            subject: Uuid::from_u128(102),
+            source_event: Uuid::from_u128(103),
+            module: Module::Verification,
+            actor: Uuid::from_u128(104),
+            committed_at: 10,
+            digest: [7; 32],
+        }
+    }
+
+    #[test]
+    fn audit_projection_requires_exact_committed_source_index() {
+        let v = fixture();
+        let key = format!("@audit-source/{}/{}", v.subject, v.source_event);
+        let calls = Cell::new(0);
+        let check = |source: Option<(Uuid, u64)>| {
+            validate_audit_projection(&v, 1, v.subject, v.id, 10, |requested| {
+                assert_eq!(requested, key);
+                calls.set(calls.get() + 1);
+                Ok(source)
+            })
+        };
+        for bad in [None, Some((Uuid::from_u128(999), 1)), Some((v.id, 2))] {
+            assert!(
+                matches!(check(bad), Err(StoreError::Decode)),
+                "partial or crossed source pair cannot display or acknowledge a commit"
+            );
+        }
+        assert!(check(Some((v.id, 1))).is_ok());
+        assert_eq!(calls.get(), 4);
+    }
+
+    #[test]
+    fn foreign_audit_projection_or_native_lookup_failure_is_not_a_success() {
+        let v = fixture();
+        fn unexpected_lookup(_: &str) -> Result<Option<(Uuid, u64)>, StoreError> {
+            panic!("invalid record must not trigger source lookup")
+        }
+        assert!(matches!(
+            validate_audit_projection(&v, 2, v.subject, v.id, 10, unexpected_lookup),
+            Err(StoreError::Decode)
+        ));
+        assert!(matches!(
+            validate_audit_projection(&v, 1, Uuid::from_u128(999), v.id, 10, unexpected_lookup),
+            Err(StoreError::Decode)
+        ));
+        assert!(matches!(
+            validate_audit_projection(
+                &v,
+                1,
+                v.subject,
+                Uuid::from_u128(999),
+                10,
+                unexpected_lookup
+            ),
+            Err(StoreError::Decode)
+        ));
+        assert!(matches!(
+            validate_audit_projection(&v, 1, v.subject, v.id, 10, |_| Err(StoreError::Conflict)),
+            Err(StoreError::Conflict)
+        ));
+        assert!(matches!(
+            validate_audit_projection(&v, 1, v.subject, v.id, 10, |_| Err(StoreError::Engine(
+                "fixture".into()
+            ))),
+            Err(StoreError::Engine(_))
+        ));
+    }
+
+    #[test]
+    fn malformed_audit_metadata_cannot_be_projected() {
+        let v = fixture();
+        for bad in [
+            AuditRecord {
+                source_event: Uuid::nil(),
+                ..v.clone()
+            },
+            AuditRecord {
+                actor: Uuid::nil(),
+                ..v.clone()
+            },
+            AuditRecord {
+                committed_at: 0,
+                ..v.clone()
+            },
+            AuditRecord {
+                committed_at: 11,
+                ..v.clone()
+            },
+            AuditRecord {
+                digest: [0; 32],
+                ..v.clone()
+            },
+        ] {
+            assert!(matches!(
+                validate_audit_projection(&bad, 1, v.subject, v.id, 10, |_| Ok(Some((v.id, 1)))),
+                Err(StoreError::Decode)
+            ));
+        }
+    }
+}
 #[derive(Clone)]
 pub struct AuditStore(Rack);
 impl AuditStore {
@@ -1230,13 +1376,7 @@ impl AuditStore {
     ) -> Result<(), StoreError> {
         compatible(auth, &self.0)?;
         allowed(auth, p, Module::Audit, Action::Record, v.subject, v.id, now)?;
-        if !source_verified
-            || v.source_event.is_nil()
-            || v.actor.is_nil()
-            || v.committed_at == 0
-            || v.committed_at > now
-            || v.digest == [0; 32]
-        {
+        if !source_verified || !valid_audit_metadata(&v, now) {
             return Err(StoreError::Denied);
         }
         let f = self.0.fence()?;
@@ -1245,7 +1385,13 @@ impl AuditStore {
             if old.rev != 1 || old.value != v {
                 return Err(StoreError::Conflict);
             }
+            validate_audit_projection(&old.value, old.rev, v.subject, v.id, now, |key| {
+                self.0
+                    .get::<Uuid>(&f, key, "AUDIT_SOURCE")
+                    .map(|r| r.map(|r| (r.value, r.rev)))
+            })?;
             self.0.check(&f)?;
+            auth.revalidate(p, now)?;
             return Ok(());
         }
         self.0.commit(
@@ -1253,13 +1399,7 @@ impl AuditStore {
             vec![],
             vec![
                 Row::new(self.0.scope, key, "AUDIT_RECORD", &v, 1)?,
-                Row::new(
-                    self.0.scope,
-                    format!("@audit-source/{}/{}", v.subject, v.source_event),
-                    "AUDIT_SOURCE",
-                    &v.id,
-                    1,
-                )?,
+                Row::new(self.0.scope, audit_source_key(&v), "AUDIT_SOURCE", &v.id, 1)?,
             ],
         )
     }
@@ -1285,9 +1425,11 @@ impl AuditStore {
             .0
             .get::<AuditRecord>(&f, &format!("@audit/{}", g.object), "AUDIT_RECORD")?
             .ok_or(StoreError::Missing)?;
-        if r.rev != 1 || r.value.id != g.object || r.value.subject != g.subject {
-            return Err(StoreError::Decode);
-        }
+        validate_audit_projection(&r.value, r.rev, g.subject, g.object, now, |key| {
+            self.0
+                .get::<Uuid>(&f, key, "AUDIT_SOURCE")
+                .map(|r| r.map(|r| (r.value, r.rev)))
+        })?;
         self.0.check(&f)?;
         auth.revalidate(p, now)?;
         Ok(r.value)

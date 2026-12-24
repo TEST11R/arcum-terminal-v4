@@ -1273,3 +1273,152 @@ fn native_admin_read_snapshot_refuses_changed_fence() {
         .is_empty());
     println!("PASS native Administration single-fence read set, signed mid-set revocation conflict, fresh surviving read only, end-time expiry");
 }
+
+/// Disposable native Platform + Audit RACK fixture; no real operator keys,
+/// no ingestion worker and no production data. Run only in the qualified lab.
+#[test]
+fn native_admin_audit_source_pair() {
+    use arcum_domain::administration::{Action, Grant, Module};
+    use arcum_store::{
+        commercial::{
+            administration::{AdminAuthority, AuditRecord, AuditStore},
+            COLUMNS, TABLE,
+        },
+        mapper::{Purpose, RackRoute},
+        route_registry::RouteRegistry,
+        StoreError,
+    };
+    use ed25519_dalek::Signer;
+    use uuid::Uuid;
+
+    struct LabEngine {
+        bin: PathBuf,
+        db: PathBuf,
+        child: Child,
+    }
+    impl Drop for LabEngine {
+        fn drop(&mut self) {
+            stop(&self.bin, &self.db, &mut self.child);
+        }
+    }
+    let bin = ssdb_bin();
+    let lab = PathBuf::from(std::env::var_os("ARCUM_MAP_LAB").expect("ARCUM_MAP_LAB"));
+    let root = lab.join(format!(
+        "aud-{}",
+        &Uuid::new_v4().simple().to_string()[..10]
+    ));
+    fs::create_dir(&root).unwrap();
+    let db = root.join("db");
+    let db_arg = db.to_str().unwrap();
+    run(&bin, &["init", db_arg]);
+    for name in ["platform", "audit"] {
+        let mut enroll = vec![
+            "enroll".into(),
+            db_arg.into(),
+            name.into(),
+            "private".into(),
+        ];
+        enroll.extend(ENROLL_POLICY.iter().map(|(k, v)| format!("{k}={v}")));
+        run_owned(&bin, &enroll);
+        let mut table = vec!["table", db_arg, name, "create", TABLE];
+        table.extend(COLUMNS);
+        run(&bin, &table);
+    }
+    let _engine = LabEngine {
+        child: serve(&bin, &db),
+        bin,
+        db: db.clone(),
+    };
+    let platform = Uuid::new_v4();
+    let schema = PathBuf::from(std::env::var_os("ARCUM_SCHEMA_BIN").expect("ARCUM_SCHEMA_BIN"));
+    let initialize = |name: &str| {
+        let app = db.join("apps").join(name);
+        let connection = app.join("connection");
+        wait_for(&app.join("nsoe.sock"));
+        let output = Command::new(&schema)
+            .args(["native-admin-init", "--fresh-exclusive"])
+            .arg(&connection)
+            .arg(platform.to_string())
+            .arg(name)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "native synthetic initialization refused"
+        );
+        let route: RackRoute = serde_json::from_slice(&output.stdout).unwrap();
+        (route, connection)
+    };
+    let (platform_route, platform_conn) = initialize("platform");
+    let (audit_route, audit_conn) = initialize("audit");
+    assert_eq!(platform_route.scope.purpose, Purpose::Platform);
+    assert_eq!(audit_route.scope.purpose, Purpose::Audit);
+    let platform_scope = platform_route.scope;
+    let audit_scope = audit_route.scope;
+    let registry = RouteRegistry::validate_admin_lab(vec![platform_route, audit_route]).unwrap();
+    let key = SigningKey::from_bytes(&[12u8; 32]); // synthetic fixture only
+    let auth = AdminAuthority::open(
+        &registry,
+        platform_scope,
+        &platform_conn,
+        key.verifying_key().to_bytes(),
+    )
+    .unwrap();
+    let audit = AuditStore::open(&registry, audit_scope, &audit_conn).unwrap();
+    let operator = Uuid::new_v4();
+    let record = AuditRecord {
+        id: Uuid::new_v4(),
+        subject: Uuid::new_v4(),
+        source_event: Uuid::new_v4(),
+        module: Module::Verification,
+        actor: Uuid::new_v4(),
+        committed_at: 9,
+        digest: [7; 32],
+    };
+    let grant = |action, object| {
+        let g = Grant {
+            id: Uuid::new_v4(),
+            operator,
+            platform,
+            module: Module::Audit,
+            action,
+            subject: record.subject,
+            object,
+            revision: 1,
+            policy_revision: platform_scope.policy_revision,
+            expires: 100,
+            active: true,
+        };
+        auth.install_grant(g.clone(), key.sign(&g.signing_bytes()).to_bytes(), 10)
+            .unwrap();
+        auth.authorize(operator, g.id, 10).unwrap()
+    };
+    let write = grant(Action::Record, record.id);
+    let read = grant(Action::Read, record.id);
+    audit
+        .append(&auth, &write, record.clone(), true, 10)
+        .unwrap();
+    audit
+        .append(&auth, &write, record.clone(), true, 10)
+        .unwrap();
+    assert_eq!(audit.read(&auth, &read, 10).unwrap(), record);
+
+    // The same source event cannot become a second independent projection.
+    // Both requests have their own exact synthetic grant; native atomic
+    // insertion must leave the first pair intact and no partial alias.
+    let duplicate = AuditRecord {
+        id: Uuid::new_v4(),
+        ..record.clone()
+    };
+    let duplicate_write = grant(Action::Record, duplicate.id);
+    let duplicate_read = grant(Action::Read, duplicate.id);
+    assert!(audit
+        .append(&auth, &duplicate_write, duplicate, true, 10)
+        .is_err());
+    assert!(matches!(
+        audit.read(&auth, &duplicate_read, 10),
+        Err(StoreError::Missing)
+    ));
+    assert_eq!(audit.read(&auth, &read, 10).unwrap(), record);
+    println!("PASS native Audit exact source pair, idempotent acknowledgement and duplicate source refusal");
+}

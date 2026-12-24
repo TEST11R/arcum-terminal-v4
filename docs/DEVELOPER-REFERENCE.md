@@ -930,3 +930,30 @@ a substitute for the engine's independently authenticated recovery point.
 Exclusive offline access is still necessary: comparing snapshots is not
 a cross-RACK lock, atomic global backup, or guarantee against an unrelated
 writer restoring a prior observed state.
+
+
+### Native Administration Audit committed-source consistency (MAPT-043 / MAPT-072, SCP-08)
+
+An existing Audit append commits the immutable redacted AUDIT_RECORD and
+unique AUDIT_SOURCE index together in one native protected Audit RACK
+CAS. An authorized Audit read or idempotent replay now requires both
+records to agree under that same original native fence. The display
+record must have exact granted object and subject, revision 1, nonzero
+source event/actor, nonzero committed timestamp not in the future at the
+read and nonzero digest, as already required at append. The only added
+lookup is its exact existing `@audit-source/{subject}/{source_event}`
+key with kind AUDIT_SOURCE, which must have revision 1 and refer to that
+same Audit record ID. Missing, crossed, malformed or inconsistent pairs
+fail closed; a native lookup conflict/transport failure cannot return a
+partial display or acknowledge an idempotent write. The existing fence
+recheck and exact signed Administration grant revalidation remain; the
+idempotent path also revalidates its existing grant after checking the
+pair, but performs no additional append.
+
+The source index proves consistency of the already persisted local pair,
+not that an unqualified external event really happened. Independent
+source-projector verification remains mandatory and the atomic new
+append operation is unchanged. No raw evidence, secret, broad query,
+new write capability, schema, route or response shape was introduced.
+The native grants, different-RACK boundaries and actual projector,
+browser and immutable-source custody qualification remain separate.
