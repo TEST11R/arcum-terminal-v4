@@ -518,6 +518,7 @@
     ],
     "authentication": "separate protected operator session and exact native signed read grant",
     "write_routes": false,
+    "read_snapshot": "Bounded exact session IDs under one native Administration RACK fence; signed read-only checks per row, separate session and same-fence final check, emitted-time expiry for login/modules/record. Conflicts refuse the entire snapshot, no cache, new permit or automatic retry.",
     "ui_scope": "Stable keyboard module controls; filter already-expired grants and record responses; enforce exact listed scope and expiry; clear on native denial or failed refresh. Module display expiry is the earlier of grant and operator session; the renderer prunes expired controls without a native request or automatic selection. No server authority or route change.",
     "real_browser_scope_qualified": false,
     "modules": [

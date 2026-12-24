@@ -5,6 +5,43 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M07-ADMIN-READSET",
+      "work": "Run actual native Administration RACK signed-grant read-set revocation fixture and authenticated browser scope/expiry on a disposable lab",
+      "status": "pending",
+      "source_revision": "c1d02efcc9bd2ac1ea71a7115d009ba0cddd93c6 (candidate base)",
+      "requires": "Qualified isolated pinned SSDB listener, ARCUM_SSDB_BIN, ARCUM_SCHEMA_BIN, private short ARCUM_MAP_LAB path, synthetic-only fixture keys, actual scoped authenticated native browser; no production or real operator keys.",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "arcum-control",
+        "--features",
+        "live",
+        "--test",
+        "live",
+        "native_admin_read_snapshot_refuses_changed_fence",
+        "--",
+        "--exact"
+      ],
+      "local_scope": "Actual store/handler helpers exercised offline; native integration target compiled only; native RACK fixture/browser not run.",
+      "local_evidence": {
+        "rust_library_passed": 168,
+        "rust_existing_ignored": 3,
+        "rust_socket_bound_filtered": 4,
+        "store_snapshot_unit_passed": 3,
+        "admin_projection_unit_passed": 2,
+        "node_package_exit": 0,
+        "scoped_rustfmt_exit": 0,
+        "locked_offline_workspace_release_exit": 0,
+        "admin_sha256": "7fc7ab8d27fe169f5e4f3370695fb6ae69760e5e9e99ebaa93bdb23f28de6487",
+        "live_target_no_run_exit": 0,
+        "native_fixture": "compiled, not executed",
+        "native_browser": "not executed"
+      }
+    },
+    {
       "id": "T4-M07-WORKSPACE-LIFETIME",
       "work": "Qualify real authenticated resource workspace navigation, close/cancellation and current authority deadline in native browser",
       "status": "pending",

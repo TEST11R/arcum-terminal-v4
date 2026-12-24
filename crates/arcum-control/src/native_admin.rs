@@ -208,23 +208,15 @@ async fn login(
         let _slot = slot;
         let n = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
         let s = authenticate(&state, &raw, n)?;
-        let mut found = false;
-        for id in &s.grants {
-            match state.auth.authorize(s.operator, *id, n) {
-                Ok(p) if p.grant().action == Action::Read => {
-                    found = true;
-                    break;
-                }
-                Ok(_) | Err(StoreError::Denied) => (),
-                Err(e) => return Err(status(e)),
-            }
-        }
-        if !found {
-            return Err(StatusCode::FORBIDDEN);
-        }
+        let snapshot = state
+            .auth
+            .read_grant_snapshot(s.operator, &s.grants, n, true)
+            .map_err(status)?;
         let end = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
         current_session(&state, &raw, &s, end)?;
-        Ok::<_, StatusCode>(s.expires - end)
+        let grants = snapshot.finish(end).map_err(status)?;
+        let emitted = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        login_ttl(&s, &grants, emitted)
     })
     .await;
     let ttl = match result {
@@ -250,6 +242,15 @@ async fn login(
         .into_response();
     response.headers_mut().insert(header::SET_COOKIE, value);
     response
+}
+fn login_ttl(session: &Session, grants: &[Grant], now: u64) -> Result<u64, StatusCode> {
+    if now >= session.expires {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    if !grants.iter().any(|g| now < g.expires) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(session.expires - now)
 }
 async fn signout(State(state): State<Arc<Admin>>, headers: HeaderMap) -> Response {
     if !origin(&headers, &state) {
@@ -305,6 +306,20 @@ impl GrantView {
         }
     }
 }
+fn grant_views(
+    session: &Session,
+    grants: &[Grant],
+    now: u64,
+) -> Result<Vec<GrantView>, StatusCode> {
+    if now >= session.expires {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    Ok(grants
+        .iter()
+        .filter(|g| now < g.expires)
+        .map(|g| GrantView::from_session(g, session.expires))
+        .collect())
+}
 async fn modules(
     State(state): State<Arc<Admin>>,
     headers: HeaderMap,
@@ -319,21 +334,15 @@ async fn modules(
         let _slot = slot;
         let n = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
         let s = authenticate(&state, &raw, n)?;
-        let mut grants = Vec::new();
-        for id in &s.grants {
-            match state.auth.authorize(s.operator, *id, n) {
-                Ok(p) if p.grant().action == Action::Read => {
-                    let g = p.grant();
-                    grants.push(GrantView::from_session(g, s.expires));
-                }
-                Ok(_) | Err(StoreError::Denied) => (),
-                Err(e) => return Err(status(e)),
-            }
-        }
+        let snapshot = state
+            .auth
+            .read_grant_snapshot(s.operator, &s.grants, n, false)
+            .map_err(status)?;
         let end = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
         current_session(&state, &raw, &s, end)?;
-        grants.retain(|g| end < g.expires);
-        Ok::<_, StatusCode>(grants)
+        let grants = snapshot.finish(end).map_err(status)?;
+        let emitted = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        grant_views(&s, &grants, emitted)
     })
     .await
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
@@ -380,6 +389,15 @@ fn source(state: &Admin, p: &Permit, n: u64) -> Result<Value, StoreError> {
     }
     Err(StoreError::Contract)
 }
+fn record_expiry(session: &Session, grant: &Grant, now: u64) -> Result<u64, StatusCode> {
+    if now >= session.expires {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    if now >= grant.expires {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(grant.expires.min(session.expires))
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RecordQuery {
@@ -407,7 +425,9 @@ async fn record(
         current_session(&state,&raw,&s,end)?;
         state.auth.revalidate(&p,end).map_err(status)?;
         let g=p.grant();
-        Ok::<_,StatusCode>(json!({"grant":g.id,"module":g.module,"subject":g.subject,"object":g.object,"expires":g.expires.min(s.expires),"record":value}))
+        let emitted=now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        let expires=record_expiry(&s,g,emitted)?;
+        Ok::<_,StatusCode>(json!({"grant":g.id,"module":g.module,"subject":g.subject,"object":g.object,"expires":expires,"record":value}))
     }).await.map_err(|_|StatusCode::SERVICE_UNAVAILABLE)??;
     Ok(private(view))
 }
@@ -535,5 +555,58 @@ mod grant_view_tests {
             assert_eq!(view.subject, g.subject);
             assert_eq!(view.object, g.object);
         }
+    }
+
+    #[test]
+    fn post_fence_expiry_prevents_login_or_stale_list() {
+        let s = Session {
+            operator: Uuid::from_u128(2),
+            hash: [1; 32],
+            expires: 120,
+            active: true,
+            grants: vec![Uuid::from_u128(1), Uuid::from_u128(6)],
+        };
+        let first = Grant {
+            id: s.grants[0],
+            operator: s.operator,
+            platform: Uuid::from_u128(3),
+            module: Module::Audit,
+            action: Action::Read,
+            subject: Uuid::from_u128(4),
+            object: Uuid::from_u128(5),
+            revision: 1,
+            policy_revision: 1,
+            expires: 100,
+            active: true,
+        };
+        let second = Grant {
+            id: s.grants[1],
+            expires: 150,
+            ..first.clone()
+        };
+        assert_eq!(login_ttl(&s, std::slice::from_ref(&first), 99), Ok(21));
+        assert_eq!(
+            login_ttl(&s, std::slice::from_ref(&first), 100),
+            Err(StatusCode::FORBIDDEN)
+        );
+        assert_eq!(
+            login_ttl(&s, std::slice::from_ref(&second), 120),
+            Err(StatusCode::UNAUTHORIZED)
+        );
+        assert_eq!(record_expiry(&s, &first, 99), Ok(100));
+        assert_eq!(record_expiry(&s, &first, 100), Err(StatusCode::FORBIDDEN));
+        assert_eq!(record_expiry(&s, &second, 119), Ok(120));
+        assert_eq!(
+            record_expiry(&s, &second, 120),
+            Err(StatusCode::UNAUTHORIZED)
+        );
+        let views = grant_views(&s, &[first, second], 100).unwrap();
+        assert_eq!(views.len(), 1);
+        assert_eq!(views[0].id, s.grants[1]);
+        assert_eq!(views[0].expires, 120);
+        assert!(matches!(
+            grant_views(&s, &[], 120),
+            Err(StatusCode::UNAUTHORIZED)
+        ));
     }
 }

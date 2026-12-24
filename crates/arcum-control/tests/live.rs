@@ -1114,3 +1114,162 @@ async fn upgrade_journal_retains_separate_private_backups() {
         2
     );
 }
+
+/// Real native RACK check for Administration read-set revocation, run only
+/// in a separately authorized disposable live-test lab.
+#[test]
+fn native_admin_read_snapshot_refuses_changed_fence() {
+    use arcum_domain::administration::{Action, Grant, Module};
+    use arcum_store::{
+        commercial::{administration::AdminAuthority, COLUMNS, TABLE},
+        mapper::{Purpose, RackRoute},
+        route_registry::RouteRegistry,
+        StoreError,
+    };
+    use ed25519_dalek::Signer;
+    use uuid::Uuid;
+
+    struct LabEngine {
+        bin: PathBuf,
+        db: PathBuf,
+        child: Child,
+    }
+    impl Drop for LabEngine {
+        fn drop(&mut self) {
+            stop(&self.bin, &self.db, &mut self.child);
+        }
+    }
+    let bin = ssdb_bin();
+    let lab = PathBuf::from(std::env::var_os("ARCUM_MAP_LAB").expect("ARCUM_MAP_LAB"));
+    let root = lab.join(format!(
+        "adm-{}",
+        &Uuid::new_v4().simple().to_string()[..10]
+    ));
+    fs::create_dir(&root).unwrap();
+    let db = root.join("db");
+    let db_arg = db.to_str().unwrap();
+    run(&bin, &["init", db_arg]);
+    let mut enroll = vec![
+        "enroll".into(),
+        db_arg.into(),
+        "platform".into(),
+        "private".into(),
+    ];
+    enroll.extend(
+        ENROLL_POLICY
+            .iter()
+            .map(|(key, value)| format!("{key}={value}")),
+    );
+    run_owned(&bin, &enroll);
+    let mut table = vec!["table", db_arg, "platform", "create", TABLE];
+    table.extend(COLUMNS);
+    run(&bin, &table);
+    let _engine = LabEngine {
+        child: serve(&bin, &db),
+        bin,
+        db: db.clone(),
+    };
+    let app = db.join("apps/platform");
+    let connection = app.join("connection");
+    wait_for(&app.join("nsoe.sock"));
+    let platform = Uuid::new_v4();
+    let schema = PathBuf::from(std::env::var_os("ARCUM_SCHEMA_BIN").expect("ARCUM_SCHEMA_BIN"));
+    let initialized = Command::new(schema)
+        .args(["native-admin-init", "--fresh-exclusive"])
+        .arg(&connection)
+        .arg(platform.to_string())
+        .arg("platform")
+        .output()
+        .expect("initialize synthetic platform RACK");
+    assert!(
+        initialized.status.success(),
+        "native admin initialization refused"
+    );
+    let route: RackRoute = serde_json::from_slice(&initialized.stdout).unwrap();
+    let scope = route.scope;
+    assert_eq!(scope.tenant, platform);
+    assert_eq!(scope.purpose, Purpose::Platform);
+    let registry = RouteRegistry::validate_admin_lab(vec![route]).unwrap();
+    // Disposable fixture signing key only; never use a real operator key.
+    let key = SigningKey::from_bytes(&[11u8; 32]);
+    let auth = AdminAuthority::open(
+        &registry,
+        scope,
+        &connection,
+        key.verifying_key().to_bytes(),
+    )
+    .unwrap();
+    let operator = Uuid::new_v4();
+    let first = Grant {
+        id: Uuid::new_v4(),
+        operator,
+        platform: scope.tenant,
+        module: Module::Audit,
+        action: Action::Read,
+        subject: Uuid::new_v4(),
+        object: Uuid::new_v4(),
+        revision: 1,
+        policy_revision: 1,
+        expires: 100,
+        active: true,
+    };
+    let second = Grant {
+        id: Uuid::new_v4(),
+        ..first.clone()
+    };
+    let write = Grant {
+        id: Uuid::new_v4(),
+        action: Action::Review,
+        ..first.clone()
+    };
+    for g in [&first, &second, &write] {
+        auth.install_grant(g.clone(), key.sign(&g.signing_bytes()).to_bytes(), 10)
+            .unwrap();
+    }
+    let ids = [first.id, write.id, second.id];
+    assert_eq!(
+        auth.read_grant_snapshot(operator, &ids, 10, false)
+            .unwrap()
+            .finish(10)
+            .unwrap(),
+        vec![first.clone(), second.clone()]
+    );
+    let pending = auth.read_grant_snapshot(operator, &ids, 10, false).unwrap();
+    let revoked = Grant {
+        active: false,
+        revision: 2,
+        ..first.clone()
+    };
+    auth.install_grant(
+        revoked.clone(),
+        key.sign(&revoked.signing_bytes()).to_bytes(),
+        11,
+    )
+    .unwrap();
+    assert!(matches!(pending.finish(11), Err(StoreError::Conflict)));
+    assert!(matches!(
+        auth.authorize(operator, first.id, 11),
+        Err(StoreError::Denied)
+    ));
+    assert_eq!(
+        auth.read_grant_snapshot(operator, &ids, 11, false)
+            .unwrap()
+            .finish(11)
+            .unwrap(),
+        vec![second.clone()]
+    );
+    assert_eq!(
+        auth.read_grant_snapshot(operator, &ids, 11, true)
+            .unwrap()
+            .finish(11)
+            .unwrap(),
+        vec![second]
+    );
+    assert!(auth
+        .read_grant_snapshot(operator, &ids, 11, false)
+        .unwrap()
+        .finish(100)
+        .unwrap()
+        .is_empty());
+    println!("PASS native Administration single-fence read set, signed mid-set revocation conflict, fresh surviving read only, end-time expiry");
+}

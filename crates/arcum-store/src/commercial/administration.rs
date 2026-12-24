@@ -31,6 +31,81 @@ impl Permit {
         &self.grant
     }
 }
+/// Display-only collection bound to one native Administration RACK fence.
+/// This is not a permit and cannot authorize an operation or write.
+/// A caller must finish it after checking its separate current session.
+pub struct ReadGrantSnapshot<'a> {
+    auth: &'a AdminAuthority,
+    fence: Fence,
+    grants: Vec<Grant>,
+}
+impl ReadGrantSnapshot<'_> {
+    pub fn finish(self, now: u64) -> Result<Vec<Grant>, StoreError> {
+        finish_read_grants(self.grants, now, || self.auth.rack.check(&self.fence))
+    }
+}
+
+const MAX_READ_GRANTS: usize = 64;
+
+fn collect_read_grants(
+    operator: Uuid,
+    scope: ScopeKey,
+    ids: &[Uuid],
+    now: u64,
+    first_only: bool,
+    mut read: impl FnMut(Uuid) -> Result<Option<Grant>, StoreError>,
+) -> Result<Vec<Grant>, StoreError> {
+    if operator.is_nil()
+        || scope.purpose != Purpose::Platform
+        || ids.len() > MAX_READ_GRANTS
+        || ids.iter().any(Uuid::is_nil)
+        || ids.iter().collect::<std::collections::HashSet<_>>().len() != ids.len()
+    {
+        return Err(StoreError::Denied);
+    }
+    let mut grants = Vec::new();
+    for &id in ids {
+        // Preserve omission of a denied/missing grant. A storage conflict or
+        // decode/transport failure cannot yield a partial display snapshot.
+        let g = match read(id) {
+            Ok(Some(g)) => g,
+            Ok(None) | Err(StoreError::Denied) => continue,
+            Err(e) => return Err(e),
+        };
+        if g.id != id {
+            return Err(StoreError::Decode);
+        }
+        if g.allows(
+            operator,
+            scope.tenant,
+            scope.policy_revision,
+            g.module,
+            Action::Read,
+            g.subject,
+            g.object,
+            now,
+        ) {
+            grants.push(g);
+            if first_only {
+                break;
+            }
+        }
+    }
+    Ok(grants)
+}
+
+fn finish_read_grants(
+    mut grants: Vec<Grant>,
+    now: u64,
+    check: impl FnOnce() -> Result<(), StoreError>,
+) -> Result<Vec<Grant>, StoreError> {
+    // Require one current native fence for the whole returned read set, even
+    // an empty set. No mixed grant revisions, partial reply or retry.
+    check()?;
+    grants.retain(|g| now < g.expires);
+    Ok(grants)
+}
+
 impl AdminAuthority {
     pub fn open(
         registry: &RouteRegistry,
@@ -149,6 +224,26 @@ impl AdminAuthority {
         }
         self.rack.check(&f)?;
         Ok(Permit { grant: g })
+    }
+    /// Read only the session's bounded exact grant IDs under one fence.
+    /// `first_only` limits login discovery to the first matching Read grant.
+    /// No raw row, signature, RACK key or new authority is exposed.
+    pub fn read_grant_snapshot(
+        &self,
+        operator: Uuid,
+        ids: &[Uuid],
+        now: u64,
+        first_only: bool,
+    ) -> Result<ReadGrantSnapshot<'_>, StoreError> {
+        let fence = self.rack.fence()?;
+        let grants = collect_read_grants(operator, self.rack.scope, ids, now, first_only, |id| {
+            self.read(&fence, id).map(|r| r.map(|r| r.value.grant))
+        })?;
+        Ok(ReadGrantSnapshot {
+            auth: self,
+            fence,
+            grants,
+        })
     }
     pub fn revalidate(&self, p: &Permit, now: u64) -> Result<(), StoreError> {
         if self.authorize(p.grant.operator, p.grant.id, now)?.grant != p.grant {
@@ -1196,5 +1291,160 @@ impl AuditStore {
         self.0.check(&f)?;
         auth.revalidate(p, now)?;
         Ok(r.value)
+    }
+}
+
+#[cfg(test)]
+mod read_snapshot_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn fixture(id: u128) -> Grant {
+        Grant {
+            id: Uuid::from_u128(id),
+            operator: Uuid::from_u128(100),
+            platform: Uuid::from_u128(200),
+            module: Module::Audit,
+            action: Action::Read,
+            subject: Uuid::from_u128(300),
+            object: Uuid::from_u128(400),
+            revision: 1,
+            policy_revision: 2,
+            expires: 50,
+            active: true,
+        }
+    }
+    fn scope() -> ScopeKey {
+        ScopeKey {
+            tenant: Uuid::from_u128(200),
+            purpose: Purpose::Platform,
+            policy_revision: 2,
+        }
+    }
+    #[test]
+    fn only_exact_session_read_ids_are_collected_in_order() {
+        let current = fixture(1);
+        let mut revoked = fixture(2);
+        revoked.active = false;
+        let mut write = fixture(3);
+        write.action = Action::Approve;
+        let mut foreign = fixture(4);
+        foreign.operator = Uuid::from_u128(101);
+        let mut stale = fixture(5);
+        stale.policy_revision = 1;
+        let mut expired = fixture(6);
+        expired.expires = 10;
+        let second = fixture(7);
+        let records = [
+            current.clone(),
+            revoked,
+            write,
+            foreign,
+            stale,
+            expired,
+            second.clone(),
+        ];
+        let mut ids: Vec<_> = records.iter().map(|g| g.id).collect();
+        ids.push(Uuid::from_u128(8));
+        ids.push(Uuid::from_u128(9));
+        let calls = Cell::new(0);
+        let reads = collect_read_grants(current.operator, scope(), &ids, 10, false, |id| {
+            calls.set(calls.get() + 1);
+            if id == Uuid::from_u128(8) {
+                return Err(StoreError::Denied);
+            }
+            Ok(records.iter().find(|g| g.id == id).cloned())
+        })
+        .unwrap();
+        assert_eq!(reads, vec![current.clone(), second]);
+        assert_eq!(calls.get(), ids.len());
+        calls.set(0);
+        let first = collect_read_grants(current.operator, scope(), &ids, 10, true, |id| {
+            calls.set(calls.get() + 1);
+            Ok(records.iter().find(|g| g.id == id).cloned())
+        })
+        .unwrap();
+        assert_eq!(first, vec![current]);
+        assert_eq!(calls.get(), 1, "login does not enumerate later grants");
+    }
+    #[test]
+    fn changed_native_fence_refuses_entire_read_set_and_expiry_is_checked() {
+        let first = fixture(1);
+        let mut second = fixture(2);
+        second.expires = 20;
+        let ids = [first.id, second.id];
+        let changed = Cell::new(false);
+        let records = [first.clone(), second.clone()];
+        let reads = collect_read_grants(first.operator, scope(), &ids, 10, false, |id| {
+            // Model a native commit between exact row reads. The actual
+            // production finisher invokes Rack::check on the original fence.
+            if id == second.id {
+                changed.set(true);
+            }
+            Ok(records.iter().find(|g| g.id == id).cloned())
+        })
+        .unwrap();
+        assert_eq!(reads.len(), 2);
+        assert!(matches!(
+            finish_read_grants(reads.clone(), 10, || {
+                if changed.get() {
+                    Err(StoreError::Conflict)
+                } else {
+                    Ok(())
+                }
+            }),
+            Err(StoreError::Conflict)
+        ));
+        let checked = Cell::new(0);
+        assert_eq!(
+            finish_read_grants(reads, 20, || {
+                checked.set(checked.get() + 1);
+                Ok(())
+            })
+            .unwrap(),
+            vec![first]
+        );
+        assert_eq!(
+            checked.get(),
+            1,
+            "one enclosing fence check, not one per grant"
+        );
+        assert!(matches!(
+            finish_read_grants(vec![], 20, || Err(StoreError::Conflict)),
+            Err(StoreError::Conflict)
+        ));
+    }
+    #[test]
+    fn duplicate_excessive_ids_and_storage_failures_cannot_yield_partial_snapshot() {
+        let g = fixture(1);
+        for ids in [
+            vec![g.id, g.id],
+            vec![Uuid::nil()],
+            (1..=65).map(Uuid::from_u128).collect(),
+        ] {
+            assert!(matches!(
+                collect_read_grants(g.operator, scope(), &ids, 10, false, |_| panic!(
+                    "invalid input must not read"
+                )),
+                Err(StoreError::Denied)
+            ));
+        }
+        let ids = [g.id, Uuid::from_u128(2)];
+        assert!(matches!(
+            collect_read_grants(g.operator, scope(), &ids, 10, false, |id| {
+                if id == g.id {
+                    Ok(Some(g.clone()))
+                } else {
+                    Err(StoreError::Contract)
+                }
+            }),
+            Err(StoreError::Contract)
+        ));
+        assert!(matches!(
+            collect_read_grants(g.operator, scope(), &ids, 10, false, |_| Ok(Some(fixture(
+                3
+            )))),
+            Err(StoreError::Decode)
+        ));
     }
 }
