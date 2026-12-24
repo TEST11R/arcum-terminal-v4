@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added optional native browser verification of SSDB against a trusted local build-only receipt, with private staging and digest checks across Cargo stages.
+
 - Native browser verification now accepts the same verified offline directory sources as local builds, including repeated Console and optional supervisor receipt runs.
 
 - Require the original committed Audit record/source index pair and valid metadata for native Administration reads and idempotent acknowledgements, preserving exact signed scope and the existing atomic append.

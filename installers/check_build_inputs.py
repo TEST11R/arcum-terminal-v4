@@ -1,6 +1,7 @@
 """Shared local build and native browser source checks. Run with python3 -B."""
 import hashlib
 import json
+import os
 import pathlib
 import sys
 
@@ -28,6 +29,10 @@ def main():
         if (m != receipt or config.is_symlink() or not config.is_file()
                 or config.read_bytes() != config_text(vendor, pin).encode('utf-8')):
             raise SystemExit('vendor identity/config mismatch; rebuild from exact locked sources')
+    if len(sys.argv) == 8 and sys.argv[7]:
+        from verify_local_engine import verify_engine
+        verify_engine(pathlib.Path(sys.argv[7]), pathlib.Path(os.environ['ARCUM_SSDB_BIN']),
+                      expected, run, action)
     inputs = run / 'inputs.json'
     if action == 'capture':
         with inputs.open('x') as out:

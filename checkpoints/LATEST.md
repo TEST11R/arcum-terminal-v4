@@ -872,3 +872,18 @@ lock mismatches, cleanup and receipt with original exit 97. No actual
 vendor Cargo compilation, browser launch, native qualification or release.
 Full authorized pinned engine source still required. AI work, NOT RELEASE,
 not independently reviewed by a human specialist.
+
+Local SSDB build handoff on 75a8440. The original vendor lane reached
+all three inert Cargo calls with an unrelated executable. With a trusted
+fresh build-only RUN directory, use ARCUM_SSDB_BIN=$RUN/target/release/ssdb
+and append --build-receipt "$RUN/artifacts.json" after the vendor arguments
+and before any output --receipt. Both revisions and raw lock hashes must
+match. A verified private SSDB copy is used across stages. The fixture
+creates tables via SSDB with no separate schema tool.
+
+112 Python and 11 Node preflight tests passed. Inert end-to-end runner
+fixtures checked exact bytes, same-size corruption, wrong source pairs,
+replacement between stages, original failure exit 97 and cleanup. No
+actual native compilation or browser run. Full pinned private source and
+independent custody and closure evidence remain outstanding. AI work,
+NOT RELEASE, not independently reviewed by a human specialist.

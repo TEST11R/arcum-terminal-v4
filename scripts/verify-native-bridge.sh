@@ -9,13 +9,19 @@ if [ "${1:-}" = --vendor ]; then
     vendor=$(CDPATH= cd -- "$3" && pwd -P)
     shift 3
 fi
+build_receipt=
+if [ "${1:-}" = --build-receipt ]; then
+    [ -n "$vendor" ] && [ "$#" -ge 2 ] || exit 2
+    case "$2" in /*) build_receipt=$2 ;; *) exit 2 ;; esac
+    shift 2
+fi
 CDPATH= cd -P "$(dirname "$0")/.."
 receipt=
 case "$#:${1:-}" in
     0:) preflight_only=0 ;;
     1:--preflight-only) [ -z "$vendor" ] || exit 2; preflight_only=1 ;;
     2:--receipt) preflight_only=0; receipt=$2; [ -n "$receipt" ] || exit 2 ;;
-    *) echo 'usage: verify-native-bridge.sh --preflight-only OR [--vendor ENGINE_CHECKOUT VENDOR_DIR] [--receipt ABSOLUTE_FRESH_PATH]' >&2; exit 2 ;;
+    *) echo 'usage: verify-native-bridge.sh --preflight-only OR [--vendor ENGINE_CHECKOUT VENDOR_DIR [--build-receipt ABSOLUTE_ARTIFACTS_JSON]] [--receipt ABSOLUTE_FRESH_PATH]' >&2; exit 2 ;;
 esac
 if [ -n "$receipt" ]; then
     python3 -B scripts/export-native-console-receipt.py check "$receipt"
@@ -58,11 +64,15 @@ cleanup() {
 }
 trap cleanup EXIT
 check_vendor() {
-    python3 -B installers/check_build_inputs.py "$PWD" "$engine" "$vendor" "$pin" "$lab" "$1"
+    python3 -B installers/check_build_inputs.py "$PWD" "$engine" "$vendor" "$pin" "$lab" "$1" "$build_receipt"
 }
 if [ -n "$vendor" ]; then
     pin=$(cat SSDB-GRID-REV)
     check_vendor capture
+    # Never reopen the caller's original path during the native stages.
+    if [ -n "$build_receipt" ]; then
+        export ARCUM_SSDB_BIN="$lab/ssdb"
+    fi
 fi
 run_cargo() {
     if [ -n "$vendor" ]; then

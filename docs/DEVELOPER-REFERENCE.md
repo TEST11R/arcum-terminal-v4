@@ -1162,5 +1162,31 @@ separately, without vendor arguments. The wrapper checks both clean HEADs,
 the pinned revision, raw committed lock hashes, manifest and exact generated
 config before Cargo and after each successful call. Recreate the vendor
 directory with prepare_vendor.py at a fresh path if either revision changes.
-All stages use the same --config path and remain locked and offline. This
-check does not authenticate the engine executable or qualify native results.
+All stages use the same --config path and remain locked and offline. Vendor verification alone does not check the engine executable.
+Use the build receipt option below to bind the executable to the local build.
+
+### Bind the native browser fixture to a local SSDB build
+
+Use a fresh, trusted build-only run from the preceding command. Set RUN to
+the absolute v4-build-* directory printed by that run, choosing the exact
+directory explicitly. Keep the checkout, receipt and lab in exclusive local
+custody. Use real absolute paths without symlinks and a private executable
+lab filesystem with room for a disposable copy of SSDB.
+
+    ARCUM_SSDB_BIN="$RUN/target/release/ssdb" ARCUM_CONSOLE_REPEATED=1 \
+      sh scripts/verify-native-bridge.sh --vendor "$ENGINE" "$VENDOR" \
+      --build-receipt "$RUN/artifacts.json" --receipt "$FRESH_RECEIPT"
+
+The optional --build-receipt input follows --vendor. The optional --receipt
+output remains a separate fresh supervisor observation file. The wrapper
+matches both clean source revisions, engine pin and raw lock hashes, checks
+the six-entry build-only format and verifies the staged SSDB size, ELF
+metadata and SHA-256 before Cargo. It passes only the private copy to the
+fixture, rechecks that copy and the original receipt between stages, then
+cleans the lab. The fixture uses SSDB directly for tables. It does not
+launch arcum-schema or verify the bytes of other build products. Runtime
+identity observation and independent closure requirements still apply.
+
+This unsigned record cannot establish its own authenticity or freshness.
+Do not accept an untrusted build directory. Without --build-receipt the
+existing commands retain their original external executable trust model.

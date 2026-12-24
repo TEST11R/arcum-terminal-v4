@@ -118,7 +118,7 @@ esac
         return root
 
     def bridge_setup(self):
-        for name in ("scripts/verify-native-bridge.sh", "scripts/export-native-console-receipt.py"):
+        for name in ("installers/verify_local_engine.py", "scripts/verify-native-bridge.sh", "scripts/export-native-console-receipt.py"):
             shutil.copyfile(SOURCE / name, self.v4 / name)
         self.git(self.v4, "add", ".")
         self.git(self.v4, "commit", "-qm", "browser fixture")
@@ -127,6 +127,16 @@ esac
 import sys, os, json
 with open(os.environ['FIXTURE_CARGO_LOG'], 'a') as out:
     print(json.dumps(sys.argv[1:]), file=out)
+if os.environ.get('FIXTURE_EXPECT_DIGEST'):
+    import hashlib, pathlib
+    binary = pathlib.Path(os.environ['ARCUM_SSDB_BIN'])
+    assert binary == pathlib.Path(os.environ['ARCUM_MAP_LAB']) / 'ssdb'
+    assert binary.stat().st_mode & 0o777 == 0o500
+    assert hashlib.sha256(binary.read_bytes()).hexdigest() == os.environ['FIXTURE_EXPECT_DIGEST']
+    if os.environ.get('FIXTURE_REPLACE_COPY'):
+        binary.unlink()
+        binary.write_bytes(b'changed')
+        binary.chmod(0o500)
 if os.environ.get('FIXTURE_CHANGE_CONFIG'):
     with open(sys.argv[2], 'a') as config:
         print('# modified during first call', file=config)
@@ -143,6 +153,71 @@ if 'native_terminal_browser_repeated' in sys.argv:
     def bridge(self, *args):
         return subprocess.run(["sh", str(self.v4 / "scripts/verify-native-bridge.sh"), *map(str, args)],
                               env=self.env, capture_output=True, text=True, timeout=20)
+
+    def build_for_browser(self):
+        cargo = self.tools / "cargo"
+        build_tool = cargo.read_text()
+        root = self.bridge_setup()
+        browser_tool = cargo.read_text()
+        self.script("cargo", build_tool)
+        result = self.invoke("--build-only", "--vendor", root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.script("cargo", browser_tool)
+        self.log.unlink()
+        run, = self.runs()
+        binary = run / "target/release/ssdb"
+        self.env.update(ARCUM_SSDB_BIN=str(binary), FIXTURE_EXPECT_DIGEST=vendor.digest(binary))
+        return ["--vendor", self.engine, root, "--build-receipt", run / "artifacts.json"]
+
+    def test_browser_build_receipt_exact_copy_and_failure(self):
+        args = self.build_for_browser()
+        output = self.root / "observations.json"
+        result = self.bridge(*args, "--receipt", output)
+        self.assertEqual(result.returncode, 97, result.stderr)
+        calls = list(map(json.loads, self.calls()))
+        self.assertEqual(len(calls), 3)
+        for call in calls:
+            self.assertEqual(call[:6], ["--config", str(args[2] / "config.toml"), "test",
+                                        "--release", "--offline", "--locked"])
+        self.assertIn("native_terminal_browser_repeated", calls[-1])
+        self.assertEqual(json.loads(output.read_text())["wrapper_exit"], 97)
+        self.assertFalse(list(self.lab.glob("b.*")))
+
+    def test_browser_build_receipt_refusals_before_cargo(self):
+        args = self.build_for_browser()
+        receipt = args[-1]
+        original = receipt.read_bytes()
+
+        def refuse():
+            result = self.bridge(*args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(self.calls(), [])
+            self.assertFalse(list(self.lab.glob("b.*")))
+
+        for key in ("v4_revision", "engine_revision", "v4_lock_sha256", "engine_lock_sha256",
+                    "mode", "tests", "qualification"):
+            receipt.write_text(json.dumps({**json.loads(original), key: "wrong"}))
+            refuse()
+        doc = json.loads(original)
+        doc["artifacts"][1] = doc["artifacts"][0]
+        receipt.write_text(json.dumps(doc))
+        refuse()
+        receipt.write_bytes(b'{"format":1,' + original[1:])
+        refuse()
+        receipt.write_bytes(original)
+        binary = Path(self.env["ARCUM_SSDB_BIN"])
+        data = bytearray(binary.read_bytes())
+        data[-1] ^= 1
+        binary.write_bytes(data)
+        refuse()
+
+    def test_browser_build_receipt_recheck(self):
+        args = self.build_for_browser()
+        self.env["FIXTURE_REPLACE_COPY"] = "1"
+        result = self.bridge(*args)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(self.calls()), 1)
+        self.assertFalse(list(self.lab.glob("b.*")))
 
     def test_browser_vendor_forwarding(self):
         root = self.bridge_setup()
