@@ -600,3 +600,38 @@ Platform/Verification RACK ingestion and current authorized authenticated
 browser readback with qualified independent registration and signer roster
 remain unexecuted. No real signer material, live state or deployment.
 AI work, NOT RELEASE, not independently reviewed by a human specialist.
+
+### T4-M08-RESTORED-PAIR retained checked target observations
+
+The existing offline paired restore now retains each isolated target's
+observed committed-root digest and private key file metadata, without reading
+or hashing key material. After each native restore, after the existing source
+and external snapshot digest checks, revalidate all restored targets already
+checked: exact storage identity, source epoch plus one, expected table names,
+unchanged opaque committed root and unchanged key file metadata. A changed
+first target during the second restore cannot produce a successful pair
+receipt. Keep both isolated targets for inspection on failure, do not retry
+or activate either. Snapshot format, labels, native engine generation,
+signed-stage checks and authority remain unchanged. This is offline observed
+consistency, not an atomic snapshot, independent native row readback,
+key integrity proof or protection against concurrent unauthorized writers.
+Exclusive stopped writers and a separately qualified reconnect remain required.
+
+Candidate base `7cfcab1eb7b4a30dc7f22d77136af4a1ca128af7`.
+Actual pinned offline SSDB c2715349 fixture executable digest
+`8a42010b752c8963d49d4a7069c51c1c374744d5c09618541c595cc357ce3d52`.
+The unchanged helper returned false success after two real native restore
+commands when the first target catalogue was changed in the disposable test
+between its validation and return (exit 1 regression). Corrected
+`tests/native_recovery_catalogue_offline.py` passed: stable pair, damaged
+first target refusal, changed previously checked target after second command
+refusal with both isolated targets preserved, source drift checks, original
+backup digest and source catalogues preserved. All 80 installer Python tests
+passed, including synthetic root and private key metadata drift (no key
+contents inspected). Initial full suite invocation with a long custom HOME
+failed only the unrelated mocked native state path-length guard; normal
+temporary-directory invocation passed. No Rust source changes or redundant
+unchanged binary rebuild. Actual signed stage, reconnect, authenticated
+application row readback and real browser remain pending. No listener, live
+state, production or signing.
+AI work, NOT RELEASE, not independently reviewed by a human specialist.

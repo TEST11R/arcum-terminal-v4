@@ -50,7 +50,7 @@ def fingerprint(path, *, metadata_only=False):
             raise ValueError("private nonempty backup file required")
         if metadata_only:
             still_named(path, stream, info)
-            return
+            return stat_stamp(info)
         digest = hashlib.sha256()
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
@@ -199,6 +199,25 @@ def backup(binary, engine, destination, scope):
     return hashlib.sha256(raw).hexdigest()
 
 
+
+def restored_point(engine, label, source, expected_names):
+    """Validate the target and retain its opaque observed restore point.
+
+    Exclusive stopped writers are still required. Neither the root digest
+    nor file metadata constitutes a native generation or row proof.
+    Key material is never read, hashed, returned or persisted.
+    """
+    target = private_dir(private_dir(engine / "restores") / label)
+    flat = private_dir(target / "flat")
+    root = fingerprint(flat / "root")
+    key_metadata = fingerprint(target / "flat.key", metadata_only=True)
+    if (storage_identity(target) != source["identity"]
+            or epoch(target) != source["epoch"] + 1):
+        raise ValueError("restored storage identity or epoch mismatch")
+    if catalogue_bytes(target / "names") != expected_names:
+        raise ValueError("restored table catalogue mismatch")
+    return root, key_metadata
+
 def restore_check(binary, engine, directory, scope, expected):
     directory = private_dir(directory)
     with locked_parent(directory / "manifest.json", ".backup-lock"):
@@ -220,24 +239,27 @@ def restore_check(binary, engine, directory, scope, expected):
             for name in APPS
         }
         tag = uuid.uuid4().hex[:20]
-        restored = []
+        restored = {}
         for name in APPS:
             label = name + "-" + tag
             run(binary, "restore", engine, name, directory / (name + ".bin"), label)
-            target = private_dir(engine / "restores" / label)
-            private_dir(target / "flat")
-            fingerprint(target / "flat" / "root", metadata_only=True)
-            fingerprint(target / "flat.key", metadata_only=True)
-            source = scope["sources"][name]
-            if (storage_identity(target) != source["identity"]
-                    or epoch(target) != source["epoch"] + 1):
-                raise ValueError("restored storage identity or epoch mismatch")
-            if catalogue_bytes(target / "names") != expected_names[name]:
-                raise ValueError("restored table catalogue mismatch")
+            point = restored_point(engine, label, scope["sources"][name], expected_names[name])
+            restored[name] = (label, point)
             recheck_sources(engine, scope, points)
             verify_backup_set()
-            restored.append(label)
-        return restored
+            # A successful second native command does not establish that
+            # the already-checked first target is still the same restore.
+            for restored_name, (checked_label, checked_point) in restored.items():
+                current = restored_point(
+                    engine, checked_label, scope["sources"][restored_name],
+                    expected_names[restored_name],
+                )
+                if current[0] != checked_point[0]:
+                    raise ValueError("restored committed root changed during paired recovery")
+                if current[1] != checked_point[1]:
+                    raise ValueError("restored key metadata changed during paired recovery")
+        return [restored[name][0] for name in APPS]
+
 
 
 def recover(args):

@@ -987,3 +987,19 @@ expired attestations remain readable as evidence, not active permission.
 No changes to grant scope, authority custody, signing formats, schema,
 routes, or external signer provenance. Malformed existing records fail
 closed; do not rewrite or silently repair them.
+
+### T4-M08-RESTORED-PAIR retained checked target observations
+
+The existing offline paired restore now retains each isolated target's
+observed committed-root digest and private key file metadata, without reading
+or hashing key material. After each native restore, after the existing source
+and external snapshot digest checks, revalidate all restored targets already
+checked: exact storage identity, source epoch plus one, expected table names,
+unchanged opaque committed root and unchanged key file metadata. A changed
+first target during the second restore cannot produce a successful pair
+receipt. Keep both isolated targets for inspection on failure, do not retry
+or activate either. Snapshot format, labels, native engine generation,
+signed-stage checks and authority remain unchanged. This is offline observed
+consistency, not an atomic snapshot, independent native row readback,
+key integrity proof or protection against concurrent unauthorized writers.
+Exclusive stopped writers and a separately qualified reconnect remain required.

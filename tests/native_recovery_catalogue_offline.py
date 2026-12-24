@@ -72,6 +72,29 @@ def main():
             raise RuntimeError("original catalogue changed")
     if len(list((engine / "restores").iterdir())) != 3:
         raise RuntimeError("damaged partial pair not preserved")
+    # Both native commands complete successfully, but the first restored
+    # catalogue is damaged during the second. The first checked target must
+    # not disappear from the final pair validation.
+    first_target = None
+    def changed_completed_target(binary, action, root, app, source, label):
+        nonlocal first_target
+        actual(binary, action, root, app, source, label)
+        if app == "ship":
+            first_target = root / "restores" / label
+        else:
+            (first_target / "names").write_bytes(b"wrong-table 99\n")
+    with patch.object(recovery, "run", side_effect=changed_completed_target) as invoke:
+        try:
+            recovery.restore_check(binary, engine, destination, scope, digest)
+        except ValueError as error:
+            if "restored table catalogue" not in str(error) or invoke.call_count != 2:
+                raise
+        else:
+            raise RuntimeError("changed first native restore produced a successful pair receipt")
+    if len(list((engine / "restores").iterdir())) != 5:
+        raise RuntimeError("both isolated targets must remain for inspection")
+    if recovery.fingerprint(destination / "manifest.json") != digest:
+        raise RuntimeError("original snapshot changed")
     # Reproduce a real changed source between the two sequential exports:
     # both actual native backup commands may succeed, but the old scope
     # no longer describes a coherent pair. No source key or row is inspected.
@@ -125,7 +148,7 @@ def main():
         raise RuntimeError("first isolated native restore not preserved")
     if recovery.fingerprint(snapshot2 / "manifest.json") != digest2:
         raise RuntimeError("original backup changed")
-    print("PASS exact native restored table catalogues, bad first restore refusal, native source changes stop paired backup and restore before second operation, no false receipt. No listener, reconnect, row readback or release qualification.")
+    print("PASS exact native restored table catalogues, bad first restore and changed completed target refusal, native source changes stop paired backup and restore before second operation, no false receipt. No listener, reconnect, row readback or release qualification.")
 
 
 if __name__ == "__main__":

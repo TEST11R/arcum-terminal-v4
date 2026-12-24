@@ -171,6 +171,31 @@ class NativeRecoveryTests(unittest.TestCase):
             self.assertEqual(run.call_count, 2)
         self.assertEqual(len(list((self.root / "restores").iterdir())), 2)
 
+    def test_second_restore_cannot_invalidate_first_checked_target(self):
+        for component, expected in (("names", "restored table catalogue"),
+                                    ("flat/root", "restored committed root changed"),
+                                    ("flat.key", "restored key metadata changed")):
+            with self.subTest(component=component):
+                if not (self.root / "apps").exists():
+                    self.catalogues()
+                    digest = self.prepare()
+                prior = set((self.root / "restores").iterdir())
+                actual = self.restore_fixture()
+                first_target = None
+                def restore(binary, action, engine, name, source, label):
+                    nonlocal first_target
+                    actual(binary, action, engine, name, source, label)
+                    if name == "ship":
+                        first_target = engine / "restores" / label
+                    else:
+                        self.write(first_target / component, b"altered disposable fixture")
+                with patch.object(recovery, "run", side_effect=restore) as run:
+                    with self.assertRaisesRegex(ValueError, expected):
+                        recovery.restore_check(*self.params, digest)
+                    self.assertEqual(run.call_count, 2)
+                self.assertEqual(len(set((self.root / "restores").iterdir()) - prior), 2)
+                self.assertEqual(recovery.fingerprint(self.snapshot / "manifest.json"), digest)
+
     def test_invalid_or_aliased_catalogue_refused(self):
         self.catalogues()
         path = self.root / "apps" / "ship" / "tables"

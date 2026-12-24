@@ -346,3 +346,10 @@ Baseline actual renderer synthetic fixture reproduced both false downloads (one 
 - Apply the same intrinsic Verification metadata to both signed write and
   readback; keep valid historical evidence readable and independent signer
   provenance pending.
+
+### T4-M08-RESTORED-PAIR
+
+- Revalidate every checked isolated restore target through the paired restore
+  return; refuse late changes to its catalogue, identity, epoch, committed
+  root or private key file metadata without reading key contents.
+- Keep partial targets and the original backup unchanged for inspection.

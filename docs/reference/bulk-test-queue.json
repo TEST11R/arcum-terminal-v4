@@ -5,6 +5,31 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M08-RESTORED-PAIR",
+      "work": "Qualify exact signed staged application restore, independent native reconnect and authenticated row readback after checking retained restore-pair observations",
+      "status": "pending",
+      "source_revision": "7cfcab1eb7b4a30dc7f22d77136af4a1ca128af7 (candidate base)",
+      "requires": "Original matching pinned native engine, stopped exclusive writers, externally held backup digest, independently trusted signed stage and exact isolated reconnect and scoped authenticated readback. No real keys exposed.",
+      "command": [
+        "python3",
+        "tests/native_recovery_catalogue_offline.py",
+        "--ssdb",
+        "PINNED_SSDB",
+        "--engine-sha256",
+        "INDEPENDENT_SHA256",
+        "--fixture-parent",
+        "FRESH_PRIVATE_PARENT"
+      ],
+      "local_scope": "Actual c2715349 offline native restore commands followed by disposable changed first-target catalogue; exact stable/partial retained output, synthetic root/key metadata drift, no listener or readback.",
+      "local_evidence": {
+        "baseline_native_false_pair_exit": 1,
+        "python_tests_passed": 80,
+        "pinned_native_offline_fixture_exit": 0,
+        "ssdb_sha256": "8a42010b752c8963d49d4a7069c51c1c374744d5c09618541c595cc357ce3d52",
+        "native_readback": "not executed"
+      }
+    },
+    {
       "id": "T4-M07-ADMIN-VERIFIED-METADATA",
       "work": "Qualify independently sourced Directory and signed Verification native protected RACK ingestion and exact authenticated browser readback, including refusal of invalid metadata and historical expired evidence visibility",
       "status": "pending",
