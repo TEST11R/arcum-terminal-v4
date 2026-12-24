@@ -396,3 +396,42 @@ Documentation and whitespace guards passed. Real authenticated browser,
 native cancellation/worker exit and independent closure, twenty-cycle
 Console and cross-host gates remain open. No listener, production or live
 state change.
+
+
+### T4-M08-PAIR-CONSISTENCY observed stopped source and export drift
+
+The actual pinned c2715349 offline fixture reproduced a false-success
+paired backup: after the first native export returned, a legitimate
+native commercial table creation changed the captured source catalogue.
+The baseline still published a successful backup digest over the
+obsolete source scope (exit 1 for the regression). The recovery
+supervisor now verifies both original exact app metadata scopes and
+opaque committed-root fingerprints before and after each native
+export/restore, and again before backup manifest publication. The
+transient root hash is not a decoded generation or authority. Completed
+export fingerprints must agree with the final set, and unexpected
+output files prevent the successful manifest. During restore, the
+complete externally digest-bound backup is rechecked after each
+native return, before proceeding to the second or returning the pair.
+Observed changes, replacement or aliasing of named private files are
+refused; partial isolated files remain for inspection. The format-1
+manifest, native engine authentication, original keys, recovery epoch,
+existing native catalogue verification and no-activation rules are
+unchanged. No atomic cross-App backup, arbitrary writer protection or
+loss-of-engine recovery is implied. All writers must still be stopped.
+
+Final Python suite: 79 passed (19 focused recovery cases), including
+opaque-root change without metadata change, stale epoch before
+destination creation, changed completed export, unexpected output,
+changed input during restore, and named-file replacement. Actual
+offline fixture passed on the verified exact pinned native SSDB binary
+SHA-256 `8a42010b752c8963d49d4a7069c51c1c374744d5c09618541c595cc357ce3d52`:
+stable true native export/restore pair, damaged restored catalogue
+refused; actual native table creation between exports stopped before the
+second export with no manifest; another newly provisioned disposable
+engine performed actual native table creation between restores and
+stopped before the second, retained first isolated restore and original
+backup digest. No native listener, reconnect, row/authorization readback,
+signed release, production data or deployment. Rust implementation was
+unchanged; the actual pinned prebuilt engine was exercised rather than
+claiming a new build. Documentation and whitespace guards passed.

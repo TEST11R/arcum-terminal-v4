@@ -878,3 +878,32 @@ queue limits, polling cadence, route/authentication, transfer bounds,
 native grant admission and independent closure requirements are unchanged.
 The synthetic tests prove local renderer behavior, not native
 cancellation or independent worker completion.
+
+
+### Paired offline recovery source and output consistency (M08)
+
+The pinned c2715349 engine exports and authenticates one native recovery
+point at a time; the Terminal pair is sequential, not transactional.
+A stopped supervisor and all other writers remain required. The original
+format-1 manifest still binds the exact release, tenant, source metadata and
+export SHA-256 digests. Before either export or restore, snapshot the
+already specified identities, epochs and catalogue hashes for both private
+app directories and compute an opaque hash of each committed root. Repeat
+that observation after every native command and before backup manifest
+publication. An observed source change, alias, or unstable named file
+refuses the pair; the prior native output remains isolated for inspection.
+
+Each export is fingerprinted at native return. Both final export hashes
+must agree with those observed individual values and no unexpected output
+file can be included in a successful manifest. Before the first restore
+and after each native return, recompute the complete expected backup set
+against the independent digest. Restore still checks the original exact
+table catalogue, profile, limits and next epoch. It proceeds to the second
+native operation only if both original source observations and the complete
+backup set remain stable. No format change, source key reading, native
+generation derivation, ciphertext parsing, placement or activation was
+introduced. The original committed-root fingerprint is transient and not
+a substitute for the engine's independently authenticated recovery point.
+Exclusive offline access is still necessary: comparing snapshots is not
+a cross-RACK lock, atomic global backup, or guarantee against an unrelated
+writer restoring a prior observed state.

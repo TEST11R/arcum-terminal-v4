@@ -72,7 +72,60 @@ def main():
             raise RuntimeError("original catalogue changed")
     if len(list((engine / "restores").iterdir())) != 3:
         raise RuntimeError("damaged partial pair not preserved")
-    print("PASS exact native restored table catalogues; bad first restore refused, original catalogue unchanged, partial isolated copy retained. No listener, reconnect, row readback or release qualification.")
+    # Reproduce a real changed source between the two sequential exports:
+    # both actual native backup commands may succeed, but the old scope
+    # no longer describes a coherent pair. No source key or row is inspected.
+    drift_destination = fixture / "drift-snapshot"
+    def changed_between_exports(binary, action, root, app, output):
+        actual(binary, action, root, app, output)
+        if app == "ship":
+            actual(binary, "table", root, "commercial", "create", "drift-probe", "!text", "text")
+    with patch.object(recovery, "run", side_effect=changed_between_exports) as invoke:
+        try:
+            recovery.backup(binary, engine, drift_destination, scope)
+        except ValueError as error:
+            if "source" not in str(error) or invoke.call_count != 1:
+                raise
+        else:
+            # The baseline returns a successful digest for a pair whose
+            # recorded commercial table catalogue is now stale.
+            raise RuntimeError("changed native source produced a successful backup receipt")
+    if not (drift_destination / "ship.bin").is_file() or (drift_destination / "manifest.json").exists():
+        raise RuntimeError("partial backup evidence missing or false manifest published")
+    if (drift_destination / "commercial.bin").exists():
+        raise RuntimeError("second source export should not have been invoked after drift")
+    # Independently provision a second disposable engine, so the restore-side
+    # drift never changes the successful original restore fixture.
+    engine2 = fixture / "db2"
+    actual(binary, "init", engine2)
+    scope2 = {"format": 1, "release": "offline-catalogue-fixture-2",
+              "tenant": "synthetic-only", "sources": {}}
+    for app, table in (("ship", "ship-memberships"), ("commercial", "commercial-v1")):
+        actual(binary, "enroll", engine2, app, "private", *POLICY)
+        actual(binary, "table", engine2, app, "create", table, "!text", "text")
+        source = engine2 / "apps" / app
+        scope2["sources"][app] = {"identity": recovery.storage_identity(source),
+                                   "epoch": recovery.epoch(source),
+                                   "tables": recovery.fingerprint(source / "tables")}
+    snapshot2 = fixture / "restore-drift"
+    digest2 = recovery.backup(binary, engine2, snapshot2, scope2)
+    def changed_between_restores(binary, action, root, app, source, label):
+        actual(binary, action, root, app, source, label)
+        if app == "ship":
+            actual(binary, "table", root, "commercial", "create", "drift-probe", "!text", "text")
+    with patch.object(recovery, "run", side_effect=changed_between_restores) as invoke:
+        try:
+            recovery.restore_check(binary, engine2, snapshot2, scope2, digest2)
+        except ValueError as error:
+            if "source" not in str(error) or invoke.call_count != 1:
+                raise
+        else:
+            raise RuntimeError("changed native source produced a successful restore pair")
+    if len(list((engine2 / "restores").iterdir())) != 1:
+        raise RuntimeError("first isolated native restore not preserved")
+    if recovery.fingerprint(snapshot2 / "manifest.json") != digest2:
+        raise RuntimeError("original backup changed")
+    print("PASS exact native restored table catalogues, bad first restore refusal, native source changes stop paired backup and restore before second operation, no false receipt. No listener, reconnect, row readback or release qualification.")
 
 
 if __name__ == "__main__":

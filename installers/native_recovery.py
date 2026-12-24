@@ -10,7 +10,7 @@ import stat
 import subprocess
 import uuid
 
-from bundle import bounded, verify_stage
+from bundle import verify_stage
 from install import locked_parent, sync_directory, validate_release, write_durable
 from native_bridge import canonical_uuid, private_read, trusted_parent
 from native_lab import (connection_socket, connections, release_binding, run,
@@ -28,6 +28,19 @@ def private_dir(path):
     return path
 
 
+def stat_stamp(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_nlink, info.st_uid,
+            info.st_gid, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def still_named(path, stream, info):
+    # Reject observed replacement or mutation during the read. This is
+    # additional offline evidence, not a lock against unrelated writers.
+    stamp = stat_stamp(info)
+    if stat_stamp(os.fstat(stream.fileno())) != stamp or stat_stamp(path.lstat()) != stamp:
+        raise ValueError("private recovery file changed during read")
+
+
 def fingerprint(path, *, metadata_only=False):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
@@ -36,10 +49,12 @@ def fingerprint(path, *, metadata_only=False):
                 or info.st_uid != os.geteuid() or info.st_mode & 0o077 or not info.st_size):
             raise ValueError("private nonempty backup file required")
         if metadata_only:
+            still_named(path, stream, info)
             return
         digest = hashlib.sha256()
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
+        still_named(path, stream, info)
         return digest.hexdigest()
 
 
@@ -64,6 +79,7 @@ def catalogue_bytes(path):
         raw = stream.read(CATALOGUE_LIMIT + 1)
         if len(raw) != info.st_size or len(raw) > CATALOGUE_LIMIT:
             raise ValueError("table catalogue changed or exceeds bound")
+        still_named(path, stream, info)
     return raw
 
 
@@ -90,11 +106,44 @@ def table_names(path, expected):
 
 def epoch(directory):
     path = directory / "epoch"
-    fingerprint(path, metadata_only=True)
-    raw = bounded(path, 8)
-    if len(raw) != 8 or not any(raw):
-        raise ValueError("invalid storage epoch")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or info.st_uid != os.geteuid() or info.st_mode & 0o077 or info.st_size != 8):
+            raise ValueError("invalid storage epoch")
+        raw = stream.read(9)
+        if len(raw) != 8 or not any(raw):
+            raise ValueError("invalid storage epoch")
+        still_named(path, stream, info)
     return int.from_bytes(raw, "little")
+
+
+def source_points(engine, scope):
+    """Observe exact scoped metadata and opaque committed roots of both apps.
+
+    The pinned native engine owns authentication, generations, ciphertext and
+    backup keys. A root fingerprint is only a stable offline observation; we
+    never parse its contents or treat it as a native generation or authority.
+    """
+    apps = private_dir(engine / "apps")
+    points = {}
+    for name in APPS:
+        directory = private_dir(apps / name)
+        expected = scope["sources"][name]
+        if storage_identity(directory) != expected["identity"]:
+            raise ValueError("source storage identity changed")
+        if epoch(directory) != expected["epoch"]:
+            raise ValueError("source storage epoch changed")
+        if fingerprint(directory / "tables") != expected["tables"]:
+            raise ValueError("source table catalogue changed")
+        points[name] = fingerprint(private_dir(directory / "flat") / "root")
+    return points
+
+
+def recheck_sources(engine, scope, expected):
+    if source_points(engine, scope) != expected:
+        raise ValueError("source committed root changed during paired recovery")
 
 
 def offline_scope(prefix, state):
@@ -129,11 +178,21 @@ def manifest(directory, scope):
 def backup(binary, engine, destination, scope):
     # Exclusive creation. Preserve any failed work for inspection. Only a
     # completed invocation returns the digest to retain outside this directory.
+    points = source_points(engine, scope)
     destination.mkdir(mode=0o700)
     with locked_parent(destination / "manifest.json", ".backup-lock"):
+        exports = {}
         for name in APPS:
-            run(binary, "backup", engine, name, destination / (name + ".bin"))
+            output = destination / (name + ".bin")
+            run(binary, "backup", engine, name, output)
+            exports[name] = fingerprint(output)
+            recheck_sources(engine, scope, points)
+        if {p.name for p in destination.iterdir()} != {"ship.bin", "commercial.bin"}:
+            raise ValueError("unexpected or incomplete native backup output")
         raw = manifest(destination, scope)
+        if json.loads(raw)["sha256"] != exports:
+            raise ValueError("completed native export changed during paired backup")
+        recheck_sources(engine, scope, points)
         write_durable(destination / "manifest.json", raw)
         sync_directory(destination)
         sync_directory(destination.parent)
@@ -147,9 +206,13 @@ def restore_check(binary, engine, directory, scope, expected):
             raise ValueError("unexpected or incomplete backup")
         # Require the operator's external digest and recompute the entire
         # record before invoking either restore. Never read paths from it.
-        if (fingerprint(directory / "manifest.json") != expected
-                or hashlib.sha256(manifest(directory, scope)).hexdigest() != expected):
-            raise ValueError("backup integrity or scope mismatch")
+        def verify_backup_set():
+            if ({p.name for p in directory.iterdir()} != {"manifest.json", "ship.bin", "commercial.bin"}
+                    or fingerprint(directory / "manifest.json") != expected
+                    or hashlib.sha256(manifest(directory, scope)).hexdigest() != expected):
+                raise ValueError("backup integrity or scope mismatch")
+        verify_backup_set()
+        points = source_points(engine, scope)
         # Validate both pinned source projections before any native mutation.
         # The manifest format stays unchanged; only existing table digests are used.
         expected_names = {
@@ -171,6 +234,8 @@ def restore_check(binary, engine, directory, scope, expected):
                 raise ValueError("restored storage identity or epoch mismatch")
             if catalogue_bytes(target / "names") != expected_names[name]:
                 raise ValueError("restored table catalogue mismatch")
+            recheck_sources(engine, scope, points)
+            verify_backup_set()
             restored.append(label)
         return restored
 

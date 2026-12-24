@@ -76,6 +76,7 @@ class NativeRecoveryTests(unittest.TestCase):
         self.refused(digest)
 
     def test_failed_second_export_leaves_no_receipt_and_cannot_overwrite(self):
+        self.catalogues()
         def fail_second(binary, action, engine, name, output):
             if name == "commercial":
                 raise subprocess.CalledProcessError(1, action)
@@ -108,6 +109,8 @@ class NativeRecoveryTests(unittest.TestCase):
         for app, table, number in (("ship", "ship-memberships", 1), ("commercial", "commercial-v1", 2)):
             directory = self.root / "apps" / app
             directory.mkdir(mode=0o700)
+            (directory / "flat").mkdir(mode=0o700)
+            self.write(directory / "flat" / "root", (app + "-opaque-root").encode())
             for name in ("flat.id", "profile", "limits"):
                 self.write(directory / name, (app + name).encode())
             self.write(directory / "epoch", (4).to_bytes(8, "little"))
@@ -180,3 +183,92 @@ class NativeRecoveryTests(unittest.TestCase):
         os.link(path, self.root / "catalogue-alias")
         with self.assertRaises(ValueError):
             recovery.table_names(path, hashlib.sha256(original).hexdigest())
+
+    def test_backup_refuses_source_root_change_and_preserves_first_export(self):
+        self.catalogues()
+        def export(binary, action, engine, name, output):
+            self.write(output, name.encode())
+            if name == "ship":
+                self.write(engine / "apps" / "commercial" / "flat" / "root", b"new-opaque-point")
+        with patch.object(recovery, "run", side_effect=export) as run:
+            with self.assertRaisesRegex(ValueError, "source committed root changed"):
+                recovery.backup(*self.params)
+            self.assertEqual(run.call_count, 1)
+        self.assertEqual((self.snapshot / "ship.bin").read_bytes(), b"ship")
+        self.assertFalse((self.snapshot / "manifest.json").exists())
+        self.assertFalse((self.snapshot / "commercial.bin").exists())
+
+    def test_backup_refuses_stale_scope_before_creating_destination(self):
+        self.catalogues()
+        self.write(self.root / "apps" / "commercial" / "epoch", (5).to_bytes(8, "little"))
+        with patch.object(recovery, "run") as run:
+            with self.assertRaisesRegex(ValueError, "source storage epoch changed"):
+                recovery.backup(*self.params)
+            run.assert_not_called()
+        self.assertFalse(self.snapshot.exists())
+
+    def test_backup_refuses_changed_completed_export(self):
+        self.catalogues()
+        def export(binary, action, engine, name, output):
+            self.write(output, name.encode())
+            if name == "commercial":
+                self.write(self.snapshot / "ship.bin", b"changed")
+        with patch.object(recovery, "run", side_effect=export) as run:
+            with self.assertRaisesRegex(ValueError, "completed native export changed"):
+                recovery.backup(*self.params)
+            self.assertEqual(run.call_count, 2)
+        self.assertFalse((self.snapshot / "manifest.json").exists())
+
+    def test_restore_stops_before_second_if_source_root_changes(self):
+        self.catalogues()
+        digest = self.prepare()
+        actual = self.restore_fixture()
+        def restore(binary, action, engine, name, source, label):
+            actual(binary, action, engine, name, source, label)
+            if name == "ship":
+                self.write(engine / "apps" / "commercial" / "flat" / "root", b"new-point")
+        with patch.object(recovery, "run", side_effect=restore) as run:
+            with self.assertRaisesRegex(ValueError, "source committed root changed"):
+                recovery.restore_check(*self.params, digest)
+            self.assertEqual(run.call_count, 1)
+        self.assertEqual(len(list((self.root / "restores").iterdir())), 1)
+
+    def test_restore_stops_before_second_if_backup_changes(self):
+        self.catalogues()
+        digest = self.prepare()
+        actual = self.restore_fixture()
+        def restore(binary, action, engine, name, source, label):
+            actual(binary, action, engine, name, source, label)
+            if name == "ship":
+                self.write(self.snapshot / "commercial.bin", b"changed")
+        with patch.object(recovery, "run", side_effect=restore) as run:
+            with self.assertRaisesRegex(ValueError, "backup integrity or scope mismatch"):
+                recovery.restore_check(*self.params, digest)
+            self.assertEqual(run.call_count, 1)
+        self.assertEqual(len(list((self.root / "restores").iterdir())), 1)
+
+    def test_stable_read_rejects_replaced_named_file(self):
+        path = self.root / "opaque"
+        replacement = self.root / "replacement"
+        self.write(path, b"first")
+        self.write(replacement, b"other")
+        with path.open("rb") as opened:
+            info = os.fstat(opened.fileno())
+            replacement.replace(path)
+            self.assertEqual(opened.read(), b"first")
+            with self.assertRaisesRegex(ValueError, "changed during read"):
+                recovery.still_named(path, opened, info)
+        self.assertEqual(path.read_bytes(), b"other")
+
+    def test_backup_rejects_unexpected_output_before_manifest(self):
+        self.catalogues()
+        def export(binary, action, engine, name, output):
+            self.write(output, name.encode())
+            if name == "commercial":
+                self.write(self.snapshot / "unexpected", b"partial")
+        with patch.object(recovery, "run", side_effect=export) as run:
+            with self.assertRaisesRegex(ValueError, "unexpected or incomplete native backup output"):
+                recovery.backup(*self.params)
+            self.assertEqual(run.call_count, 2)
+        self.assertFalse((self.snapshot / "manifest.json").exists())
+        self.assertTrue((self.snapshot / "unexpected").is_file())

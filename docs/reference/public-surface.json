@@ -17,6 +17,7 @@
     "backup_result": "manifest_sha256",
     "restore_result": "isolated_restores",
     "restore_parent": "STATE/db/restores",
+    "paired_source_consistency": "Before export/restore and after each native return, verify both original exact metadata scopes and transient opaque committed-root fingerprints; verify final export hashes/output set and recheck complete externally digest-bound backup after each restore. Observed drift refuses pair, preserves partial output. No manifest format change, keys, atomic cross-app claim or activation.",
     "table_catalogue_check": "Both private source catalogue digests verified before either restore, 256 KiB maximum, exact restored names and native table IDs before success receipt; no format change or reconnect",
     "activates": false
   },

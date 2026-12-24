@@ -192,12 +192,30 @@ The manifest binds their digests to the release, tenant, storage identities,
 epochs, profiles, limits and table metadata. The backup contains no account
 session file, engine keys or connection files. Protect all three files.
 
+Before starting either export and after each native return, the supervisor
+checks both original apps' exact storage identity, epoch, catalogue digest
+and opaque committed-root fingerprint. It also confirms that each completed
+native export still has the same digest, and that the output set contains
+only the two expected export files before publishing the manifest. A detected
+change stops the pair without publishing a successful manifest and preserves
+partial files for inspection. The root fingerprints are transient offline
+observations, not native generation proofs or new persisted manifest fields.
+The original exclusive offline requirement remains mandatory; these checks
+do not give the two sequential native exports an atomic cross-app guarantee,
+or protect against an unrelated writer deliberately restoring observed bytes.
+
+
 Restore-check validates both exports before starting the first restore.
 It also verifies both original table catalogue digests and checks that each
 restored `names` catalogue exactly matches the original ordered names and native
 table IDs. Catalogue files must be private, single-linked and at most 256 KiB.
-A mismatch stops the pair without a success receipt; partial isolated copies
-stay available for inspection. The format-1 backup manifest is unchanged.
+After each native restore return, both original source points and the
+complete backup set must still agree with the initial capture and the
+external manifest digest. A mismatch stops the pair without a success
+receipt; partial isolated copies stay available for inspection. Recovery
+reads refuse observed replacement, aliasing or modification of named
+private files during fingerprinting. The format-1 manifest and native
+engine authentication are unchanged.
 On success it prints two labels for private directories beneath
 STATE/db/restores. The original app connections and routes stay in place.
 The drill does not reconnect these copies, migrate schemas, start services

@@ -5,6 +5,16 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M08-PAIR-CONSISTENCY",
+      "work": "Qualify same original engine, independently signed stage and full authenticated restore readback while preserving the paired offline source consistency checks",
+      "status": "pending",
+      "source_revision": "5c3dd9725e8f2f98a9d5f3c81e7a9b4c0a715618 (candidate base)",
+      "requires": "Original private pinned engine and matching generation, stopped exclusive state, independently trusted signed stage and manifest digest, isolated full native application readback. No keys in recovery records; no activation.",
+      "command": ["python3", "tests/native_recovery_catalogue_offline.py", "--ssdb", "PINNED_SSDB", "--engine-sha256", "INDEPENDENT_SHA256", "--fixture-parent", "FRESH_PRIVATE_PARENT"],
+      "local_scope": "Actual c2715349 offline source drift between native export/restore commands, exact restored catalogue and partial refusal; opaque root drift and completed-file changes simulated only in additional synthetic tests.",
+      "local_evidence": {"baseline_native_false_receipt_exit":1,"python_tests_passed":79,"pinned_native_offline_fixture_exit":0,"ssdb_sha256":"8a42010b752c8963d49d4a7069c51c1c374744d5c09618541c595cc357ce3d52","native_readback":"not executed"}
+    },
+    {
       "id": "T4-M07-INVENTORY-DISPLAY-LIFETIME",
       "work": "Qualify actual authenticated browser Inventory grant expiry with current sibling scopes and native File Manager/Console delayed response and teardown",
       "status": "pending",

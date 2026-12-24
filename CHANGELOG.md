@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Refuse paired offline recovery receipts when original source metadata or opaque committed roots drift between native operations, completed exports change or unexpected files appear. Preserve partial isolated evidence; no format change or activation.
+
 - Bound the visible Inventory and derived File Manager/Console lifetimes to the exact selected bootstrap grant expiry; refuse delayed responses and detached actions without automatic scope switching or replay.
 
 - Preserve the existing local Console admission permit throughout an abandoned native open, and reject Inventory visibility expiry after the blocking projection returns. Neither change adds authority or releases native claims.
