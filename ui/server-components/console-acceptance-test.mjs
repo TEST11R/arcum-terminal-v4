@@ -10,3 +10,99 @@ assert.deepEqual(assessRun(rows),{browser_target_met:true,qualified:false,indepe
 assert.equal(assessRun(rows.slice(0,19)).browser_target_met,false);
 assert.equal(assessRun([...rows.slice(0,19),rows[0]]).browser_target_met,false);
 console.log('Repeated Console acceptance evaluator passed: incomplete/slow/denied/duplicate/unobserved cases refused; no independent closure claim.');
+import {createCycleEchoMatcher} from './console-acceptance.mjs';
+const session='11111111-1111-4111-8111-111111111111';
+const split=createCycleEchoMatcher(1,session);
+assert.equal(await split.observe(async()=>({session,bytes:Array.from(Buffer.from('arcum-pty')),closed:false})),false);
+assert.equal(await split.observe(async()=>({session,bytes:Array.from(Buffer.from('-cycle-01')),closed:false})),true,'valid ordered native chunks rendered as one marker must satisfy acceptance');
+split.dispose();
+import {watchCycleEcho} from './console-acceptance.mjs';
+import {EventEmitter} from 'node:events';
+const wire=(value,scope=session)=>({session:scope,bytes:Array.from(Buffer.from(value)),closed:false});
+const marker='arcum-pty-cycle-01';
+// Exact every intra-marker split, also across one-byte chunks and unrelated
+// bounded prefix bytes, never retaining more than marker length minus one.
+for(let i=1;i<marker.length;i++){
+ const m=createCycleEchoMatcher(1,session);
+ assert.equal(await m.observe(async()=>wire('unrelated\n'+marker.slice(0,i))),false);
+ assert.ok(m.carryBytes()<=marker.length-1);
+ assert.equal(await m.observe(async()=>wire(marker.slice(i)+'\n')),true);
+ assert.equal(m.carryBytes(),0);m.dispose();
+}
+const singles=createCycleEchoMatcher(1,session);
+for(let i=0;i<marker.length;i++){
+ assert.equal(await singles.observe(async()=>wire(marker[i])),i===marker.length-1);
+ assert.ok(singles.carryBytes()<=marker.length-1);
+}
+singles.dispose();
+const large=createCycleEchoMatcher(1,session);
+assert.equal(await large.observe(async()=>wire('x'.repeat(32768))),false);
+assert.equal(large.carryBytes(),marker.length-1);large.dispose();
+const different='22222222-2222-4222-8222-222222222222';
+const cross=createCycleEchoMatcher(1,session);
+assert.equal(await cross.observe(async()=>wire('arcum-pty')),false);
+assert.equal(await cross.observe(async()=>wire('-cycle-01',different)),false);
+assert.equal(await cross.observe(async()=>wire('-cycle-01')),false);
+cross.dispose();
+const next=createCycleEchoMatcher(2,different);
+assert.equal(await next.observe(async()=>wire(marker,different)),false);
+assert.equal(await next.observe(async()=>wire('-cycle-02',different)),false);
+next.dispose();
+const stale=createCycleEchoMatcher(3,session);
+let releaseStale;
+const staleBody=stale.observe(()=>new Promise(resolve=>{releaseStale=resolve;}));
+await Promise.resolve();stale.dispose();releaseStale(wire('arcum-pty-cycle-03'));
+assert.equal(await staleBody,false);
+assert.equal(stale.carryBytes(),0);
+for(const bytes of [Array(32769).fill(1),[256],[-1],[1.5],null]){
+ const bad=createCycleEchoMatcher(1,session);
+ await assert.rejects(bad.observe(async()=>({session,closed:false,bytes})),/invalid fixture exchange/);
+ assert.equal(bad.carryBytes(),0);
+}
+const wrongClosed=createCycleEchoMatcher(1,session);
+await assert.rejects(wrongClosed.observe(async()=>({session,closed:true,bytes:wire(marker).bytes})),/invalid fixture exchange/);
+
+// Exercise the actual watcher used by native-bridge-browser-test, without
+// Chromium or sockets. The second body is already available while the
+// first awaits decode; the response event order is what matters.
+const page=new EventEmitter(), url='https://fixture.invalid/v4/ship/console/exchange';
+const response=(scope,body,code=200,address=url)=>({url:()=>address,status:()=>code,
+ request:()=>({method:()=> 'POST',postData:()=>JSON.stringify({session:scope,input:null})}),
+ json:()=>body});
+const watch=watchCycleEcho(page,url,1,session,1000);
+let firstResolve;
+const first=new Promise(resolve=>{firstResolve=resolve;});
+page.emit('response',response(session,first));
+page.emit('response',response(session,Promise.resolve(wire('-cycle-01'))));
+page.emit('response',response(different,Promise.resolve(wire(marker,different)),403));
+page.emit('response',response(session,Promise.resolve(wire(marker)),200,url+'/not-exchange'));
+await Promise.resolve();
+firstResolve(wire('arcum-pty'));
+await watch.promise;
+assert.equal(page.listenerCount('response'),0);
+watch.dispose();
+const disposed=watchCycleEcho(page,url,2,different,1000);
+disposed.dispose();
+await assert.rejects(disposed.promise,/disposed/);
+assert.equal(page.listenerCount('response'),0);
+const fallback=watchCycleEcho(page,url,1,session,1000);
+page.emit('response',{...response(session,Promise.resolve(wire(marker))),
+ request:()=>({method:()=> 'POST',postData:()=>undefined,fetchPostData:async()=>JSON.stringify({session,input:null})})});
+await fallback.promise;
+assert.equal(page.listenerCount('response'),0);
+const timed=watchCycleEcho(page,url,1,session,1);
+await assert.rejects(timed.promise,/timed out/);
+assert.equal(page.listenerCount('response'),0);
+const capped=createCycleEchoMatcher(1,session);
+let releaseFirst;
+const cappedReads=[capped.observe(()=>new Promise(resolve=>{releaseFirst=resolve;}))];
+await Promise.resolve();
+for(let i=1;i<128;i++)cappedReads.push(capped.observe(async()=>wire('x')));
+await assert.rejects(capped.observe(async()=>wire(marker)),/observation limit/);
+releaseFirst(wire(marker));
+assert.ok((await Promise.all(cappedReads)).every(v=>v===false));
+assert.equal(capped.carryBytes(),0);
+assert.throws(()=>createCycleEchoMatcher(0,session));
+assert.throws(()=>createCycleEchoMatcher(21,session));
+assert.throws(()=>createCycleEchoMatcher(1,'00000000-0000-0000-0000-000000000000'));
+console.log('Repeated native echo watcher: every split, bounded carry, event-order decode, exact session/cycle isolation, disposal and malformed output passed. No browser or native operation executed.');

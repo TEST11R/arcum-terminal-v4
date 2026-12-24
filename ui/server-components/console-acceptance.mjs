@@ -16,3 +16,80 @@ export function assessRun(rows) {
   const browserTargetMet=rows.length===TARGET_CYCLES&&rows.every((r,i)=>r.cycle===i+1&&assessCycle(r));
   return {browser_target_met:browserTargetMet,qualified:false,independent_closure:'UNQUALIFIED'};
 }
+
+// Lab-only ordered native response observer. The real Console transport
+// remains unchanged. A marker can span multiple successful exchange bodies,
+// but never an unrelated session or a different cycle.
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_PENDING_OBSERVATIONS=128;
+const MAX_EXCHANGE_BYTES=32768;
+
+export function createCycleEchoMatcher(cycle,session) {
+  if(!Number.isSafeInteger(cycle)||cycle<1||cycle>TARGET_CYCLES||typeof session!=='string'||!UUID.test(session)||session==='00000000-0000-0000-0000-000000000000')
+    throw Error('invalid fixture echo scope');
+  const marker='arcum-pty-cycle-'+String(cycle).padStart(2,'0');
+  const expected=Buffer.from(marker);
+  let carry=Buffer.alloc(0), active=true, found=false, pending=0, tail=Promise.resolve();
+  const dispose=()=>{active=false;carry=Buffer.alloc(0);found=false;};
+  function observe(read) {
+    if(!active)return Promise.resolve(false);
+    if(pending>=MAX_PENDING_OBSERVATIONS){dispose();return Promise.reject(Error('fixture response observation limit exceeded'));}
+    pending++;
+    // Serialize by the response event observation order, *not* by async
+    // body decode completion. This is only observer bookkeeping.
+    const next=tail.then(async()=>{
+      if(!active)return false;
+      const r=await read();
+      if(!active)return false;
+      if(!r||typeof r.session!=='string'||!UUID.test(r.session))throw Error('invalid fixture response scope');
+      if(r.session!==session){carry=Buffer.alloc(0);found=false;return false;}
+      if(r.closed!==false||!Array.isArray(r.bytes)||r.bytes.length>MAX_EXCHANGE_BYTES||
+        r.bytes.some(b=>!Number.isInteger(b)||b<0||b>255))throw Error('invalid fixture exchange response');
+      const chunk=Buffer.from(r.bytes);
+      const combined=Buffer.concat([carry,chunk]);
+      found=found||combined.includes(expected);
+      // Copy only the bounded suffix: a retained view into a large Buffer
+      // would otherwise pin a whole response allocation.
+      carry=found?Buffer.alloc(0):Buffer.from(combined.subarray(Math.max(0,combined.length-(expected.length-1))));
+      return found;
+    }).catch(error=>{dispose();throw error;}).finally(()=>{pending--;});
+    tail=next.catch(()=>{});
+    return next;
+  }
+  return {marker,observe,dispose,carryBytes:()=>carry.length};
+}
+
+/**
+ * Watch only successful native HTTP exchange responses for the specific
+ * cycle's opened session. A response body may not decode in event order,
+ * so each reader must be queued synchronously as its event is observed.
+ * No request body/session value is printed or retained beyond the cycle.
+ */
+export function watchCycleEcho(page,exchangeUrl,cycle,session,timeoutMs=30000) {
+  const matcher=createCycleEchoMatcher(cycle,session);
+  let settled=false,timer,resolve,reject;
+  const promise=new Promise((ok,fail)=>{resolve=ok;reject=fail;});
+  // A typing/click failure may dispose the watch before awaiting it. Keep
+  // the original rejecting promise observable without an unhandled rejection.
+  promise.catch(()=>{});
+  function finish(error) {
+    if(settled)return;
+    settled=true;clearTimeout(timer);page.off('response',onResponse);matcher.dispose();
+    if(error)reject(error);else resolve();
+  }
+  function onResponse(response) {
+    if(settled||response.url()!==exchangeUrl||response.status()!==200)return;
+    matcher.observe(async()=>{
+      const request=response.request();
+      if(request.method()!=='POST')throw Error('fixture exchange method mismatch');
+      const raw=request.postData?.()??await request.fetchPostData();
+      if(typeof raw!=='string')throw Error('fixture exchange request body unavailable');
+      const body=JSON.parse(raw);
+      const data=await response.json();
+      return {session:body?.session,bytes:data?.bytes,closed:data?.closed};
+    }).then(found=>{if(found)finish();},()=>finish(Error('fixture exchange observation rejected')));
+  }
+  page.on('response',onResponse);
+  timer=setTimeout(()=>finish(Error('fixture echo observation timed out')),timeoutMs);
+  return {marker:matcher.marker,promise,dispose:()=>finish(Error('fixture echo observation disposed'))};
+}

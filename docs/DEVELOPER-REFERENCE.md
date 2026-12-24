@@ -796,7 +796,16 @@ Capture stdout outside the temporary fixture. The extra ignored case
 `native_terminal_browser_repeated` keeps the **same** synthetic Ship RACK,
 member, resource, browser and admitted route; each cycle explicitly opens,
 sends a unique fixed /bin/cat echo marker, waits for the native exchange and
-rendered output, then requests close. Monotonic browser open-to-greeting,
+rendered output, then requests close. The native reply observer binds the
+exact opened session and cycle and matches the marker across consecutive
+successful POST exchange bodies in their response-event observation order.
+Asynchronous body decoding cannot reorder those chunks. It copies only the
+last marker-length-minus-one bytes, rejects malformed/closed/oversized
+responses, bounds pending observations, and disposes the observer at each
+cycle boundary. Unrelated session data cannot complete the marker. The
+complete marker must still be visible in the actual xterm rows; these
+fixture checks do not alter native output chunking or production transport.
+ Monotonic browser open-to-greeting,
 input-to-visible-echo and HTTP-close times are emitted in milliseconds, with
 console response statuses and transport failures. The acceptance evaluator
 requires 20 consecutive cycles, echo below 1000 ms, one HTTP 200 open and

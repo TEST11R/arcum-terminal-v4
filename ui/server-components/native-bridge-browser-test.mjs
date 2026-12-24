@@ -11,7 +11,7 @@ import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {createHash, X509Certificate} from 'node:crypto';
 import {once} from 'node:events';
-import {assessCycle,assessRun,TARGET_CYCLES} from './console-acceptance.mjs';
+import {assessCycle,assessRun,TARGET_CYCLES,watchCycleEcho} from './console-acceptance.mjs';
 
 const [backendRaw, originRaw, dir, packages, chromiumPath, mode='files'] = process.argv.slice(2);
 assert.ok(['files','console','console-repeated'].includes(mode));
@@ -132,25 +132,26 @@ try {
           const openStart=performance.now();
           const opened=page.waitForResponse(r=>r.url()===origin.origin+prefix+'open',{timeout:30000});
           await page.click('#native-console button');
-          assert.equal((await opened).status(),200);
+          const openedResponse=await opened;
+          assert.equal(openedResponse.status(),200);
+          const session=(await openedResponse.json()).session;
           const rendered=text=>document.querySelector('#native-console .xterm-rows')?.textContent.includes(text);
           await page.waitForFunction(rendered,{timeout:30000},'Arcum fixture ready');
           row.open_ms=performance.now()-openStart;
-          const marker='arcum-pty-cycle-'+String(cycle).padStart(2,'0');
           await page.focus('#native-console textarea');
           const echoStart=performance.now();
           // Synthetic /bin/cat PTY echo, not an arbitrary command or shell.
-          const echoed=page.waitForResponse(async r=>{
-            if(r.url()!==origin.origin+prefix+'exchange'||r.status()!==200)return false;
-            const body=await r.json().catch(()=>null);
-            return Array.isArray(body?.bytes)&&Buffer.from(body.bytes).includes(marker);
-          },{timeout:30000});
-          await page.keyboard.sendCharacter(marker);
-          await page.keyboard.press('Enter');
-          await echoed;
-          await page.waitForFunction(rendered,{timeout:30000},marker);
-          row.echo_ms=performance.now()-echoStart;
-          row.visible_echo=true;
+          // Match bounded ordered native chunks from this opened session,
+          // and still require the complete marker in the actual xterm DOM.
+          const echo=watchCycleEcho(page,origin.origin+prefix+'exchange',cycle,session);
+          try {
+            await page.keyboard.sendCharacter(echo.marker);
+            await page.keyboard.press('Enter');
+            await echo.promise;
+            await page.waitForFunction(rendered,{timeout:30000},echo.marker);
+            row.echo_ms=performance.now()-echoStart;
+            row.visible_echo=true;
+          } finally {echo.dispose();}
           const closeStart=performance.now();
           const closed=page.waitForResponse(r=>r.url()===origin.origin+prefix+'close',{timeout:15000});
           await page.click('#native-console .arcum-pty-toolbar button');

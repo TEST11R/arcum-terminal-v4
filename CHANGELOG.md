@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Corrected the opt-in repeated Console qualification observer to recognize fixed echo markers split over ordered current-session native replies without weakening the separate visible-output, timing and closure gates.
+
 - Prevent the updater from staging or restoring a retained .arcum-prev artifact as an ordinary target, preserving the original recovery bytes and whole-tree backup behavior.
 
 - Refuse paired offline recovery receipts when original source metadata or opaque committed roots drift between native operations, completed exports change or unexpected files appear. Preserve partial isolated evidence; no format change or activation.

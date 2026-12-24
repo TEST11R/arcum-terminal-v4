@@ -468,3 +468,33 @@ Documentation and whitespace guards passed. No actual native signed
 installation, authorized operator stage/rollback entrypoint, durable
 audit, native browser, remote or production qualification was performed
 in this batch.
+
+
+### T4-CONSOLE-HTTP-01 ordered repeated-fixture echo observation
+
+The original repeated Chromium acceptance fixture required its fixed
+`arcum-pty-cycle-NN` marker to occur inside one successful native
+exchange body. The baseline pure test failed (exit 1) on the valid
+ordered chunks `arcum-pty` followed by `-cycle-01`; a complete
+rendered echo could therefore be falsely rejected by the harness.
+The fixture now observes exact current-cycle/session successful POST
+exchange responses in their response-event order (serialized
+asynchronous body reads). It copies at most marker-length-minus-one
+bytes of carry, bounds pending observations to 128 and each response
+to the existing 32768-byte limit, rejects malformed/closed data,
+resets on unrelated sessions and disposes at the cycle boundary.
+No request body or session value is printed. The actual xterm marker
+must still render, and all existing timing, HTTP status, storage,
+local worker-exit and independent closure checks remain. No production
+transport, polling, native authority, slot or output limit change.
+
+All eight existing Node suites passed. The actual watcher is tested
+with every intra-marker split, one-byte chunks, a full bounded
+nonmatching frame, out-of-order body readiness observed in correct
+event order, exact session/cycle separation, disposal of pending
+bodies, timeout, bounded observations, post-data fallback and
+malformed/closed response refusal. Browser script syntax and
+documentation/whitespace guards passed. No actual Chromium, listener,
+native echo timing, 20-cycle qualification or independent worker
+closure run. Fixed /bin/cat echo remains synthetic, not shell
+command execution evidence. Rust and production assets are unchanged.
