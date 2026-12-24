@@ -143,11 +143,21 @@ fn native_terminal_browser_flow() {
     disposable_file_flow(Flow::Console(ConsoleFixture::Browser));
 }
 
+#[test]
+#[ignore = "opt-in repeated native Chromium Console acceptance; independent closure remains gated"]
+fn native_terminal_browser_repeated() {
+    disposable_file_flow(Flow::Console(ConsoleFixture::BrowserRepeated));
+}
+
+#[path = "native_file_fast_browser_flow/console_acceptance.rs"]
+mod console_acceptance;
+
 #[derive(Clone, Copy, PartialEq)]
 enum ConsoleFixture {
     Disconnect,
     Http,
     Browser,
+    BrowserRepeated,
 }
 
 #[test]
@@ -581,6 +591,8 @@ fn disposable_file_flow(flow: Flow) {
                 fixture,
                 visibility_grant.id,
                 grant.id,
+                &db,
+                &bin,
             );
         } else {
             let jobs = || runtime.lease_store().own_jobs(&ctx).unwrap().0.len();
@@ -1380,6 +1392,19 @@ fn run_browser(
     token: &str,
     mode: &str,
 ) {
+    assert!(
+        run_browser_status(script, addr, origin, path, token, mode).success(),
+        "native browser fixture failed"
+    );
+}
+fn run_browser_status(
+    script: &std::ffi::OsStr,
+    addr: std::net::SocketAddr,
+    origin: &str,
+    path: &Path,
+    token: &str,
+    mode: &str,
+) -> std::process::ExitStatus {
     use std::io::Write;
     let mut browser = Command::new(std::env::var_os("ARCUM_FILE_BROWSER_NODE").unwrap())
         .arg(script)
@@ -1405,12 +1430,12 @@ fn run_browser(
         }
         if Instant::now() >= deadline {
             let _ = browser.kill();
-            let _ = browser.wait();
-            panic!("native browser fixture timed out");
+            eprintln!("native browser fixture timed out");
+            break browser.wait().unwrap();
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    assert!(result.success(), "native browser fixture exited {result}");
+    result
 }
 
 // Block after real workspace authorization and before a channel can admit
@@ -2237,6 +2262,7 @@ struct TerminalHttpProvider {
     grant: Uuid,
     directory: PathBuf,
     finished: std::sync::Mutex<Option<std::sync::mpsc::Sender<bool>>>,
+    repeated: Option<console_acceptance::Observer>,
 }
 impl arcum_control::native_terminal_unix::TerminalAuthorityProvider for TerminalHttpProvider {
     fn fresh_terminal(
@@ -2253,12 +2279,16 @@ impl arcum_control::native_terminal_unix::TerminalAuthorityProvider for Terminal
         if uid == 0 {
             return Err(DeliveryError::Transport);
         }
-        let finished = self
-            .finished
-            .lock()
-            .map_err(|_| DeliveryError::Transport)?
-            .take()
-            .ok_or(DeliveryError::Transport)?;
+        let finished = {
+            let mut sender = self.finished.lock().map_err(|_| DeliveryError::Transport)?;
+            if self.repeated.is_some() {
+                sender.as_ref().cloned().ok_or(DeliveryError::Transport)?
+            } else {
+                sender.take().ok_or(DeliveryError::Transport)?
+            }
+        };
+        let observation_slot = self.repeated.as_ref().map(|o| o.reserve()).transpose()?;
+        let repeated = self.repeated.clone();
         let n = epoch();
         let observation = HostObservation {
             id: Uuid::new_v4(),
@@ -2328,9 +2358,22 @@ impl arcum_control::native_terminal_unix::TerminalAuthorityProvider for Terminal
         )?;
         wait_fixture_ready(worker, &owner.path.join("ready"))?;
         // Observe actual process exit. This is local teardown evidence only.
-        std::thread::spawn(move || {
+        let repeated_supervisor = repeated.clone();
+        let stop_for_cleanup = stop.clone();
+        let supervised = std::thread::spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(105);
+            let mut cleanup_deadline = None;
             let result = loop {
+                // Repeated refusal can happen before the worker accepts its
+                // connection. Bound teardown of that fixture child, and never
+                // count a forced cleanup as a successful worker exit.
+                if repeated_supervisor.is_some() && stop_for_cleanup.exists() {
+                    let end = cleanup_deadline
+                        .get_or_insert_with(|| Instant::now() + Duration::from_secs(20));
+                    if Instant::now() >= *end {
+                        break false;
+                    }
+                }
                 match owner.child.as_mut().unwrap().try_wait() {
                     Ok(Some(status)) => break status.success(),
                     Ok(None) if Instant::now() < deadline => {
@@ -2342,8 +2385,15 @@ impl arcum_control::native_terminal_unix::TerminalAuthorityProvider for Terminal
             let healthy = matches!(authority.attestor.as_mut().unwrap().try_wait(), Ok(None));
             drop(authority);
             drop(owner);
-            let _ = finished.send(result && healthy);
+            let healthy_exit = result && healthy;
+            if let (Some(observer), Some(slot)) = (repeated_supervisor, observation_slot) {
+                observer.record(slot, healthy_exit);
+            }
+            let _ = finished.send(healthy_exit);
         });
+        if let Some(observer) = repeated {
+            observer.track(supervised);
+        }
         Ok(AuthorityMaterial {
             worker_pid: pid,
             observation,
@@ -2366,6 +2416,8 @@ fn exercise_terminal_http(
     fixture: HttpFixture,
     visibility: Uuid,
     grant: Uuid,
+    db: &Path,
+    engine: &Path,
 ) {
     use arcum_control::{
         native_files::unix_runtime::RoutePin,
@@ -2395,12 +2447,19 @@ fn exercise_terminal_http(
     let worker_key = fixture.device.verifying_key().to_bytes();
     let fixture = Arc::new(fixture);
     let (finished, done) = mpsc::channel();
+    let browser_mode = matches!(
+        mode,
+        ConsoleFixture::Browser | ConsoleFixture::BrowserRepeated
+    );
+    let repeated = (mode == ConsoleFixture::BrowserRepeated)
+        .then(|| console_acceptance::Observer::new(path, db, engine));
     let provider = Arc::new(TerminalHttpProvider {
-        browser: mode == ConsoleFixture::Browser,
+        browser: browser_mode,
         fixture: fixture.clone(),
         grant,
         directory,
         finished: Mutex::new(Some(finished)),
+        repeated: repeated.clone(),
     });
     let terminal = Arc::new(
         ScopedUnixTerminalRuntime::new([TerminalRoute { pin, worker_key }], provider).unwrap(),
@@ -2450,8 +2509,7 @@ fn exercise_terminal_http(
     );
     let sock = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = sock.local_addr().unwrap();
-    let https = (mode == ConsoleFixture::Browser)
-        .then(|| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+    let https = browser_mode.then(|| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
     let origin = https
         .as_ref()
         .map(|s| format!("https://{}", s.local_addr().unwrap()))
@@ -2478,6 +2536,34 @@ fn exercise_terminal_http(
     if let Some(slot) = https {
         drop(slot);
         let runner = std::env::var_os("ARCUM_FILE_BROWSER_RUNNER").unwrap();
+        if let Some(observer) = repeated {
+            let result =
+                run_browser_status(&runner, addr, &origin, path, &token, "console-repeated");
+            server.abort();
+            let _ = rt.block_on(server);
+            observer.wait_workers();
+            // The existing observer deliberately never supplies independent
+            // closure. Report native claims rather than fake slot release.
+            let routes =
+                arcum_store::route_registry::RouteRegistry::validate(vec![fixture.route]).unwrap();
+            let registry =
+                ShipRuntimeRegistry::open(&routes, fixture.route.scope, &fixture.connection)
+                    .unwrap();
+            let ctx = registry.select_member(fixture.user).unwrap();
+            let jobs = registry.lease_store().own_jobs(&ctx).unwrap().0;
+            let unresolved = jobs
+                .iter()
+                .filter(|job| {
+                    job.resource == fixture.resource.id
+                        && job.capability
+                            == arcum_domain::execution_authority::Capability::TerminalOpen
+                        && job.phase == arcum_store::ship_authority::leases::Phase::DispatchClaimed
+                        && job.ended_at.is_none()
+                })
+                .count();
+            observer.finish(jobs.len(), unresolved, result.success());
+            panic!("Repeated Console qualification remains pending: no qualified independent closure observer");
+        }
         run_browser(&runner, addr, &origin, path, &token, "console");
         check_shutdown();
         server.abort();

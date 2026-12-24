@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added an opt-in repeated synthetic Chromium Console acceptance fixture with per-cycle native HTTP/echo timing, supervised worker exit and bounded disposable database metrics. Independent closure and slot recovery remain explicitly gated.
+
 - Bridge clears the Ship header on bootstrap failure. A failed operation history refresh clears both history views and shows an unavailable Server count until a successful read. An empty history shows zero active jobs.
 
 - Added authenticated restart and revocation checks plus optional restored row verification in a separate disposable SSDB engine.

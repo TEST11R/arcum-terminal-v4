@@ -11,9 +11,10 @@ import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {createHash, X509Certificate} from 'node:crypto';
 import {once} from 'node:events';
+import {assessCycle,assessRun,TARGET_CYCLES} from './console-acceptance.mjs';
 
 const [backendRaw, originRaw, dir, packages, chromiumPath, mode='files'] = process.argv.slice(2);
-assert.ok(['files','console'].includes(mode));
+assert.ok(['files','console','console-repeated'].includes(mode));
 const backend = new URL('http://' + backendRaw);
 const origin = new URL(originRaw);
 assert.equal(backend.hostname, '127.0.0.1');
@@ -112,7 +113,78 @@ try {
   await page.click('#pages button[data-page="servers"]');
   await page.waitForSelector('#resources .resource',{timeout:30000});
   await page.click('#resources .resource');
-  if (mode === 'console') {
+  if (mode === 'console-repeated') {
+    const tab='#server-tabs:not([hidden]) button[data-tab="terminal"]';
+    const prefix='/v4/ship/console/';
+    const rows=[];
+    const started=performance.now();
+    // The whole original provider fixture, database, session and resource
+    // stay fixed. No fresh engine and no forced native slot release.
+    try {
+      for(let cycle=1;cycle<=TARGET_CYCLES;cycle++) {
+        assert.ok(performance.now()-started<230000,'repeated cycle time budget exceeded');
+        const row={cycle,visible_echo:false,local_worker_exit:false,storage_within_budget:false};
+        const replyStart=replies.length, failureStart=transportFailures.length;
+        try {
+          await page.waitForSelector(tab,{visible:true,timeout:10000});
+          await page.click(tab);
+          await page.waitForSelector('#native-console:not([hidden]) button',{visible:true,timeout:10000});
+          const openStart=performance.now();
+          const opened=page.waitForResponse(r=>r.url()===origin.origin+prefix+'open',{timeout:30000});
+          await page.click('#native-console button');
+          assert.equal((await opened).status(),200);
+          const rendered=text=>document.querySelector('#native-console .xterm-rows')?.textContent.includes(text);
+          await page.waitForFunction(rendered,{timeout:30000},'Arcum fixture ready');
+          row.open_ms=performance.now()-openStart;
+          const marker='arcum-pty-cycle-'+String(cycle).padStart(2,'0');
+          await page.focus('#native-console textarea');
+          const echoStart=performance.now();
+          // Synthetic /bin/cat PTY echo, not an arbitrary command or shell.
+          const echoed=page.waitForResponse(async r=>{
+            if(r.url()!==origin.origin+prefix+'exchange'||r.status()!==200)return false;
+            const body=await r.json().catch(()=>null);
+            return Array.isArray(body?.bytes)&&Buffer.from(body.bytes).includes(marker);
+          },{timeout:30000});
+          await page.keyboard.sendCharacter(marker);
+          await page.keyboard.press('Enter');
+          await echoed;
+          await page.waitForFunction(rendered,{timeout:30000},marker);
+          row.echo_ms=performance.now()-echoStart;
+          row.visible_echo=true;
+          const closeStart=performance.now();
+          const closed=page.waitForResponse(r=>r.url()===origin.origin+prefix+'close',{timeout:15000});
+          await page.click('#native-console .arcum-pty-toolbar button');
+          assert.equal((await closed).status(),200);
+          row.close_ms=performance.now()-closeStart;
+          assert.equal(await page.$('#native-console .xterm'),null);
+          const deadline=performance.now()+20000;
+          // Completion is published by the supervising process only after
+          // the actual worker and proof subprocesses have been observed.
+          let observation;
+          while(performance.now()<deadline) {
+            try {observation=JSON.parse(await readFile(join(dir,'console-acceptance',cycle+'.json'),'utf8')); break;}
+            catch(e){if(e.code!=='ENOENT')throw e;}
+            await new Promise(resolve=>setTimeout(resolve,25));
+          }
+          assert.equal(observation?.cycle,cycle,'missing supervisor observation');
+          row.local_worker_exit=observation.local_worker_exit;
+          row.storage=observation.storage;
+          row.storage_within_budget=observation.storage_within_budget;
+          assert.equal(observation.independent_closure,false);
+          assert.ok(row.local_worker_exit&&row.storage_within_budget,'local shutdown or storage budget failed');
+        } finally {
+          row.statuses=replies.slice(replyStart).filter(([p])=>p.startsWith(prefix));
+          row.transport_failures=transportFailures.length-failureStart;
+          row.csp_violations=(await page.evaluate(()=>window.fixtureViolations).catch(()=>['unavailable'])).length;
+          rows.push(row);
+          console.log('CONSOLE_ACCEPTANCE_CYCLE '+JSON.stringify({...row,meets_cycle_target:assessCycle(row)}));
+        }
+      }
+    } finally {
+      console.log('CONSOLE_ACCEPTANCE_BROWSER '+JSON.stringify(assessRun(rows)));
+    }
+    assert.ok(assessRun(rows).browser_target_met,'repeated browser target unmet');
+  } else if (mode === 'console') {
     const tab = '#server-tabs:not([hidden]) button[data-tab="terminal"]';
     await page.waitForSelector(tab, {visible:true, timeout:30000});
     await page.click(tab);

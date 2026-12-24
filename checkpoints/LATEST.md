@@ -289,3 +289,29 @@ Three store production-helper regressions passed for exact bounded read set/firs
 The baseline File Manager announced a complete download after a two-byte stat and a two-byte bounded read from a file that had grown to three bytes; an empty stat also created a download without attempting fresh FileRead. The actual renderer now requests a fresh authorized positive-length read even for empty files. For sizes below the existing 32 KiB cap, request one byte beyond the reported size and require exact length; this distinguishes a complete file from growth at the bounded read. At exactly the cap, never request 32769 bytes: require a valid existing FileStat identity, read exactly 32768 bytes, then independently recheck the signed native stat size and identity before preparing the Blob. The pinned connector verifies its own coherent bounded read, but the three independent stat/read/stat operations are explicitly not an atomic filesystem snapshot. Mismatch clears stale listing/selection; explicit denial, malformed identity, shrink/growth, or oversize results never create the Blob and are not retried. The existing file grant checks, path binding, output and transport limits, routes and wire/API shape are unchanged.
 
 Baseline actual renderer synthetic fixture reproduced both false downloads (one click each). Candidate passed stable zero/small/below-cap, fresh denied empty read, growth/shrink, exact-cap stable, changed size/identity, missing identity, denied post-stat and oversize refusal, no false Blob or retry. Seven Node suites passed. A new actual disposable filesystem connector test passed the existing low-level bounded read and stat contract: empty positive-length read, lookahead detects growth/shrink, capped bytes cannot establish EOF alone, native identity changes on growth. It does not execute native worker admission or network transport. Locked offline Rust 1.89 actual optimized Operations executable build passed (37.53 s); embedded asset verified, SHA-256 `9a6d2a27abbaf78ffaf3573e43a28aebb2fea05b70f7c44038c00bdc4957fe03`. Documentation guard and whitespace checks passed. Real authenticated browser download under independently granted FileRead/FileStat, native worker closure, cross-host and runtime acceptance remain pending; no production or live data.
+
+
+### T4-CONSOLE-HTTP-01 repeated native acceptance fixture
+
+Extended the existing real native Chromium fixture with an opt-in 20-cycle
+same-member, same-resource, same-RACK synthetic /bin/cat open/input/echo/close
+run (no new product operations or authority). Reports exact clean tracked
+source revision/tree, fixture/engine/Chromium executable SHA-256 values,
+monotonic open/input/close times, Console HTTP status/transport failures,
+actual supervised local worker shutdown and per-cycle apparent/allocated
+named regular-file bytes. Explicit local lab thresholds: below 1 s visible
+echo, 20 consecutive cycles, all successful Console HTTP exchanges, no
+403/409, and both byte metrics at most 64 MiB growth / 256 MiB absolute.
+Measurements are not engine logical bytes or production limits. The existing
+independent observer returns false; native slots are never forced free or
+increased. Partial or failed browser results remain visible; native claimed
+jobs are read separately and the opt-in full gate deliberately fails until
+qualified closure is supplied. No simulated closure or claim of command
+execution latency.
+
+All eight Node suites passed, including pure acceptance checks for slow,
+incomplete, refused, duplicate and unobserved results. The optimized locked
+offline Rust 1.89 live test target compiled, then the isolated named-file
+storage/budget regression passed without a listener. Native repeated browser
+run NOT EXECUTED. Existing one-cycle Chromium evidence unchanged; no 20-cycle,
+slot recovery, cross-host, signed release or production qualification.

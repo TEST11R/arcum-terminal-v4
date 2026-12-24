@@ -252,6 +252,9 @@
     },
     {
       "id": "T4-CONSOLE-HTTP-01",
+      "repeated_local_check": "ARCUM_CONSOLE_REPEATED=1 sh scripts/verify-native-bridge.sh",
+      "repeated_source_revision": "41cc152210b23a3d3bf888b7af9e1448283438a7",
+      "repeated_scope": "Opt-in same-RACK, same-browser 20-cycle synthetic PTY echo/HTTP close, monotonic times, local process exit and bounded named-file byte counts. Existing observer cannot independently close native claims; do not bypass native slot admission. Native run unexecuted; receipt evaluation and storage sampling locally verified.",
       "local_check": "sh scripts/verify-native-bridge.sh",
       "local_scope": "Separate PTY worker and AFP1 proof process. Observe local worker exit after HTTP and Chromium close. No cross-host closure claim.",
       "status": "pending",

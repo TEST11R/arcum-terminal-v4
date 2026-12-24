@@ -27,3 +27,12 @@ mkdir "$lab/browser-console"
 export ARCUM_TERMINAL_HTTP_CONFIG="$lab/browser-console"
 cargo test --release --offline --locked -p arcum-connector --features live \
     --test native_file_fast_browser_flow native_terminal_browser_flow -- --ignored --exact --nocapture
+
+# Deliberately opt-in: the current local observer never supplies a native
+# independent completion receipt. A failed/partial run is evidence, not pass.
+if [ "${ARCUM_CONSOLE_REPEATED:-0}" = 1 ]; then
+    mkdir "$lab/browser-console-repeated"
+    export ARCUM_TERMINAL_HTTP_CONFIG="$lab/browser-console-repeated"
+    cargo test --release --offline --locked -p arcum-connector --features live \
+        --test native_file_fast_browser_flow native_terminal_browser_repeated -- --ignored --exact --nocapture
+fi

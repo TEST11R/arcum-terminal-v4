@@ -766,3 +766,49 @@ Three store production-helper regressions passed for exact bounded read set/firs
 The baseline File Manager announced a complete download after a two-byte stat and a two-byte bounded read from a file that had grown to three bytes; an empty stat also created a download without attempting fresh FileRead. The actual renderer now requests a fresh authorized positive-length read even for empty files. For sizes below the existing 32 KiB cap, request one byte beyond the reported size and require exact length; this distinguishes a complete file from growth at the bounded read. At exactly the cap, never request 32769 bytes: require a valid existing FileStat identity, read exactly 32768 bytes, then independently recheck the signed native stat size and identity before preparing the Blob. The pinned connector verifies its own coherent bounded read, but the three independent stat/read/stat operations are explicitly not an atomic filesystem snapshot. Mismatch clears stale listing/selection; explicit denial, malformed identity, shrink/growth, or oversize results never create the Blob and are not retried. The existing file grant checks, path binding, output and transport limits, routes and wire/API shape are unchanged.
 
 Baseline actual renderer synthetic fixture reproduced both false downloads (one click each). Candidate passed stable zero/small/below-cap, fresh denied empty read, growth/shrink, exact-cap stable, changed size/identity, missing identity, denied post-stat and oversize refusal, no false Blob or retry. Seven Node suites passed. A new actual disposable filesystem connector test passed the existing low-level bounded read and stat contract: empty positive-length read, lookahead detects growth/shrink, capped bytes cannot establish EOF alone, native identity changes on growth. It does not execute native worker admission or network transport. Locked offline Rust 1.89 actual optimized Operations executable build passed (37.53 s); embedded asset verified, SHA-256 `9a6d2a27abbaf78ffaf3573e43a28aebb2fea05b70f7c44038c00bdc4957fe03`. Documentation guard and whitespace checks passed. Real authenticated browser download under independently granted FileRead/FileStat, native worker closure, cross-host and runtime acceptance remain pending; no production or live data.
+
+
+### Opt-in repeated native Console acceptance (T4-CONSOLE-HTTP-01)
+
+In a clean, non-root Linux lab with the independently pinned SSDB executable,
+existing Chromium fixture dependencies and an absolute disposable lab parent
+configured as for the native Bridge suite, run:
+
+```sh
+ARCUM_CONSOLE_REPEATED=1 sh scripts/verify-native-bridge.sh
+```
+
+Capture stdout outside the temporary fixture. The extra ignored case
+`native_terminal_browser_repeated` keeps the **same** synthetic Ship RACK,
+member, resource, browser and admitted route; each cycle explicitly opens,
+sends a unique fixed /bin/cat echo marker, waits for the native exchange and
+rendered output, then requests close. Monotonic browser open-to-greeting,
+input-to-visible-echo and HTTP-close times are emitted in milliseconds, with
+console response statuses and transport failures. The acceptance evaluator
+requires 20 consecutive cycles, echo below 1000 ms, one HTTP 200 open and
+close per cycle, successful exchanges, no 403/409 or other errors, and
+successful separate PTY-worker exit observations. An actual shell-command or
+cross-host runtime is not tested by synthetic echo.
+
+The supervisor logs exact tracked Git revision/tree, fixture executable,
+Chromium and engine SHA-256 identities. A successful local worker exit
+requires a normal process exit and the separate AFP1 proof process still alive
+through teardown. Only then does the supervisor publish an atomic observation
+for that cycle. The disposable database sample counts named single-link
+regular files (no symlink traversal), apparent bytes and Linux allocated bytes
+(st_blocks times 512). It is not engine logical accounting or a measurement
+of unlinked still-open files. The explicit **lab** threshold for both byte
+metrics is no more than 64 MiB growth from baseline and 256 MiB absolute;
+missing/failed samples and over-budget storage fail the local cycle. These are
+not production storage guarantees. Timings exclude supervisor sampling.
+
+The current fixture's native independent closure observer *always refuses*
+completion. The existing native dispatch claim and slot remain unresolved.
+The mode neither raises the native concurrency cap nor fakes closure. It
+stops at a refused open or other failed operational gate, logs partial
+cycles and reads native job history, and always exits nonzero pending a
+qualified independent closure observer. The final report distinguishes
+browser target evidence from unresolved native claims; even 20 successful
+local echoes would not establish slot recovery or full qualification.
+Keep the original single-cycle and abandonment evidence distinct. This
+opt-in fixture does not start production services or modify native authority.
