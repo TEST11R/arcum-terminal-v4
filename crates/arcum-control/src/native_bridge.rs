@@ -290,28 +290,31 @@ async fn inventory(
     if q.grant.is_nil() {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let result = tokio::task::spawn_blocking(move || {
+    let projection = tokio::task::spawn_blocking(move || {
         let n = now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
         if n >= a.expires {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        let (resources, relations, fence, ship) = state
+        state
             .registry
-            .visible_inventory_for_member(a.user, &state.catalog(), q.grant, n)
-            .map_err(status)?;
-        if now().is_none_or(|n| n >= a.expires) {
-            return Err(StatusCode::UNAUTHORIZED);
-        }
-        Ok::<_, StatusCode>(InventoryView {
-            ship,
-            fence,
-            resources,
-            relations,
-        })
+            .member_inventory_projection(a.user, &state.catalog(), q.grant, n)
+            .map_err(status)
     })
     .await
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
-    Ok(private(result))
+    // Sample after the blocking task has returned and the handler has been
+    // scheduled again: an expired visibility grant must never emit its data.
+    let ended = now().ok_or(StatusCode::UNAUTHORIZED)?;
+    if ended >= a.expires {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let (resources, relations, fence, ship) = projection.finish(ended).map_err(status)?;
+    Ok(private(InventoryView {
+        ship,
+        fence,
+        resources,
+        relations,
+    }))
 }
 
 #[derive(Serialize)]
@@ -1307,6 +1310,116 @@ struct ConsoleOpen {
     cols: u16,
     rows: u16,
 }
+// Keep the browser-local concurrency permit until the blocking open
+// finishes, including when the HTTP handler is abandoned. Move the permit
+// into the returned session entry, not into native claim accounting.
+struct SlottedOpen<T> {
+    // Rust drops fields in declaration order. The local Session destructor
+    // cancels/closes its channel before the browser-local slot is returned.
+    session: T,
+    slot: tokio::sync::OwnedSemaphorePermit,
+}
+
+async fn open_with_terminal_slot<T: Send + 'static>(
+    slot: tokio::sync::OwnedSemaphorePermit,
+    open: impl FnOnce() -> Result<T, StatusCode> + Send + 'static,
+) -> Result<SlottedOpen<T>, StatusCode> {
+    tokio::task::spawn_blocking(move || {
+        // A blocking open is not cancelled by dropping its join future.
+        // Own the permit in that task, then return it together with the
+        // completed session. On error/panic the closure releases it only
+        // when the native open has unwound.
+        let session = open()?;
+        Ok(SlottedOpen { session, slot })
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn abandoned_terminal_open_retains_slot_until_blocking_cleanup() {
+    let slots = Arc::new(tokio::sync::Semaphore::new(1));
+    let slot = slots.clone().try_acquire_owned().unwrap();
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let (dropped_tx, dropped_rx) = tokio::sync::oneshot::channel();
+    struct Cleanup {
+        slots: Arc<tokio::sync::Semaphore>,
+        dropped: Option<tokio::sync::oneshot::Sender<usize>>,
+    }
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = self
+                .dropped
+                .take()
+                .unwrap()
+                .send(self.slots.available_permits());
+        }
+    }
+    let observer = slots.clone();
+    let http = tokio::spawn(open_with_terminal_slot(slot, move || {
+        started_tx.send(()).unwrap();
+        release_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        Ok(Cleanup {
+            slots: observer,
+            dropped: Some(dropped_tx),
+        })
+    }));
+    tokio::time::timeout(std::time::Duration::from_secs(5), started_rx)
+        .await
+        .unwrap()
+        .unwrap();
+    http.abort();
+    assert!(http.await.err().unwrap().is_cancelled());
+    let leaked_capacity = slots.available_permits();
+    // Always unblock even when the baseline assertion will fail.
+    release_tx.send(()).unwrap();
+    let capacity_during_cleanup =
+        tokio::time::timeout(std::time::Duration::from_secs(5), dropped_rx)
+            .await
+            .unwrap()
+            .unwrap();
+    let recovered = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        slots.clone().acquire_owned(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    drop(recovered);
+    assert_eq!(
+        leaked_capacity, 0,
+        "abandoned HTTP open released permit during native admission"
+    );
+    assert_eq!(
+        capacity_during_cleanup, 0,
+        "cleanup must precede local permit release"
+    );
+    assert_eq!(slots.available_permits(), 1);
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn terminal_open_slot_transfers_only_on_success_and_releases_on_error() {
+    let slots = Arc::new(tokio::sync::Semaphore::new(1));
+    let opened =
+        open_with_terminal_slot(slots.clone().try_acquire_owned().unwrap(), || Ok("fixture"))
+            .await
+            .unwrap();
+    assert_eq!(opened.session, "fixture");
+    assert_eq!(slots.available_permits(), 0);
+    drop(opened);
+    let result = open_with_terminal_slot(slots.clone().try_acquire_owned().unwrap(), || {
+        Err::<(), _>(StatusCode::FORBIDDEN)
+    })
+    .await;
+    assert_eq!(result.err(), Some(StatusCode::FORBIDDEN));
+    assert_eq!(slots.available_permits(), 1);
+}
+
 async fn terminal_open(
     State(s): State<Arc<NativeBridge>>,
     auth: Option<Extension<VerifiedAccount>>,
@@ -1333,7 +1446,7 @@ async fn terminal_open(
         .try_acquire_owned()
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let runtime = t.runtime.clone();
-    let session = tokio::task::spawn_blocking(move || {
+    let opened = open_with_terminal_slot(slot, move || {
         crate::native_terminal::Session::open(
             runtime.as_ref(),
             &s.registry,
@@ -1351,23 +1464,22 @@ async fn terminal_open(
         )
         .map_err(terminal_error)
     })
-    .await
-    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
+    .await?;
     let id = Uuid::new_v4();
-    let expires = session.expires();
+    let expires = opened.session.expires();
     let delay = expires
         .checked_sub(now().ok_or(StatusCode::SERVICE_UNAVAILABLE)?)
         .filter(|x| *x > 0)
         .ok_or(StatusCode::CONFLICT)?;
-    let cancelled = session.cancel_handle();
+    let cancelled = opened.session.cancel_handle();
     let entry = Arc::new(TerminalEntry {
         owner: a.user,
         account_expires: a.expires,
         session_pin,
         expires,
         cancelled,
-        session: std::sync::Mutex::new(session),
-        _slot: slot,
+        session: std::sync::Mutex::new(opened.session),
+        _slot: opened.slot,
     });
     {
         let mut sessions = t

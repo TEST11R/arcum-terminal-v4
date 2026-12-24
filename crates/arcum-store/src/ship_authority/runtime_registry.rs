@@ -162,6 +162,60 @@ fn intent(
         },
     )
 }
+/// Display-only projection from the already rechecked native Inventory
+/// read set. It carries its exact visibility deadline, not an operation
+/// permit, so a caller can reject expiry before emitting the data.
+pub struct MemberInventoryProjection {
+    resources: Vec<InventoryResource>,
+    relations: Vec<ResourceRelation>,
+    fence: u64,
+    ship: Uuid,
+    started: u64,
+    visibility_expires: u64,
+}
+impl MemberInventoryProjection {
+    pub fn finish(
+        self,
+        emitted_at: u64,
+    ) -> Result<(Vec<InventoryResource>, Vec<ResourceRelation>, u64, Uuid), StoreError> {
+        if emitted_at < self.started || emitted_at >= self.visibility_expires {
+            return Err(StoreError::Conflict);
+        }
+        Ok((self.resources, self.relations, self.fence, self.ship))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn member_inventory_projection_refuses_expired_or_rolled_back_emission() {
+    let ship = Uuid::new_v4();
+    let resource = InventoryResource {
+        id: Uuid::new_v4(),
+        ship_id: ship,
+        resource_type: ResourceType {
+            id: "server".into(),
+            version: 1,
+        },
+        name: "synthetic scoped inventory".into(),
+        revision: 1,
+    };
+    let make = || MemberInventoryProjection {
+        resources: vec![resource.clone()],
+        relations: vec![],
+        fence: 7,
+        ship,
+        started: 100,
+        visibility_expires: 105,
+    };
+    assert!(matches!(make().finish(105), Err(StoreError::Conflict)));
+    assert!(matches!(make().finish(106), Err(StoreError::Conflict)));
+    assert!(matches!(make().finish(99), Err(StoreError::Conflict)));
+    let (rows, relations, fence, returned_ship) = make().finish(104).unwrap();
+    assert_eq!(rows, vec![resource]);
+    assert!(relations.is_empty());
+    assert_eq!((fence, returned_ship), (7, ship));
+}
+
 #[derive(Clone)]
 pub struct ShipRuntimeRegistry(ShipAccessStore);
 impl ShipRuntimeRegistry {
@@ -513,7 +567,10 @@ impl ShipRuntimeRegistry {
         now: u64,
     ) -> Result<(Vec<InventoryResource>, Vec<ResourceRelation>, u64), StoreError> {
         let snap = self.reader().snapshot(self.reader().scope)?;
-        self.visible_inventory_at(&snap, ctx, catalog, grant_id, now)
+        let (resources, relations, fence, _) = self
+            .visible_inventory_at(&snap, ctx, catalog, grant_id, now)?
+            .finish(now)?;
+        Ok((resources, relations, fence))
     }
 
     pub fn visible_inventory_for_member(
@@ -523,11 +580,20 @@ impl ShipRuntimeRegistry {
         grant_id: Uuid,
         now: u64,
     ) -> Result<(Vec<InventoryResource>, Vec<ResourceRelation>, u64, Uuid), StoreError> {
+        self.member_inventory_projection(user, catalog, grant_id, now)?
+            .finish(now)
+    }
+
+    pub fn member_inventory_projection(
+        &self,
+        user: Uuid,
+        catalog: &Catalog<'_>,
+        grant_id: Uuid,
+        now: u64,
+    ) -> Result<MemberInventoryProjection, StoreError> {
         let snap = self.reader().snapshot(self.reader().scope)?;
         let ctx = snap.domain.select(user).map_err(|_| StoreError::Denied)?;
-        let (resources, relations, fence) =
-            self.visible_inventory_at(&snap, &ctx, catalog, grant_id, now)?;
-        Ok((resources, relations, fence, ctx.ship_id()))
+        self.visible_inventory_at(&snap, &ctx, catalog, grant_id, now)
     }
 
     fn visible_inventory_at(
@@ -537,7 +603,7 @@ impl ShipRuntimeRegistry {
         catalog: &Catalog<'_>,
         grant_id: Uuid,
         now: u64,
-    ) -> Result<(Vec<InventoryResource>, Vec<ResourceRelation>, u64), StoreError> {
+    ) -> Result<MemberInventoryProjection, StoreError> {
         snap.domain
             .revalidate(ctx)
             .map_err(|_| StoreError::Denied)?;
@@ -584,7 +650,6 @@ impl ShipRuntimeRegistry {
             })
             .collect();
         visible.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
-        self.rows().recheck(snap)?;
         let ids: HashSet<_> = visible.iter().map(|r| r.id).collect();
         let mut edges: Vec<_> = relations
             .into_iter()
@@ -596,7 +661,15 @@ impl ShipRuntimeRegistry {
             .map(|r| r.value.record)
             .collect();
         edges.sort_by_key(|e| e.id);
-        Ok((visible, edges, snap.fence_version))
+        self.rows().recheck(snap)?;
+        Ok(MemberInventoryProjection {
+            resources: visible,
+            relations: edges,
+            fence: snap.fence_version,
+            ship: ctx.ship_id(),
+            started: now,
+            visibility_expires: grant.expires,
+        })
     }
     /// Verify a passive sample on one native snapshot. This never grants
     /// execution, even to an enrolled device in a READY Ship.

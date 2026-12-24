@@ -1,4 +1,5 @@
 {
+  "native_inventory_emission": "Grant-filtered native Inventory display projection retains exact visibility expiry and final original RACK fence; after blocking work returns, account expiry is 401 and expired visibility or clock rollback is 409 without resource output. No added storage reads or response field.",
   "native_console_repeated_acceptance": "Opt-in ARCUM_CONSOLE_REPEATED=1 native Bridge lab; 20 same-RACK synthetic Chromium echo/close cycles with monotonic timings, exact executable digests, 64 MiB growth and 256 MiB absolute named-file lab thresholds, separately observed local worker exits and unresolved native claims. Independent closure remains unqualified; never releases slots or claims completion.",
   "bridge_history_refresh": "Bridge clears the Ship header on bootstrap failure. A failed operation history refresh clears both history views and shows an unavailable Server count until a successful read. An empty history shows zero active jobs.",
   "name": "arcum-terminal",
@@ -790,6 +791,7 @@
     "browser_transport": "bounded same-origin sequential HTTP exchanges",
     "browser_http_lifetime": "Known late session ID closed once without readiness exchange; canceled queued input not replayed. One checked 125 ms follow-up after drained input, idle remains 1200 ms; authority and queue bounds unchanged.",
     "renderer_resize_queue": "Coalesce only adjacent unsent resize events; input is a barrier, dispatched sizes remain immutable; existing queue caps and native checks unchanged.",
+    "abandoned_open": "Existing local eight-session permit remains held by blocking native open, including when the HTTP handler is dropped; returned Session cleanup precedes local permit release. No native claim completion, capacity increase or lease release.",
     "abandoned_exchange": "Dropping an in-flight handler cancels the local session. Subsequent exchange returns HTTP 409. No native completion is inferred.",
     "exact_credential_bound": true,
     "session_limit": 8,

@@ -812,3 +812,36 @@ browser target evidence from unresolved native claims; even 20 successful
 local echoes would not establish slot recovery or full qualification.
 Keep the original single-cycle and abandonment evidence distinct. This
 opt-in fixture does not start production services or modify native authority.
+
+
+### Native Bridge read emission and abandoned-open admission lifetime
+
+The local eight-session Console cap also counts a blocking native open if
+its HTTP handler is dropped. The existing semaphore permit belongs to
+that blocking task while it opens; a successful result couples its
+Session and permit until registration in the local entry. If the
+abandoned result is dropped, the Session cancels/closes its local carrier
+before the permit is released. An open error or unwind releases the
+local permit only after that work ends. This does not cancel every
+already-dispatched operation, return a native completion receipt or
+reclaim the native slot. The existing native leases, authority checks,
+eight-session local cap, 120-second lease bound, statuses and wire are
+unchanged.
+
+The native Inventory projection keeps the exact authorized member,
+Ship, resource and group filtering, active typed relations, selected
+grant and one final native RACK fence recheck. After building the
+projection, the store retains its original visibility expiry and read
+start; only a display projection (not a grant) may cross the blocking
+task boundary. The HTTP handler samples time after that task returns:
+an expired account remains 401, and a rolled-back clock or exact
+visibility expiry reached at response time refuses with the existing
+409 conflict, without returning resource data. This uses the same
+native snapshot and does not add another storage roundtrip, expose new
+fields, cache authority or establish atomic cross-store revocation.
+The existing deterministic store read signatures remain compatible.
+
+These changes close local logical defects. Qualified native transport,
+dropped-open behavior at the real HTTP boundary, actual RACK expiry,
+independent worker closure and the repeated browser gate need their
+own live disposable evidence.

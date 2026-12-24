@@ -315,3 +315,40 @@ offline Rust 1.89 live test target compiled, then the isolated named-file
 storage/budget regression passed without a listener. Native repeated browser
 run NOT EXECUTED. Existing one-cycle Chromium evidence unchanged; no 20-cycle,
 slot recovery, cross-host, signed release or production qualification.
+
+
+### T4-M07-NATIVE-LIFETIME abandoned Console open and Inventory read emission
+
+Baseline deterministic tests reproduced two native lifecycle omissions:
+aborting an HTTP task while its blocking Terminal open was held returned
+one local semaphore permit before the open completed (expected zero; exit
+101), and a native Inventory display projection still returned data at
+its exact visibility grant expiry (exit 101). The actual Console handler
+now transfers the existing local permit into the blocking task and
+returns a Session-first ordered result, so abandoned completion drops the
+local Session before releasing its permit. Errors still propagate and
+unwind the same permit. The existing local eight-session cap, native
+admission and durable claim semantics are unchanged. This is not native
+worker closure or lease release.
+
+The exact grant-filtered Inventory projection retains its start time and
+visibility expiry from the same native read set, with the existing RACK
+fence recheck after resource/edge projection. The actual HTTP handler
+samples time after the blocking task returns: expired account stays 401,
+expired visibility or a clock moving backward produces existing 409 with
+no resource data. No additional storage request, broad read, cache,
+grant, schema or response shape. Existing deterministic store read
+signatures remain intact. The native mapper test now explicitly checks
+the retained exact resource/edge/fence/Ship projection just before expiry
+and the refusal at expiry.
+
+Final grouped locked offline Rust 1.89 optimized workspace library tests:
+172 passed, three existing ignored, four known socket-bound cases filtered.
+Both baseline failures now pass and the successful/denied open permit
+transfer test passes. Actual native mapper live target compiled with
+`--no-run` (2.54 s final rebuild). Actual optimized Operations executable
+built; SHA-256 `07c65babc9e81dfdfeb757a0836f5c2c829693f7d0dbc8651a970790bb48f27c`.
+Documentation and whitespace guards passed. Native authenticated mapper,
+real HTTP cancellation under native blocking open, independent closure,
+20-cycle Chromium, and all previous deployment/qualification gates remain
+open; no listener, browser, live data or production changes in this batch.

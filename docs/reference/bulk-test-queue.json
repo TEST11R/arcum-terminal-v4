@@ -5,6 +5,16 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M07-NATIVE-LIFETIME",
+      "work": "Qualify real native HTTP abandoned Console open, original local cap retention through cleanup, and exact-scope Inventory grant expiry after a delayed read",
+      "status": "pending",
+      "source_revision": "7cee0e98a7dbb6b50d8b3d208ba87fed4aacc9b0 (candidate base)",
+      "requires": "Disposable independently pinned SSDB, existing scoped member and synthetic Console provider, real loopback HTTP request cancellation and delay, exact visibility grant, native RACK fence observation. No fabricated independent closure.",
+      "command": ["cargo", "test", "--locked", "--offline", "-p", "arcum-store", "--features", "live", "--test", "mapper_live", "native_install_token_rotation_and_replay", "--", "--exact", "--nocapture"],
+      "local_scope": "Failure-first deterministic actual open Task/semaphore lifetime helper and display projection expiry tests; existing native mapper fixture extended and compiled only.",
+      "local_evidence": {"baseline_failures":2,"workspace_lib_passed":172,"ignored":3,"socket_bound_filtered":4,"mapper_live_compile_exit":0,"operations_release_exit":0,"operations_sha256":"07c65babc9e81dfdfeb757a0836f5c2c829693f7d0dbc8651a970790bb48f27c","native_http_and_mapper":"not executed"}
+    },
+    {
       "id": "T4-M07-FILE-DOWNLOAD",
       "work": "Qualify real authenticated browser fresh bounded complete downloads, empty read denial and exact-cap signed stat recheck",
       "status": "pending",

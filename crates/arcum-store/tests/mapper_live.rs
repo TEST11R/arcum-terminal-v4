@@ -991,13 +991,29 @@ fn native_install_token_rotation_and_replay() {
     assert_eq!(view.resource.id, a.resource);
     assert_eq!(view.visibility_expires, now + 600);
     assert_eq!(view.server.unwrap().generation, Some(2));
-    let (visible, _, fence, selected_ship) = runtime
+    let (visible, visible_relations, fence, selected_ship) = runtime
         .visible_inventory_for_member(user, &cat, visibility, now)
         .unwrap();
     assert_eq!(selected_ship, ship);
     assert_eq!(fence, view.fence);
     assert_eq!(visible.len(), 1);
     assert_eq!(visible[0].id, a.resource);
+    // The exact same native visibility grant and fence are retained into
+    // the display projection; expiry during response work cannot emit it.
+    let projected = runtime
+        .member_inventory_projection(user, &cat, visibility, now)
+        .unwrap();
+    assert_eq!(
+        projected.finish(now + 599).unwrap(),
+        (visible, visible_relations, fence, ship)
+    );
+    let expired = runtime
+        .member_inventory_projection(user, &cat, visibility, now)
+        .unwrap();
+    assert!(matches!(
+        expired.finish(now + 600),
+        Err(StoreError::Conflict)
+    ));
     let (grants, grants_fence, grants_ship) = access.own_grants_for_member(user, now).unwrap();
     assert_eq!(grants_fence, fence);
     assert_eq!(grants_ship, ship);
