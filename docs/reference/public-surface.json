@@ -782,6 +782,7 @@
     ],
     "carrier": "deployment supplied TerminalRuntime",
     "browser_transport": "bounded same-origin sequential HTTP exchanges",
+    "browser_http_lifetime": "Known late session ID closed once without readiness exchange; canceled queued input not replayed. One checked 125 ms follow-up after drained input, idle remains 1200 ms; authority and queue bounds unchanged.",
     "renderer_resize_queue": "Coalesce only adjacent unsent resize events; input is a barrier, dispatched sizes remain immutable; existing queue caps and native checks unchanged.",
     "abandoned_exchange": "Dropping an in-flight handler cancels the local session. Subsequent exchange returns HTTP 409. No native completion is inferred.",
     "exact_credential_bound": true,

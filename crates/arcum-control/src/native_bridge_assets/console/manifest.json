@@ -13,16 +13,16 @@
       "sha256": "2d87e1bddc73be9111de8beee5370c3bb7aac9c94e18e6f245f02ca741ef1769"
     },
     "terminal-client.mjs": {
-      "bytes": 3353,
-      "sha256": "efc9fb872c5d28da3b27644a1777432c6a6ecf5a5b75f1c05fb6dd7ed0f4336e"
+      "bytes": 4542,
+      "sha256": "e58add18763a15a89087468c0d107b297c5f6cc35ced21dd9435afaf92b08549"
     },
     "terminal-wire.mjs": {
       "bytes": 5032,
       "sha256": "4056d9e1f95c4389720f66e5a4a164e384e3683443206655d12da1e7affeab3b"
     },
     "terminal.mjs": {
-      "bytes": 5738,
-      "sha256": "e9347c79ef6f17548f0814b388818d96d959f7711aa05e53a2d6bb9ca660214d"
+      "bytes": 5826,
+      "sha256": "b01f7f282c32b6f3327a33d834b89d073387254e724c7a65386f6621e9a73513"
     },
     "xterm.LICENSE": {
       "bytes": 1261,

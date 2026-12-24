@@ -5,6 +5,19 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M07-CONSOLE-HTTP-QUEUE",
+      "work": "Qualify native browser console lifecycle cancellation and ordered idle/read responsiveness in a real authenticated worker fixture",
+      "status": "pending",
+      "source_revision": "dd54c1ec149fe779f4b9593d4a53cba14f3adb75 (candidate base)",
+      "requires": "20 clean native browser open/command/close cycles, independent observed worker capacity recovery, measured sub-second and bounded SSDB storage, no retry/replay or authority changes.",
+      "command": [
+        "node",
+        "ui/server-components/terminal-transport-idle-test.mjs"
+      ],
+      "local_scope": "Synthetic DOM and virtual clock actual HTTP client tests; native browser, performance, and remote qualification pending.",
+      "local_evidence": {"node_package_exit": 0, "separate_abort_and_timing_probe_exit": 0, "locked_offline_workspace_release_exit": 0, "operations_sha256": "dd201eb37cec105d75c2b2a0c689d465456d34351366512013dd2691c9771204", "native_browser": "not executed", "native_storage": "not executed"}
+    },
+    {
       "id": "T4-M07-RESIZE-UI",
       "work": "Qualify canonical renderer adjacent unsent resize coalescing under real authenticated browser and separate native terminal worker",
       "status": "pending",
