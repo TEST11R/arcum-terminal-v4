@@ -9,7 +9,8 @@ class Element{
  constructor(tag){this.tag=tag;this.children=[];this.attrs={};this.handlers={};this.disabled=false;this.textContent='';this._value='';}
  addEventListener(type,fn){this.handlers[type]=fn;}
  setAttribute(k,v){this.attrs[k]=v;}
- append(...children){this.children.push(...children);}
+ append(...children){for(const e of children)e.parent=this;this.children.push(...children);}
+ remove(){if(this.parent)this.parent.children=this.parent.children.filter(e=>e!==this);}
  replaceChildren(...children){if(this.children.includes(document.activeElement))document.activeElement=null;this.children=children;this._value='';}
  focus(){document.activeElement=this;}
  click(){if(!this.disabled)this.handlers.click?.();}
@@ -64,3 +65,37 @@ assert.equal(nodes.grant.disabled,true);
 assert.equal(requests.length,0);
 console.log('Administration: keyboard focus, exact scope, expired and stale reply refusal, denial and refresh recovery passed.');
 
+// A selected grant expiring while its scoped read is pending must disable
+// its navigation and selector without another network read. An unexpired
+// module remains available; late responses cannot resurrect the old record.
+nodes.refresh.click();await tick();
+const short=grant(4,'ship_manager',1700000001);
+reply('/v4/admin/modules',[short,audit]);await tick();
+const shortButton=nodes.modules.children.find(b=>b.textContent.startsWith('Ship Manager'));
+shortButton.focus();
+now=1700000001000;
+for(const [id,t] of [...timers])if(t.ms<=1000){timers.delete(id);t.fn();}
+assert.equal(shortButton.disabled,true,'expired module cannot remain enabled');
+assert.equal(document.activeElement,nodes.refresh);
+assert.equal(nodes.grant.disabled,true);
+assert.equal(nodes.record.children.length,0);
+assert.equal(auditButton.disabled,false);
+reply('/v4/admin/record?grant=4',record(short,'late'));await tick();
+assert.equal(nodes.record.children.length,0);
+assert.equal(requests.length,0,'expiry must never initiate an extra native read');
+console.log('Administration: automatic exact grant expiration passed.');
+
+// An expired sibling does not clear or reload the still-current selected record.
+nodes.refresh.click();await tick();
+const later=grant(5,'audit',1700000010),sibling=grant(6,'audit',1700000002);
+reply('/v4/admin/modules',[later,sibling]);await tick();
+reply('/v4/admin/record?grant=5',record(later,'retained'));await tick();
+assert.equal(nodes.grant.children.length,2);
+now=1700000002000;
+for(const [id,t] of [...timers])if(t.ms<=1000){timers.delete(id);t.fn();}
+assert.equal(nodes.grant.children.length,1);
+assert.equal(nodes.grant.value,later.id);
+assert.equal(nodes.grant.disabled,false);
+assert.deepEqual(nodes.record.children.map(e=>e.textContent),['marker','retained']);
+assert.equal(requests.length,0);
+console.log('Administration: expired sibling removed without losing current exact record.');

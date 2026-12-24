@@ -5,6 +5,33 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M07-ADMIN-EXPIRY",
+      "work": "Qualify actual authenticated Administration grant/session expiry, scoped read and keyboard lifecycle in native browser",
+      "status": "pending",
+      "source_revision": "c950cae66f856e6092869f4b6c92117f1113e783 (candidate base)",
+      "requires": "Real authenticated native browser with separate scoped grants, actual grant and operator-session expiry, independent denial/revocation readback, no production data or writes.",
+      "command": [
+        "npm",
+        "--prefix",
+        "ui/server-components",
+        "test"
+      ],
+      "local_scope": "Synthetic DOM actual native renderer plus Rust grant-view mapping and offline default library/installer suites; real-browser and native listener not executed.",
+      "local_evidence": {
+        "rust_library_passed": 164,
+        "rust_existing_ignored": 3,
+        "rust_socket_bound_filtered": 4,
+        "python_passed": 67,
+        "node_package_exit": 0,
+        "scoped_rustfmt_exit": 0,
+        "full_rustfmt_exit": 1,
+        "full_rustfmt_limit": "Pre-existing unchanged file formatting diffs",
+        "locked_offline_workspace_release_exit": 0,
+        "admin_sha256": "a64faa565f7129dcf9fc47f31e6ddd92bb9de057a8709f068840e83e6c66e015",
+        "native_browser": "not executed"
+      }
+    },
+    {
       "id": "T4-M07-CONSOLE-HTTP-QUEUE",
       "work": "Qualify native browser console lifecycle cancellation and ordered idle/read responsiveness in a real authenticated worker fixture",
       "status": "pending",

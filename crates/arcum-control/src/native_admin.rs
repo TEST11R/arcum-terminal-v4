@@ -294,6 +294,17 @@ struct GrantView {
     object: Uuid,
     expires: u64,
 }
+impl GrantView {
+    fn from_session(grant: &Grant, session_expires: u64) -> Self {
+        Self {
+            id: grant.id,
+            module: grant.module,
+            subject: grant.subject,
+            object: grant.object,
+            expires: grant.expires.min(session_expires),
+        }
+    }
+}
 async fn modules(
     State(state): State<Arc<Admin>>,
     headers: HeaderMap,
@@ -313,13 +324,7 @@ async fn modules(
             match state.auth.authorize(s.operator, *id, n) {
                 Ok(p) if p.grant().action == Action::Read => {
                     let g = p.grant();
-                    grants.push(GrantView {
-                        id: g.id,
-                        module: g.module,
-                        subject: g.subject,
-                        object: g.object,
-                        expires: g.expires,
-                    });
+                    grants.push(GrantView::from_session(g, s.expires));
                 }
                 Ok(_) | Err(StoreError::Denied) => (),
                 Err(e) => return Err(status(e)),
@@ -501,4 +506,34 @@ pub async fn serve_native_admin(path: &Path) -> io::Result<()> {
         .route("/v4/admin/record", get(record))
         .with_state(state);
     axum::serve(tokio::net::TcpListener::bind(cfg.bind).await?, app).await
+}
+
+#[cfg(test)]
+mod grant_view_tests {
+    use super::*;
+
+    #[test]
+    fn listed_grant_expires_at_earlier_of_grant_and_session() {
+        let g = Grant {
+            id: Uuid::from_u128(1),
+            operator: Uuid::from_u128(2),
+            platform: Uuid::from_u128(3),
+            module: Module::Audit,
+            action: Action::Read,
+            subject: Uuid::from_u128(4),
+            object: Uuid::from_u128(5),
+            revision: 1,
+            policy_revision: 1,
+            expires: 100,
+            active: true,
+        };
+        for (session, expected) in [(50, 50), (100, 100), (120, 100)] {
+            let view = GrantView::from_session(&g, session);
+            assert_eq!(view.expires, expected);
+            assert_eq!(view.id, g.id);
+            assert_eq!(view.module, g.module);
+            assert_eq!(view.subject, g.subject);
+            assert_eq!(view.object, g.object);
+        }
+    }
 }
