@@ -231,3 +231,7 @@ Local 72fefd3 verified with signed lab binaries 0c077f9. Restored records and ve
 
 Bridge clears the Ship header on bootstrap failure. A failed operation history refresh clears both history views and shows an unavailable Server count until a successful read. An empty history shows zero active jobs.
 Local regression and bundle verification pending under T4-HISTORY-11. Remote qualification remains open.
+
+### T4-HISTORY-11 local evidence at 60f7543c8fb263975fb64a4ebdd80c7cc388c10b
+
+Passed UI tests including scripted Chromium denial and recovery, the native Chromium Console flow, 170 default workspace tests, live all-target compilation, 67 Python tests and release binary compilation. Verified the signed local archive after extraction, two authenticated restarts and separate disposable SSDB readback. See the bulk queue for per-check logs. The five transport and custody checks remain open. Continue M07 with Administration UI scope and accessibility checks. No production activation or remote qualification.

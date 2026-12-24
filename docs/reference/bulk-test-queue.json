@@ -5,12 +5,6 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
-      "id": "T4-HISTORY-11",
-      "work": "Bridge history invalidation and bootstrap identity reset",
-      "status": "pending",
-      "requires": "Supersession, denial, malformed and wrong Ship history, recovery, empty results and expired session in disposable UI tests. Rebuild embedded assets and verify the local bundle."
-    },
-    {
       "id": "T4-B08",
       "work": "real remote File Manager, xterm and MCP handover",
       "status": "blocked",
@@ -801,6 +795,14 @@
   },
   "completed_checks": [
     {
+      "id": "T4-HISTORY-11",
+      "work": "Bridge history invalidation and bootstrap identity reset",
+      "status": "passed",
+      "requires": "Supersession, denial, malformed and wrong Ship history, recovery, empty results and expired session in disposable UI tests. Rebuild embedded assets and verify the local bundle.",
+      "product_revision": "60f7543c8fb263975fb64a4ebdd80c7cc388c10b",
+      "scope": "Local Bridge UI, release build and isolated recovery only"
+    },
+    {
       "id": "T4-M08-READBACK",
       "status": "passed",
       "work": "Reconnect isolated restore copies only in a new signed smoke fixture. Compare all bootstrap rows and revisions, revalidate the Master and commercial fence, reject stale route identities and restart the original Bridge.",
@@ -1446,6 +1448,78 @@
     }
   ],
   "executed_checks": [
+    {
+      "ids": [
+        "T4-HISTORY-11"
+      ],
+      "scope": "npm test and test:browser with real Bridge assets, scripted denial, invalid rows, mismatched Ship, empty and recovered history and expired bootstrap",
+      "exit": 0,
+      "source_revision": "60f7543c8fb263975fb64a4ebdd80c7cc388c10b",
+      "log": "/workspace/lab/ui11.log"
+    },
+    {
+      "ids": [
+        "T4-HISTORY-11"
+      ],
+      "scope": "170 workspace tests offline locked",
+      "exit": 0,
+      "source_revision": "60f7543c8fb263975fb64a4ebdd80c7cc388c10b",
+      "log": "/workspace/lab/unit11.log"
+    },
+    {
+      "ids": [
+        "T4-HISTORY-11"
+      ],
+      "scope": "All workspace targets with live feature offline locked",
+      "exit": 0,
+      "source_revision": "60f7543c8fb263975fb64a4ebdd80c7cc388c10b",
+      "log": "/workspace/lab/check11.log"
+    },
+    {
+      "ids": [
+        "T4-HISTORY-11"
+      ],
+      "scope": "67 Python tests",
+      "exit": 0,
+      "source_revision": "60f7543c8fb263975fb64a4ebdd80c7cc388c10b",
+      "log": "/workspace/lab/python11.log"
+    },
+    {
+      "ids": [
+        "T4-HISTORY-11"
+      ],
+      "scope": "Offline locked release workspace binaries",
+      "exit": 0,
+      "source_revision": "60f7543c8fb263975fb64a4ebdd80c7cc388c10b",
+      "log": "/workspace/lab/build11.log"
+    },
+    {
+      "ids": [
+        "T4-HISTORY-11"
+      ],
+      "scope": "Signed lab stage and authenticated native restarts",
+      "exit": 0,
+      "source_revision": "60f7543c8fb263975fb64a4ebdd80c7cc388c10b",
+      "log": "/workspace/lab/smoke11.log"
+    },
+    {
+      "ids": [
+        "T4-HISTORY-11"
+      ],
+      "scope": "Extracted archive verified and restored rows read from isolated second engine",
+      "exit": 0,
+      "source_revision": "60f7543c8fb263975fb64a4ebdd80c7cc388c10b",
+      "log": "/workspace/lab/package11.log"
+    },
+    {
+      "ids": [
+        "T4-HISTORY-11"
+      ],
+      "scope": "Release native terminal browser flow with pinned HTTPS and Chromium",
+      "exit": 0,
+      "source_revision": "60f7543c8fb263975fb64a4ebdd80c7cc388c10b",
+      "log": "/workspace/lab/console11.log"
+    },
     {
       "ids": [
         "T4-M08-READBACK"
