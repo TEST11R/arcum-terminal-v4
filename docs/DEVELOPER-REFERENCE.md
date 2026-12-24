@@ -1055,3 +1055,34 @@ No network, credential use, extraction, export, Cargo, source/cache
 mutation or vendor output. Even a complete report marks build_ready false.
 Actual authenticated full source import and compiler/vendor/build
 qualification are independent, unchanged gates.
+
+### T4-M07-BROWSER-PREFLIGHT native browser prerequisites before Cargo
+
+The existing native browser runner now performs a no-launch preflight before
+allocating any native fixture or invoking Cargo. The actual resolved Node
+must satisfy the intersection of the locked Puppeteer Core and Sparticuz
+Chromium requirements: ^22.17.0 || ^24.0.0 || >=26.0.0, without
+prereleases. The checker binds package.json, the lockfile, the installed
+package name/version/engine metadata and actual module resolution inside
+the expected local node_modules package directory. It imports both locked
+modules through the same require.resolve plus dynamic import pattern as the
+native browser fixture, and checks the expected launch function and
+Chromium argument array without invoking either browser. No global or
+parent module substitution. Current pins remain Puppeteer Core 26.0.0 and
+Sparticuz Chromium 158.0.0; a changed engine rule requires a new qualified
+preflight. The supplied regular executable is opened only to inspect its
+header: a direct ELF machine/class/endianness mismatch with a known host is
+refused; supported shebang wrappers remain eligible with architecture
+explicitly unverified. Browser version is not probed because that would
+execute the supplied program. No binary is launched; success is a
+prerequisite observation, never native/browser qualification.
+
+Use the explicit diagnostic without an engine, Cargo or native lab:
+
+    ARCUM_FILE_BROWSER_CHROMIUM=TRUSTED_EXECUTABLE sh scripts/verify-native-bridge.sh --preflight-only
+
+Normal native verification first runs the same check, then follows its
+existing Linux non-root, pinned engine, private lab, File/Console and opt-in
+repeated Console paths. No launch policy, package lock, Node pure-test
+requirement, acceptance threshold, authority or closure gate change. The
+preflight is not independent package authenticity or browser launch proof.

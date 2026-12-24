@@ -3,9 +3,24 @@
 set -eu
 umask 077
 cd "$(dirname "$0")/.."
+case "$#:${1:-}" in
+    0:) preflight_only=0 ;;
+    1:--preflight-only) preflight_only=1 ;;
+    *) echo 'usage: verify-native-bridge.sh [--preflight-only]' >&2; exit 2 ;;
+esac
+: "${ARCUM_FILE_BROWSER_CHROMIUM:?set the fixture Chromium executable}"
+export ARCUM_FILE_BROWSER_PACKAGES="$PWD/ui/server-components"
+export ARCUM_FILE_BROWSER_RUNNER="$ARCUM_FILE_BROWSER_PACKAGES/native-bridge-browser-test.mjs"
+ARCUM_FILE_BROWSER_NODE=$(command -v node) || { echo 'missing native browser Node executable' >&2; exit 2; }
+export ARCUM_FILE_BROWSER_NODE
+"$ARCUM_FILE_BROWSER_NODE" "$ARCUM_FILE_BROWSER_PACKAGES/native-browser-preflight.mjs" \
+    "$ARCUM_FILE_BROWSER_PACKAGES" "$ARCUM_FILE_BROWSER_CHROMIUM"
+if [ "$preflight_only" = 1 ]; then
+    echo 'Browser prerequisite observations only; native tests not run, no browser launch.'
+    exit 0
+fi
 : "${ARCUM_MAP_LAB:?set an absolute disposable lab parent}"
 : "${ARCUM_SSDB_BIN:?set the pinned engine path}"
-: "${ARCUM_FILE_BROWSER_CHROMIUM:?set the fixture Chromium executable}"
 if [ "$(uname -s)" != Linux ] || [ "$(id -u)" = 0 ] || [ ! -x "$ARCUM_SSDB_BIN" ] || [ ! -x "$ARCUM_FILE_BROWSER_CHROMIUM" ]; then
     echo "Need Linux, a non-root user and executable engine and Chromium" >&2
     exit 2
@@ -17,10 +32,6 @@ export ARCUM_MAP_LAB="$lab" ARCUM_SSDB_PACING_DIR="$lab/p"
 export ARCUM_FILE_HTTP_CONFIG="$lab/r" ARCUM_FILE_HTTP_WRITE_CONFIG="$lab/w"
 export ARCUM_TERMINAL_HTTP_CONFIG="$lab/t"
 mkdir "$lab/p" "$lab/r" "$lab/w" "$lab/t"
-export ARCUM_FILE_BROWSER_PACKAGES="$PWD/ui/server-components"
-export ARCUM_FILE_BROWSER_RUNNER="$ARCUM_FILE_BROWSER_PACKAGES/native-bridge-browser-test.mjs"
-ARCUM_FILE_BROWSER_NODE=$(command -v node)
-export ARCUM_FILE_BROWSER_NODE
 cargo test --release --offline --locked -p arcum-connector --features live \
     --test native_file_fast_browser_flow -- --nocapture --test-threads=1
 mkdir "$lab/browser-console"

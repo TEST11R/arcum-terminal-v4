@@ -375,3 +375,10 @@ Baseline actual renderer synthetic fixture reproduced both false downloads (one 
   always-unqualified build readiness.
 - Reuse the same committed plan as existing fail-closed vendor preparation;
   no download, source reconstruction or archive extraction.
+
+### T4-M07-BROWSER-PREFLIGHT
+
+- Fail before Cargo/native fixture allocation if the actual resolved Node,
+  locked local browser imports or supplied direct executable architecture are
+  incompatible. Add no-launch --preflight-only and keep eligible wrapper
+  architecture explicitly unverified.

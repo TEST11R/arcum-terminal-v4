@@ -5,6 +5,26 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M07-BROWSER-PREFLIGHT",
+      "work": "Verify actual preinstalled locked native browser packages and trusted executable on qualified Linux host, then execute separate existing real browser and worker closure acceptance",
+      "status": "pending",
+      "source_revision": "fa1682bc0669fc3b3b9a2ad9c23470476c4181e3 (candidate base)",
+      "requires": "Actual Node ^22.17.0 || ^24.0.0 || >=26.0.0, locked local Puppeteer Core 26.0.0 and Sparticuz Chromium 158.0.0 with dependencies, trusted supplied Chromium executable, independent native lab/engine and authority custody for final acceptance. No browser download or keys in this prerequisite.",
+      "command": [
+        "sh",
+        "scripts/verify-native-bridge.sh",
+        "--preflight-only"
+      ],
+      "local_scope": "Actual Node v24.24.0 imports from disposable synthetic package fixtures and inert ELF/wrapper observations; actual local preflight refused missing locked Puppeteer Core, no browser or Cargo.",
+      "local_evidence": {
+        "baseline_inert_cargo_reached": true,
+        "preflight_fixture_tests_passed": 11,
+        "pure_node_suites_passed": 8,
+        "actual_preflight_exit": 2,
+        "native_browser": "not executed"
+      }
+    },
+    {
       "id": "T4-M08-CACHE-GAPS",
       "work": "Check all actual exact-lock registry archives after authorized complete pinned source input recovery; satisfy cache gaps and qualify full vendor and build separately",
       "status": "pending",
