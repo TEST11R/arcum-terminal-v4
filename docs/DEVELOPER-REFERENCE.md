@@ -1144,3 +1144,23 @@ runs from keyboard input through matching same-session exchange output
 and visible completion after the echo in xterm. This measures a fixed
 local operation only. Independent closure, slot recovery, remote execution
 and general command performance require separate evidence.
+
+### Reuse prepared offline dependencies in the native browser lab
+
+From the clean V4 root, use the same clean engine checkout and trusted,
+exclusive vendor directory used for the local build. Keep the lab outside
+both checkouts. Set the existing browser prerequisites, including the
+separately verified ARCUM_SSDB_BIN, ARCUM_FILE_BROWSER_CHROMIUM and
+ARCUM_MAP_LAB. For example, with absolute paths in the variables below:
+
+    sh scripts/build-local.sh "$PWD" "$ENGINE" "$BUILD_LAB" --build-only --vendor "$VENDOR"
+    ARCUM_CONSOLE_REPEATED=1 sh scripts/verify-native-bridge.sh --vendor "$ENGINE" "$VENDOR" --receipt "$FRESH_RECEIPT"
+
+Omit --receipt and its path for disposable evidence only. Omit
+ARCUM_CONSOLE_REPEATED for the ordinary two stages. Run --preflight-only
+separately, without vendor arguments. The wrapper checks both clean HEADs,
+the pinned revision, raw committed lock hashes, manifest and exact generated
+config before Cargo and after each successful call. Recreate the vendor
+directory with prepare_vendor.py at a fresh path if either revision changes.
+All stages use the same --config path and remain locked and offline. This
+check does not authenticate the engine executable or qualify native results.

@@ -5,6 +5,15 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M07-BROWSER-VENDOR",
+      "work": "Exercise verified offline directory sources across all native browser Cargo invocations",
+      "status": "pending",
+      "source_revision": "8c3a039faf71cf949bb8a67fa9db8ab8280ad98c (candidate base)",
+      "requires": "Clean V4 and pinned engine, exact prepared vendor, trusted SSDB and browser on isolated Linux",
+      "command": ["env", "ARCUM_CONSOLE_REPEATED=1", "sh", "scripts/verify-native-bridge.sh", "--vendor", "ENGINE_CHECKOUT", "VENDOR_DIR"],
+      "local_scope": "Inert Cargo/Node fixtures only. Native execution remains pending."
+    },
+    {
       "id": "T4-M07-CONSOLE-FIXED-OP",
       "work": "Measure separate echo and fixed worker operation completion below one second in each of 20 repeated cycles",
       "status": "pending",

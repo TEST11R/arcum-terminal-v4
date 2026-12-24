@@ -59,36 +59,7 @@ mkdir -p "$CARGO_HOME"
 vendor_config=''
 [ -z "$vendor" ] || vendor_config="$vendor/config.toml"
 check_inputs() {
-    python3 -B - "$v4" "$engine" "$vendor" "$pin" "$run" "$1" <<'CHECK_INPUTS'
-import sys, pathlib, json, hashlib
-v4, engine = map(pathlib.Path, sys.argv[1:3])
-vendor, pin, run, action = sys.argv[3], sys.argv[4], pathlib.Path(sys.argv[5]), sys.argv[6]
-sys.path.insert(0, str(v4 / 'installers'))
-from prepare_vendor import clean_revision, committed_bytes, config_text, load_locks
-roots = {'v4': v4, 'engine': engine}
-revs = {name: clean_revision(run, root, name) for name, root in roots.items()}
-locks = {name: committed_bytes(run, root, revs[name], 'Cargo.lock') for name, root in roots.items()}
-if (committed_bytes(run, v4, revs['v4'], 'SSDB-GRID-REV').decode('utf-8').strip() != pin
-        or revs['engine'] != pin):
-    raise SystemExit('engine checkout pin mismatch')
-expected = {'v4_revision': revs['v4'], 'engine_revision': pin,
-            'v4_lock_sha256': hashlib.sha256(locks['v4']).hexdigest(),
-            'engine_lock_sha256': hashlib.sha256(locks['engine']).hexdigest()}
-if vendor:
-    vendor = pathlib.Path(vendor)
-    registry, (git_package, _) = load_locks(locks['v4'], locks['engine'], pin)
-    m = json.loads((vendor / 'manifest.json').read_text())
-    receipt = {'format': 1, **expected, 'registry_packages': len(registry), 'git_package': git_package}
-    if m != receipt or (vendor / 'config.toml').read_text() != config_text(vendor, pin):
-        raise SystemExit('vendor identity/config mismatch; rebuild from exact locked sources')
-inputs = run / 'inputs.json'
-if action == 'capture':
-    with inputs.open('x') as out:
-        json.dump(expected, out, sort_keys=True)
-    (run / 'revisions.txt').write_text(f"v4={revs['v4']}\nengine={pin}\n")
-elif json.loads(inputs.read_text()) != expected:
-    raise SystemExit('source checkout changed during build; no successful artifact receipt')
-CHECK_INPUTS
+    python3 -B "$v4/installers/check_build_inputs.py" "$v4" "$engine" "$vendor" "$pin" "$run" "$1"
 }
 check_inputs capture
 run_cargo() {

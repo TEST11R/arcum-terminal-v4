@@ -29,6 +29,7 @@ class BuildRunnerTests(unittest.TestCase):
             ),
             "scripts/verify-docs.sh": "#!/bin/sh\nexit 0\n",
             "tests/test_fixture.py": "import unittest\nclass Fixture(unittest.TestCase):\n    def test_ok(self): self.assertTrue(True)\n",
+            "installers/check_build_inputs.py": (SOURCE / "installers/check_build_inputs.py").read_text(),
             "installers/prepare_vendor.py": (SOURCE / "installers/prepare_vendor.py").read_text(),
             "installers/import_source.py": (SOURCE / "installers/import_source.py").read_text(),
         })
@@ -115,6 +116,79 @@ esac
             "registry_packages": 1, "git_package": "libssdb-0.1.0",
         }))
         return root
+
+    def bridge_setup(self):
+        for name in ("scripts/verify-native-bridge.sh", "scripts/export-native-console-receipt.py"):
+            shutil.copyfile(SOURCE / name, self.v4 / name)
+        self.git(self.v4, "add", ".")
+        self.git(self.v4, "commit", "-qm", "browser fixture")
+        self.script("node", "#!/bin/sh\nexit 0\n")
+        self.script("cargo", """#!/usr/bin/env python3
+import sys, os, json
+with open(os.environ['FIXTURE_CARGO_LOG'], 'a') as out:
+    print(json.dumps(sys.argv[1:]), file=out)
+if os.environ.get('FIXTURE_CHANGE_CONFIG'):
+    with open(sys.argv[2], 'a') as config:
+        print('# modified during first call', file=config)
+if 'native_terminal_browser_repeated' in sys.argv:
+    sys.exit(97)
+""")
+        self.env.update(ARCUM_CONSOLE_REPEATED="1", ARCUM_MAP_LAB=str(self.lab),
+                        ARCUM_SSDB_BIN=self.env["FIXTURE_ELF"], ARCUM_FILE_BROWSER_CHROMIUM=self.env["FIXTURE_ELF"])
+        root = self.fixture_vendor()
+        spaced = root.rename(self.root / "vendor with spaces")
+        (spaced / "config.toml").write_text(vendor.config_text(spaced, self.pin))
+        return spaced
+
+    def bridge(self, *args):
+        return subprocess.run(["sh", str(self.v4 / "scripts/verify-native-bridge.sh"), *map(str, args)],
+                              env=self.env, capture_output=True, text=True, timeout=20)
+
+    def test_browser_vendor_forwarding(self):
+        root = self.bridge_setup()
+        receipt = self.root / "receipt.json"
+        result = self.bridge("--vendor", self.engine, root, "--receipt", receipt)
+        self.assertEqual(result.returncode, 97, result.stderr)
+        base = ["--config", str(root / "config.toml"), "test", "--release", "--offline", "--locked",
+                "-p", "arcum-connector", "--features", "live", "--test", "native_file_fast_browser_flow"]
+        self.assertEqual(list(map(json.loads, self.calls())), [
+            base + ["--", "--nocapture", "--test-threads=1"],
+            base + ["native_terminal_browser_flow", "--", "--ignored", "--exact", "--nocapture"],
+            base + ["native_terminal_browser_repeated", "--", "--ignored", "--exact", "--nocapture"]])
+        self.assertEqual(json.loads(receipt.read_text())["wrapper_exit"], 97)
+        self.assertEqual(list(self.lab.iterdir()), [])
+
+    def test_browser_vendor_change_stops_next_stage(self):
+        root = self.bridge_setup()
+        self.env["FIXTURE_CHANGE_CONFIG"] = "1"
+        result = self.bridge("--vendor", self.engine, root)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("vendor identity/config mismatch", result.stderr)
+        self.assertEqual(len(self.calls()), 1)
+        self.assertEqual(list(self.lab.iterdir()), [])
+
+    def test_browser_vendor_refusals(self):
+        root = self.bridge_setup()
+        def refuse():
+            self.assertNotEqual(self.bridge("--vendor", self.engine, root).returncode, 0)
+            self.assertEqual(self.calls(), [])
+            self.assertEqual(list(self.lab.iterdir()), [])
+        manifest = root / "manifest.json"
+        original = json.loads(manifest.read_text())
+        for key in ("v4_revision", "engine_revision", "v4_lock_sha256", "engine_lock_sha256"):
+            manifest.write_text(json.dumps({**original, key: "0" * len(original[key])}))
+            refuse()
+        manifest.write_text(json.dumps(original))
+        config = root / "config.toml"
+        config.write_text("# changed")
+        refuse()
+        config.unlink()
+        refuse()
+        config.write_text(vendor.config_text(root, self.pin))
+        (self.engine / "Cargo.lock").write_text("# changed")
+        refuse()
+        self.git(self.engine, "commit", "-qam", "wrong pin")
+        refuse()
 
     def test_explicit_build_only_produces_fixture_receipt_without_test_commands(self):
         result = self.invoke("--build-only")

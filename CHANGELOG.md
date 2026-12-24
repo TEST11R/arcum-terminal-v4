@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Native browser verification now accepts the same verified offline directory sources as local builds, including repeated Console and optional supervisor receipt runs.
+
 - Require the original committed Audit record/source index pair and valid metadata for native Administration reads and idempotent acknowledgements, preserving exact signed scope and the existing atomic append.
 
 - Corrected the opt-in repeated Console qualification observer to recognize fixed echo markers split over ordered current-session native replies without weakening the separate visible-output, timing and closure gates.

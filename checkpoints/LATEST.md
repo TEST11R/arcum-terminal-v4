@@ -857,3 +857,18 @@ synthetic exchange events. npm test and browser runner syntax passed.
 No full connector build, real PTY/browser timing, independent closure or
 slot recovery evidence. Private SSDB source still required. AI work,
 NOT RELEASE, not independently reviewed by a human specialist.
+
+Native browser offline vendor handoff on base 8c3a039. Before the change,
+the repeated inert wrapper ran three Cargo commands with zero explicit
+configs and rejected --vendor with exit 2. Both runners now share
+installers/check_build_inputs.py. After preparing fresh vendor sources
+for the exact revisions and setting the existing isolated lab variables:
+
+    ARCUM_CONSOLE_REPEATED=1 sh scripts/verify-native-bridge.sh --vendor "$ENGINE" "$VENDOR" --receipt "$FRESH_RECEIPT"
+
+109 Python tests and 11 Node preflight tests passed. Inert fixtures checked
+all three argument vectors, config changes between stages, wrong revisions,
+lock mismatches, cleanup and receipt with original exit 97. No actual
+vendor Cargo compilation, browser launch, native qualification or release.
+Full authorized pinned engine source still required. AI work, NOT RELEASE,
+not independently reviewed by a human specialist.

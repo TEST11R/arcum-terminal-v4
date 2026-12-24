@@ -2,13 +2,20 @@
 # Run as a non-root user with the pinned engine and preinstalled UI dependencies.
 set -eu
 umask 077
-cd "$(dirname "$0")/.."
+vendor=
+if [ "${1:-}" = --vendor ]; then
+    [ "$#" -ge 3 ] && [ -n "$2" ] && [ -n "$3" ] || exit 2
+    engine=$(CDPATH= cd -- "$2" && pwd -P)
+    vendor=$(CDPATH= cd -- "$3" && pwd -P)
+    shift 3
+fi
+CDPATH= cd -P "$(dirname "$0")/.."
 receipt=
 case "$#:${1:-}" in
     0:) preflight_only=0 ;;
-    1:--preflight-only) preflight_only=1 ;;
+    1:--preflight-only) [ -z "$vendor" ] || exit 2; preflight_only=1 ;;
     2:--receipt) preflight_only=0; receipt=$2; [ -n "$receipt" ] || exit 2 ;;
-    *) echo 'usage: verify-native-bridge.sh [--preflight-only | --receipt ABSOLUTE_FRESH_PATH]' >&2; exit 2 ;;
+    *) echo 'usage: verify-native-bridge.sh --preflight-only OR [--vendor ENGINE_CHECKOUT VENDOR_DIR] [--receipt ABSOLUTE_FRESH_PATH]' >&2; exit 2 ;;
 esac
 if [ -n "$receipt" ]; then
     python3 -B scripts/export-native-console-receipt.py check "$receipt"
@@ -50,15 +57,31 @@ cleanup() {
     exit "$status"
 }
 trap cleanup EXIT
+check_vendor() {
+    python3 -B installers/check_build_inputs.py "$PWD" "$engine" "$vendor" "$pin" "$lab" "$1"
+}
+if [ -n "$vendor" ]; then
+    pin=$(cat SSDB-GRID-REV)
+    check_vendor capture
+fi
+run_cargo() {
+    if [ -n "$vendor" ]; then
+        check_vendor recheck
+        command cargo --config "$vendor/config.toml" "$@"
+        check_vendor recheck
+    else
+        command cargo "$@"
+    fi
+}
 export ARCUM_MAP_LAB="$lab" ARCUM_SSDB_PACING_DIR="$lab/p"
 export ARCUM_FILE_HTTP_CONFIG="$lab/r" ARCUM_FILE_HTTP_WRITE_CONFIG="$lab/w"
 export ARCUM_TERMINAL_HTTP_CONFIG="$lab/t"
 mkdir "$lab/p" "$lab/r" "$lab/w" "$lab/t"
-cargo test --release --offline --locked -p arcum-connector --features live \
+run_cargo test --release --offline --locked -p arcum-connector --features live \
     --test native_file_fast_browser_flow -- --nocapture --test-threads=1
 mkdir "$lab/browser-console"
 export ARCUM_TERMINAL_HTTP_CONFIG="$lab/browser-console"
-cargo test --release --offline --locked -p arcum-connector --features live \
+run_cargo test --release --offline --locked -p arcum-connector --features live \
     --test native_file_fast_browser_flow native_terminal_browser_flow -- --ignored --exact --nocapture
 
 # Deliberately opt-in: the current local observer never supplies a native
@@ -66,6 +89,6 @@ cargo test --release --offline --locked -p arcum-connector --features live \
 if [ "$repeated" = 1 ]; then
     mkdir "$lab/browser-console-repeated"
     export ARCUM_TERMINAL_HTTP_CONFIG="$lab/browser-console-repeated"
-    cargo test --release --offline --locked -p arcum-connector --features live \
+    run_cargo test --release --offline --locked -p arcum-connector --features live \
         --test native_file_fast_browser_flow native_terminal_browser_repeated -- --ignored --exact --nocapture
 fi
