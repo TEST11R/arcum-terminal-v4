@@ -517,6 +517,8 @@
     ],
     "authentication": "separate protected operator session and exact native signed read grant",
     "write_routes": false,
+    "ui_scope": "Stable keyboard module controls; filter already-expired grants and record responses; enforce exact listed scope and expiry; clear on native denial or failed refresh. No server authority or route change.",
+    "real_browser_scope_qualified": false,
     "modules": [
       "ship_manager",
       "provider_manager",

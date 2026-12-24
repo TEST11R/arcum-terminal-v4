@@ -235,3 +235,9 @@ Local regression and bundle verification pending under T4-HISTORY-11. Remote qua
 ### T4-HISTORY-11 local evidence at 60f7543c8fb263975fb64a4ebdd80c7cc388c10b
 
 Passed UI tests including scripted Chromium denial and recovery, the native Chromium Console flow, 170 default workspace tests, live all-target compilation, 67 Python tests and release binary compilation. Verified the signed local archive after extraction, two authenticated restarts and separate disposable SSDB readback. See the bulk queue for per-check logs. The five transport and custody checks remain open. Continue M07 with Administration UI scope and accessibility checks. No production activation or remote qualification.
+
+### T4-M07-ADMIN-UI local scope and keyboard check
+
+The read-only native Administration renderer retains module buttons across selection to preserve keyboard focus. A module that becomes unavailable relinquishes focus to Refresh grants. An already-expired grant or record reply is refused before rendering; a record expiry may not exceed the listed grant expiry. Responses with changed grant/module/subject/object or stale selection remain refused, and failed refresh clears record and grant views. This changes no route, signed grant, session, native writer or database contract.
+
+Synthetic DOM regression on the exact Administration asset (included in `npm test`) passed, as did the existing Node checks. The locked offline Rust 1.89 optimized workspace build passed. Admin executable SHA-256 `c1438388486d19a9f8163a0c634ae91c5422d3190fe78eef5e3ee1fb3aadbe7a`. Real browser accessibility, signed native record access and M07 end-to-end qualification remain pending. No production activation.

@@ -712,3 +712,9 @@ not print authority rows. This covers bootstrap state only.
 ## Bridge history refresh
 
 Bridge clears the Ship header on bootstrap failure. A failed operation history refresh clears both history views and shows an unavailable Server count until a successful read. An empty history shows zero active jobs.
+
+### T4-M07-ADMIN-UI local scope and keyboard check
+
+The read-only native Administration renderer retains module buttons across selection to preserve keyboard focus. A module that becomes unavailable relinquishes focus to Refresh grants. An already-expired grant or record reply is refused before rendering; a record expiry may not exceed the listed grant expiry. Responses with changed grant/module/subject/object or stale selection remain refused, and failed refresh clears record and grant views. This changes no route, signed grant, session, native writer or database contract.
+
+Synthetic DOM regression on the exact Administration asset (included in `npm test`) passed, as did the existing Node checks. The locked offline Rust 1.89 optimized workspace build passed. Admin executable SHA-256 `c1438388486d19a9f8163a0c634ae91c5422d3190fe78eef5e3ee1fb3aadbe7a`. Real browser accessibility, signed native record access and M07 end-to-end qualification remain pending. No production activation.

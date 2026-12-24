@@ -5,6 +5,19 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M07-ADMIN-UI",
+      "work": "Verify real authenticated Administration UI scope and keyboard access on disposable native data",
+      "status": "pending",
+      "source_revision": "a85f6c6487e1f1740b4de08e676e6415d744d665 (candidate base; follow-up modifies only read-only renderer)",
+      "requires": "Independent signed current operator grants, native scoped records, real browser keyboard focus, expired/revoked/stale response denial, all nine module navigation; preserve read-only native authority and no production activation.",
+      "command": [
+        "node",
+        "ui/server-components/native-admin-test.mjs"
+      ],
+      "local_scope": "Synthetic DOM exact renderer regression; browser and native grant verification separately required.",
+      "local_evidence": {"node_package_exit": 0, "locked_offline_workspace_release_exit": 0, "admin_sha256": "c1438388486d19a9f8163a0c634ae91c5422d3190fe78eef5e3ee1fb3aadbe7a", "real_browser": "not executed", "native_signed_reads": "not executed"}
+    },
+    {
       "id": "T4-B08",
       "work": "real remote File Manager, xterm and MCP handover",
       "status": "blocked",
