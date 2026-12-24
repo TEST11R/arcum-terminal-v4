@@ -972,3 +972,18 @@ current record, so this guard verifies the retained predecessor, not the
 appeal request receipt or an independent human's source evidence.
 No new grant, route, record class, native schema, sanction or authority
 transition is introduced.
+
+### T4-M07-ADMIN-VERIFIED-METADATA exact persisted directory and verification records
+
+Directory readback and the existing update/predecessor guard require the
+exact Ship and positive revision with a valid committed verification time
+(nonzero, not in the future). Signed resource Verification readback now
+shares the intrinsic metadata rule with the existing writer: nonnil exact
+identity, distinct provider/verifier/reviewer, bounded nonempty resource type
+with a positive version, nonzero evidence and measurement within the
+recorded interval and not in the future. Both signatures and their existing
+separate keys and key expiry bounds are still verified. Legitimate historical
+expired attestations remain readable as evidence, not active permission.
+No changes to grant scope, authority custody, signing formats, schema,
+routes, or external signer provenance. Malformed existing records fail
+closed; do not rewrite or silently repair them.

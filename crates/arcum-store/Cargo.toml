@@ -19,6 +19,7 @@ thiserror = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+ed25519-dalek = { workspace = true }
 libssdb = { workspace = true, features = ["client"] }
 
 [[test]]

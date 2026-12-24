@@ -338,3 +338,11 @@ Baseline actual renderer synthetic fixture reproduced both false downloads (one 
   committed decision; verify the retained predecessor on appeal.
 - Reject impossible revision/state and missing/crossed evidence events
   without granting any additional review or sanction authority.
+
+### T4-M07-ADMIN-VERIFIED-METADATA
+
+- Apply the existing directory writer's metadata constraints to persisted reads
+  and update predecessors; reject future/zero verification timestamps.
+- Apply the same intrinsic Verification metadata to both signed write and
+  readback; keep valid historical evidence readable and independent signer
+  provenance pending.

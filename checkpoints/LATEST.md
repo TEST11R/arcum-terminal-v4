@@ -568,3 +568,35 @@ SSDB execution, authenticated browser, independently supplied source evidence
 and appeal receipt custody remain pending; no remote, listener, live state,
 release or signing work was performed.
 AI work, NOT RELEASE, not independently reviewed by a human specialist.
+
+### T4-M07-ADMIN-VERIFIED-METADATA exact persisted directory and verification records
+
+Directory readback and the existing update/predecessor guard require the
+exact Ship and positive revision with a valid committed verification time
+(nonzero, not in the future). Signed resource Verification readback now
+shares the intrinsic metadata rule with the existing writer: nonnil exact
+identity, distinct provider/verifier/reviewer, bounded nonempty resource type
+with a positive version, nonzero evidence and measurement within the
+recorded interval and not in the future. Both signatures and their existing
+separate keys and key expiry bounds are still verified. Legitimate historical
+expired attestations remain readable as evidence, not active permission.
+No changes to grant scope, authority custody, signing formats, schema,
+routes, or external signer provenance. Malformed existing records fail
+closed; do not rewrite or silently repair them.
+
+Candidate base `8345cf9061b341f583a9c00f08ea76903fa634ee`, Rust 1.89.0.
+Three failure-first regressions of the extracted original production predicate
+failed (exit 101): future Directory verification date, cryptographically valid
+future measurement and cryptographically valid non-independent reviewer.
+The corrected production validators passed all 40 relevant locked offline
+`arcum-store --lib` tests including distinct synthetic signatures, tampered
+signature refusal and historical expiry positive controls. Existing pinned
+Ed25519 is a test-only workspace dependency (no new runtime package). Optimized
+locked offline Admin/Operations build finished in 38.80s; SHA-256 respectively
+`adb1dc8e87dea70eb1141c4946e4a6d835735c8e3a57ead3a98093115d50bd6c`,
+`e736f565e7c5fd256a2255e3943f5bd0becb5972d3c042847158d6261ee16af0`.
+Current evidence is decoder-level and actual binaries only. Native protected
+Platform/Verification RACK ingestion and current authorized authenticated
+browser readback with qualified independent registration and signer roster
+remain unexecuted. No real signer material, live state or deployment.
+AI work, NOT RELEASE, not independently reviewed by a human specialist.

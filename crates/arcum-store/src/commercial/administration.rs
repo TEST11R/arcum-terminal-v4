@@ -294,6 +294,22 @@ pub struct ShipDirectory {
     pub revision: u64,
     pub verified_at: u64,
 }
+fn validate_directory_projection(
+    value: &ShipDirectory,
+    id: Uuid,
+    rev: u64,
+    now: u64,
+) -> Result<(), StoreError> {
+    if value.ship != id
+        || value.revision != rev
+        || rev == 0
+        || value.verified_at == 0
+        || value.verified_at > now
+    {
+        return Err(StoreError::Decode);
+    }
+    Ok(())
+}
 impl AdminAuthority {
     /// Only independent verified directory metadata, never Ship content or
     /// a user-supplied membership list. Record grant names this exact Ship.
@@ -326,9 +342,7 @@ impl AdminAuthority {
         let key = format!("@ship-directory/{}", v.ship);
         let old = self.rack.get::<ShipDirectory>(&f, &key, "SHIP_DIRECTORY")?;
         if let Some(r) = &old {
-            if r.value.ship != v.ship || r.rev != r.value.revision {
-                return Err(StoreError::Decode);
-            }
+            validate_directory_projection(&r.value, v.ship, r.rev, now)?;
             if r.value == v {
                 self.rack.check(&f)?;
                 return Ok(());
@@ -353,9 +367,7 @@ impl AdminAuthority {
             .rack
             .get::<ShipDirectory>(&f, &format!("@ship-directory/{id}"), "SHIP_DIRECTORY")?
             .ok_or(StoreError::Missing)?;
-        if r.value.ship != id || r.value.revision != r.rev {
-            return Err(StoreError::Decode);
-        }
+        validate_directory_projection(&r.value, id, r.rev, now)?;
         self.rack.check(&f)?;
         self.revalidate(p, now)?;
         Ok(r.value)
@@ -419,14 +431,29 @@ struct Attestation {
     reviewer_signature: Vec<u8>,
     key_expires: u64,
 }
+// Historical readback still exposes expired evidence as evidence, never
+// current authority. Enforce the same intrinsic identity/measurement metadata
+// as the original writer without requiring a currently active signer roster.
+fn valid_verification_metadata(v: &Verification, now: u64) -> bool {
+    v.verifier != v.reviewer
+        && v.verifier != v.provider
+        && v.reviewer != v.provider
+        && [v.id, v.provider, v.resource, v.verifier, v.reviewer]
+            .iter()
+            .all(|id| !id.is_nil())
+        && !v.resource_type.id.is_empty()
+        && v.resource_type.id.len() <= 64
+        && v.resource_type.version != 0
+        && v.evidence != [0; 32]
+        && v.measured_at <= now
+        && v.measured_at < v.expires
+}
 impl Attestation {
-    fn verify(&self) -> Result<(), StoreError> {
+    fn verify(&self, now: u64) -> Result<(), StoreError> {
         let v = &self.verification;
-        if v.verifier == v.reviewer
+        if !valid_verification_metadata(v, now)
             || self.verifier_key == self.reviewer_key
             || v.expires > self.key_expires
-            || v.evidence == [0; 32]
-            || v.measured_at >= v.expires
         {
             return Err(StoreError::Decode);
         }
@@ -448,6 +475,104 @@ impl Attestation {
         reviewed.extend_from_slice(&a);
         arcum_domain::verify_execution_outcome(&self.reviewer_key, &reviewed, &b)
             .map_err(|_| StoreError::Denied)
+    }
+}
+#[cfg(test)]
+mod immutable_record_tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+
+    fn record() -> Verification {
+        Verification {
+            id: Uuid::from_u128(1),
+            provider: Uuid::from_u128(2),
+            resource: Uuid::from_u128(3),
+            resource_type: ResourceType {
+                id: "host".into(),
+                version: 1,
+            },
+            verifier: Uuid::from_u128(4),
+            reviewer: Uuid::from_u128(5),
+            passed: true,
+            measured_at: 10,
+            expires: 20,
+            evidence: [7; 32],
+        }
+    }
+    fn signed(v: Verification) -> Attestation {
+        // Fixed synthetic keys, solely to check the production decoder.
+        let a = SigningKey::from_bytes(&[31; 32]);
+        let b = SigningKey::from_bytes(&[32; 32]);
+        let bytes = v.signing_bytes();
+        let sig = a.sign(&bytes).to_bytes();
+        let mut reviewed = b"arcum-v4/verification-review/v1\0".to_vec();
+        reviewed.extend_from_slice(&bytes);
+        reviewed.extend_from_slice(&sig);
+        Attestation {
+            verification: v,
+            verifier_key: a.verifying_key().to_bytes(),
+            reviewer_key: b.verifying_key().to_bytes(),
+            verifier_signature: sig.to_vec(),
+            reviewer_signature: b.sign(&reviewed).to_bytes().to_vec(),
+            key_expires: 30,
+        }
+    }
+    #[test]
+    fn signatures_do_not_override_independent_verification_metadata() {
+        let good = record();
+        signed(good.clone()).verify(10).unwrap();
+        signed(good.clone()).verify(31).unwrap(); // historical expired evidence
+        let mut wrong = good.clone();
+        wrong.reviewer = wrong.provider;
+        assert!(signed(wrong).verify(10).is_err());
+        let mut wrong = good.clone();
+        wrong.verifier = wrong.provider;
+        assert!(signed(wrong).verify(10).is_err());
+        let mut wrong = good.clone();
+        wrong.resource = Uuid::nil();
+        assert!(signed(wrong).verify(10).is_err());
+        let mut wrong = good.clone();
+        wrong.reviewer = Uuid::nil();
+        assert!(signed(wrong).verify(10).is_err());
+        let mut wrong = good.clone();
+        wrong.resource_type.id = String::new();
+        assert!(signed(wrong).verify(10).is_err());
+        let mut wrong = good.clone();
+        wrong.resource_type.id = "x".repeat(65);
+        assert!(signed(wrong).verify(10).is_err());
+        let mut wrong = good.clone();
+        wrong.resource_type.version = 0;
+        assert!(signed(wrong).verify(10).is_err());
+        let mut forged = signed(good);
+        forged.verifier_signature[0] ^= 1;
+        assert!(forged.verify(10).is_err());
+    }
+    #[test]
+    fn valid_signatures_cannot_project_future_measurements() {
+        let v = record();
+        let attestation = signed(v);
+        assert!(attestation.verify(9).is_err());
+        attestation.verify(10).unwrap();
+        attestation.verify(20).unwrap();
+    }
+    #[test]
+    fn existing_directory_projection_applies_committed_writer_metadata() {
+        let id = Uuid::from_u128(8);
+        let mut v = ShipDirectory {
+            ship: id,
+            active: true,
+            provider: false,
+            revision: 1,
+            verified_at: 10,
+        };
+        validate_directory_projection(&v, id, 1, 10).unwrap();
+        validate_directory_projection(&v, id, 1, 100).unwrap();
+        assert!(validate_directory_projection(&v, id, 1, 9).is_err());
+        v.verified_at = 0;
+        assert!(validate_directory_projection(&v, id, 1, 100).is_err());
+        v.verified_at = 10;
+        v.revision = 0;
+        assert!(validate_directory_projection(&v, id, 0, 100).is_err());
     }
 }
 #[derive(Clone)]
@@ -506,17 +631,7 @@ impl EvidenceStore {
         if v.verifier != p.grant.operator
             || v.verifier != keys.verifier
             || v.reviewer != keys.reviewer
-            || v.verifier == v.reviewer
-            || v.verifier == v.provider
-            || v.reviewer == v.provider
-            || [v.id, v.provider, v.resource, v.verifier, v.reviewer]
-                .iter()
-                .any(|id| id.is_nil())
-            || v.resource_type.id.is_empty()
-            || v.resource_type.id.len() > 64
-            || v.resource_type.version == 0
-            || v.evidence == [0; 32]
-            || v.measured_at > now
+            || !valid_verification_metadata(&v, now)
             || now >= v.expires
             || v.expires > keys.expires
             || keys.verifier_key == keys.reviewer_key
@@ -532,7 +647,7 @@ impl EvidenceStore {
             reviewer_signature: reviewer_sig.to_vec(),
             key_expires: keys.expires,
         };
-        attestation.verify()?;
+        attestation.verify(now)?;
         let f = self.0.fence()?;
         let key = format!("@verification/{id}");
         if let Some(old) = self.0.get::<Attestation>(&f, &key, "VERIFICATION")? {
@@ -582,7 +697,7 @@ impl EvidenceStore {
         {
             return Err(StoreError::Decode);
         }
-        r.value.verify()?;
+        r.value.verify(now)?;
         self.0.check(&f)?;
         auth.revalidate(p, now)?;
         Ok(r.value.verification)

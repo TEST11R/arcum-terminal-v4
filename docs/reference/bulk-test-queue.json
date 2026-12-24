@@ -5,6 +5,32 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M07-ADMIN-VERIFIED-METADATA",
+      "work": "Qualify independently sourced Directory and signed Verification native protected RACK ingestion and exact authenticated browser readback, including refusal of invalid metadata and historical expired evidence visibility",
+      "status": "pending",
+      "source_revision": "8345cf9061b341f583a9c00f08ea76903fa634ee (candidate base)",
+      "requires": "Disposable independently pinned native Platform/Verification RACKs, exact scoped signed synthetic grants, independently qualified registration and verifier/reviewer roster, qualified authenticated browser. No real secrets or new authority.",
+      "command": [
+        "cargo",
+        "test",
+        "--release",
+        "--locked",
+        "--offline",
+        "-p",
+        "arcum-store",
+        "--lib",
+        "immutable_record_tests"
+      ],
+      "local_scope": "Actual production predicates checked with synthetic signed records, complete relevant offline library suite, optimized binaries. Native readback not executed.",
+      "local_evidence": {
+        "baseline_failures": 3,
+        "store_lib_passed": 40,
+        "admin_release_sha256": "adb1dc8e87dea70eb1141c4946e4a6d835735c8e3a57ead3a98093115d50bd6c",
+        "operations_release_sha256": "e736f565e7c5fd256a2255e3943f5bd0becb5972d3c042847158d6261ee16af0",
+        "native_browser": "not executed"
+      }
+    },
+    {
       "id": "T4-M07-ADMIN-SIGNAL-HISTORY",
       "work": "Qualify actual native Platform/Cases Signal review, retained predecessor, appeal and independent re-review with exact authenticated browser projection",
       "status": "pending",
