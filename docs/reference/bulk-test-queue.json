@@ -5,6 +5,29 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M07-CONSOLE-SUPERVISOR-RECEIPT",
+      "work": "Qualify real repeated native browser Console failure/teardown with independent native closure and optional late supervisor observations exported before cleanup",
+      "status": "pending",
+      "source_revision": "a899c29f56b4503cedce8208cbac7fc3ef5a5b26 (candidate base)",
+      "requires": "Qualified Linux non-root native lab, actual locked browser dependencies, exact pinned SSDB and fixture, independently qualified closure observation; fresh absolute receipt outside disposable run under caller-controlled real parent. No raw browser/session/DB export.",
+      "command": [
+        "env",
+        "ARCUM_CONSOLE_REPEATED=1",
+        "sh",
+        "scripts/verify-native-bridge.sh",
+        "--receipt",
+        "ABSOLUTE_FRESH_PATH"
+      ],
+      "local_scope": "Actual shell with inert Cargo/Node fixture, late synthetic supervisor observations, strict bounded JSON field checks, original exit and cleanup. Actual native run and browser-cycle/final receipt not executed.",
+      "local_evidence": {
+        "baseline_missing_option_failures": 2,
+        "receipt_tests_passed": 8,
+        "python_tests_passed": 106,
+        "node_preflight_tests_passed": 11,
+        "native_browser": "not executed"
+      }
+    },
+    {
       "id": "T4-M07-BROWSER-PREFLIGHT",
       "work": "Verify actual preinstalled locked native browser packages and trusted executable on qualified Linux host, then execute separate existing real browser and worker closure acceptance",
       "status": "pending",

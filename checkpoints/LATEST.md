@@ -786,3 +786,53 @@ No true browser dependency imports, Chromium version/launch, native Cargo,
 socket or actual acceptance qualification was exercised. No install,
 download, signing, deployment or live state. AI work, NOT RELEASE, not
 independently reviewed by a human specialist.
+
+### T4-M07-CONSOLE-SUPERVISOR-RECEIPT optional incomplete observation export
+
+The native verification wrapper supports an optional fresh caller-selected
+absolute receipt destination. For the existing explicitly repeated Console
+lane, the EXIT handler observes the current known supervisor identity file
+and at most 20 numbered supervisor records after the Cargo invocation has
+returned and before normal disposable lab cleanup:
+
+    ARCUM_CONSOLE_REPEATED=1 sh scripts/verify-native-bridge.sh --receipt ABSOLUTE_FRESH_PATH
+
+No native claim, independent closure or browser-cycle result is inferred.
+Only these existing bounded exact-schema records and original wrapper exit
+status are exported; the native final summary and browser-cycle timing
+records currently exist only on stdout and are explicitly not persisted.
+No copying stdout, session data, commands, token, raw browser output,
+environment, DB, other files or arbitrary paths. The diagnostic records
+missing/refused identity and refused numbered records; only when a valid
+identity exists can valid numbered observations be retained. No new grant,
+worker budget, closure, launch policy or acceptance threshold change.
+
+The output parent must be an existing caller-owned real directory with no
+group/other write permission, the destination must be fresh and separate
+from the disposable run. Schema checking rejects extra or duplicate keys,
+invalid types/enum/hex values, inconsistent storage budget, oversized
+records, aliased paths and special files. The tool reads only fixed names
+under held private directory descriptors and publishes a private mode-0600
+receipt by synchronized exclusive no-replace publication. Filesystem support
+for safe hard-link publication is required; failures are explicit. Original
+wrapper exit is preserved, including export failure, and normal lab cleanup
+still occurs. A successful export only means sanitized observations saved,
+not successful native execution or qualified closure; if no receipt is
+requested, normal cleanup still retains nothing.
+
+Candidate base `a899c29f56b4503cedce8208cbac7fc3ef5a5b26`.
+The original shell rejected --receipt (exit 2) so the late supervisor
+retention and export-failure exit preservation regressions both failed.
+Corrected actual shell with inert Node/Cargo fixture saved a late valid
+numbered observation written during the last child invocation, excluded
+dummy session/temporary/extra-field data and aliased records, preserved
+original failure exit 97 and cleaned the disposable lab. Existing/aliased
+destination and concurrent destination appearance refusal, no-overwrite
+publication failure, explicit missing/refused identity, duplicate keys,
+size/type/enum/budget/alias validation and partial numbered evidence
+controls passed. Private mode-0600 output. All eight receipt tests, 106
+full Python installer tests and 11 existing Node preflight fixtures passed.
+No Rust edits/build, actual native run, browser-cycle stdout retention,
+actual closure, signing or production changes. Native repeated browser
+and independent worker closure remain unqualified. AI work, NOT RELEASE,
+not independently reviewed by a human specialist.

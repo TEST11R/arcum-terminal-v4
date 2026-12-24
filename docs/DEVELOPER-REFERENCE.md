@@ -1086,3 +1086,36 @@ existing Linux non-root, pinned engine, private lab, File/Console and opt-in
 repeated Console paths. No launch policy, package lock, Node pure-test
 requirement, acceptance threshold, authority or closure gate change. The
 preflight is not independent package authenticity or browser launch proof.
+
+### T4-M07-CONSOLE-SUPERVISOR-RECEIPT optional incomplete observation export
+
+The native verification wrapper supports an optional fresh caller-selected
+absolute receipt destination. For the existing explicitly repeated Console
+lane, the EXIT handler observes the current known supervisor identity file
+and at most 20 numbered supervisor records after the Cargo invocation has
+returned and before normal disposable lab cleanup:
+
+    ARCUM_CONSOLE_REPEATED=1 sh scripts/verify-native-bridge.sh --receipt ABSOLUTE_FRESH_PATH
+
+No native claim, independent closure or browser-cycle result is inferred.
+Only these existing bounded exact-schema records and original wrapper exit
+status are exported; the native final summary and browser-cycle timing
+records currently exist only on stdout and are explicitly not persisted.
+No copying stdout, session data, commands, token, raw browser output,
+environment, DB, other files or arbitrary paths. The diagnostic records
+missing/refused identity and refused numbered records; only when a valid
+identity exists can valid numbered observations be retained. No new grant,
+worker budget, closure, launch policy or acceptance threshold change.
+
+The output parent must be an existing caller-owned real directory with no
+group/other write permission, the destination must be fresh and separate
+from the disposable run. Schema checking rejects extra or duplicate keys,
+invalid types/enum/hex values, inconsistent storage budget, oversized
+records, aliased paths and special files. The tool reads only fixed names
+under held private directory descriptors and publishes a private mode-0600
+receipt by synchronized exclusive no-replace publication. Filesystem support
+for safe hard-link publication is required; failures are explicit. Original
+wrapper exit is preserved, including export failure, and normal lab cleanup
+still occurs. A successful export only means sanitized observations saved,
+not successful native execution or qualified closure; if no receipt is
+requested, normal cleanup still retains nothing.

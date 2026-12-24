@@ -3,11 +3,16 @@
 set -eu
 umask 077
 cd "$(dirname "$0")/.."
+receipt=
 case "$#:${1:-}" in
     0:) preflight_only=0 ;;
     1:--preflight-only) preflight_only=1 ;;
-    *) echo 'usage: verify-native-bridge.sh [--preflight-only]' >&2; exit 2 ;;
+    2:--receipt) preflight_only=0; receipt=$2; [ -n "$receipt" ] || exit 2 ;;
+    *) echo 'usage: verify-native-bridge.sh [--preflight-only | --receipt ABSOLUTE_FRESH_PATH]' >&2; exit 2 ;;
 esac
+if [ -n "$receipt" ]; then
+    python3 -B scripts/export-native-console-receipt.py check "$receipt"
+fi
 : "${ARCUM_FILE_BROWSER_CHROMIUM:?set the fixture Chromium executable}"
 export ARCUM_FILE_BROWSER_PACKAGES="$PWD/ui/server-components"
 export ARCUM_FILE_BROWSER_RUNNER="$ARCUM_FILE_BROWSER_PACKAGES/native-bridge-browser-test.mjs"
@@ -27,7 +32,24 @@ if [ "$(uname -s)" != Linux ] || [ "$(id -u)" = 0 ] || [ ! -x "$ARCUM_SSDB_BIN" 
 fi
 case "$ARCUM_MAP_LAB" in /*) ;; *) exit 2 ;; esac
 lab=$(mktemp -d "$ARCUM_MAP_LAB/b.XXXXXX")
-trap 'rm -rf -- "$lab"' EXIT
+repeated=0
+[ "${ARCUM_CONSOLE_REPEATED:-0}" != 1 ] || repeated=1
+cleanup() {
+    status=$?
+    trap - EXIT
+    if [ -n "$receipt" ]; then
+        if python3 -B scripts/export-native-console-receipt.py export "$lab" "$receipt" "$status" "$repeated"; then
+            echo 'Sanitized supervisor observations saved; not a qualification receipt.'
+        else
+            echo "Receipt export failed; original native wrapper exit $status preserved." >&2
+        fi
+    fi
+    if ! rm -rf -- "$lab"; then
+        echo "Disposable lab cleanup failed; original native wrapper exit $status preserved." >&2
+    fi
+    exit "$status"
+}
+trap cleanup EXIT
 export ARCUM_MAP_LAB="$lab" ARCUM_SSDB_PACING_DIR="$lab/p"
 export ARCUM_FILE_HTTP_CONFIG="$lab/r" ARCUM_FILE_HTTP_WRITE_CONFIG="$lab/w"
 export ARCUM_TERMINAL_HTTP_CONFIG="$lab/t"
@@ -41,7 +63,7 @@ cargo test --release --offline --locked -p arcum-connector --features live \
 
 # Deliberately opt-in: the current local observer never supplies a native
 # independent completion receipt. A failed/partial run is evidence, not pass.
-if [ "${ARCUM_CONSOLE_REPEATED:-0}" = 1 ]; then
+if [ "$repeated" = 1 ]; then
     mkdir "$lab/browser-console-repeated"
     export ARCUM_TERMINAL_HTTP_CONFIG="$lab/browser-console-repeated"
     cargo test --release --offline --locked -p arcum-connector --features live \

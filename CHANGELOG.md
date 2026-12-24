@@ -382,3 +382,10 @@ Baseline actual renderer synthetic fixture reproduced both false downloads (one 
   locked local browser imports or supplied direct executable architecture are
   incompatible. Add no-launch --preflight-only and keep eligible wrapper
   architecture explicitly unverified.
+
+### T4-M07-CONSOLE-SUPERVISOR-RECEIPT
+
+- Preserve validated existing numbered supervisor observations optionally
+  before disposable lab cleanup, including failure exits. Refuse aliased,
+  oversized, invalid or occupied receipt paths/records without exporting
+  raw stdout or session material. Independent closure remains unqualified.
