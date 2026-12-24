@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """Build lock-checked directory sources for Cargo, without network or Cargo itself."""
 import argparse
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
 import tomllib
 
-from import_source import authenticated_copy, git, REV
+from import_source import authenticated_copy, git, REV, MAX_BUNDLE
 
 REGISTRY_SOURCE = 'registry+https://github.com/rust-lang/crates.io-index'
 ENGINE_URL = 'https://github.com/TEST11R/ssdb-grid'
@@ -20,6 +22,9 @@ SAFE_NAME = re.compile(r'[A-Za-z0-9_-]+\Z')
 SAFE_VERSION = re.compile(r'[0-9][A-Za-z0-9.+-]*\Z')
 MAX_FILES = 100000
 MAX_EXPANDED = 512 * 1024**2
+MAX_LOCK_BYTES = 16 * 1024**2
+MAX_LOCK_PACKAGES = 8192
+MAX_REGISTRY_PACKAGES = 4096
 
 
 def digest(path):
@@ -29,30 +34,46 @@ def digest(path):
 
 def load_locks(v4_lock, engine_lock, pin):
     registry = {}
+    identities = {}
     git_package = None
     expected_git = f'git+{ENGINE_URL}?rev={pin}#{pin}'
     for name_of_source, lock in (('v4', v4_lock), ('engine', engine_lock)):
-        for pkg in tomllib.loads(lock.decode('utf-8'))['package']:
+        if len(lock) > MAX_LOCK_BYTES:
+            raise ValueError('excessive lockfile size')
+        packages = tomllib.loads(lock.decode('utf-8'))['package']
+        if not isinstance(packages, list) or len(packages) > MAX_LOCK_PACKAGES:
+            raise ValueError('invalid or excessive lockfile packages')
+        for pkg in packages:
+            if not isinstance(pkg, dict):
+                raise ValueError('invalid lockfile package')
             origin = pkg.get('source')
             if origin is None:
                 continue
             name, version = pkg['name'], pkg['version']
-            if not SAFE_NAME.fullmatch(name) or not SAFE_VERSION.fullmatch(version):
+            if (not isinstance(name, str) or not isinstance(version, str)
+                    or not SAFE_NAME.fullmatch(name) or not SAFE_VERSION.fullmatch(version)):
                 raise ValueError('invalid package name or version')
             key = f'{name}-{version}'
+            if len(key + '.crate') > 255:
+                raise ValueError('excessive package key length')
             if origin == REGISTRY_SOURCE:
                 checksum = pkg['checksum']
-                if not re.fullmatch(r'[0-9a-f]{64}', checksum):
+                if not isinstance(checksum, str) or not re.fullmatch(r'[0-9a-f]{64}', checksum):
                     raise ValueError('invalid package checksum')
+                if key in identities and identities[key] != (name, version):
+                    raise ValueError('conflicting package archive keys')
                 if key in registry and registry[key] != checksum:
                     raise ValueError('conflicting package checksums')
                 registry[key] = checksum
+                identities[key] = (name, version)
+                if len(registry) > MAX_REGISTRY_PACKAGES:
+                    raise ValueError('excessive registry package plan')
             elif origin == expected_git and name == 'libssdb' and name_of_source == 'v4':
                 if git_package is not None:
                     raise ValueError('duplicate private Git dependency')
                 git_package = (key, version)
             else:
-                raise ValueError('unqualified dependency source: ' + origin)
+                raise ValueError('unqualified dependency source')
     if not registry or git_package is None:
         raise ValueError('missing locked registry or pinned libssdb dependency')
     return registry, git_package
@@ -135,6 +156,102 @@ def recheck_sources(home, roots, revisions, snapshots):
             if not work.is_file() or work.is_symlink() or work.read_bytes() != content:
                 raise ValueError('source checkout changed during vendor preparation: ' + name)
 
+
+def capture_plan(home, v4, engine):
+    roots = {'v4': v4, 'engine': engine}
+    revs = {name: clean_revision(home, root, name) for name, root in roots.items()}
+    snapshots = {
+        name: {path: committed_bytes(home, root, revs[name], path)
+               for path in (('Cargo.lock', 'SSDB-GRID-REV') if name == 'v4' else ('Cargo.lock',))}
+        for name, root in roots.items()
+    }
+    pin = snapshots['v4']['SSDB-GRID-REV'].decode('utf-8').strip()
+    if not REV.fullmatch(pin) or revs['engine'] != pin:
+        raise ValueError('engine checkout pin mismatch')
+    registry, git_package = load_locks(
+        snapshots['v4']['Cargo.lock'], snapshots['engine']['Cargo.lock'], pin)
+    recheck_sources(home, roots, revs, snapshots)
+    return roots, revs, snapshots, pin, registry, git_package
+
+
+def archive_stamp(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def registry_archive_status(path, expected):
+    """Only examine one ordinary named archive, never unpack or follow a link."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return 'missing'
+    except OSError as exc:
+        return 'not-regular' if exc.errno == errno.ELOOP else 'unreadable'
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return 'not-regular'
+        if info.st_size > MAX_BUNDLE:
+            return 'oversized'
+        checksum = hashlib.sha256()
+        total = 0
+        for data in iter(lambda: os.read(fd, 1024**2), b''):
+            total += len(data)
+            if total > MAX_BUNDLE:
+                return 'oversized'
+            checksum.update(data)
+        try:
+            after = os.fstat(fd)
+            named = path.lstat()
+        except OSError:
+            return 'changed-during-read'
+        if (archive_stamp(info) != archive_stamp(after)
+                or archive_stamp(info) != archive_stamp(named)
+                or total != info.st_size):
+            return 'changed-during-read'
+        return 'verified' if checksum.hexdigest() == expected else 'checksum-mismatch'
+    except OSError:
+        return 'unreadable'
+    finally:
+        os.close(fd)
+
+
+
+def cache_report(v4, engine, crate_cache):
+    """Observe exact locked registry archive coverage, not build readiness.
+
+    The only filesystem writes are the empty hermetic temporary Git HOME,
+    removed on return. Sources/cache/destination are never written; no Cargo,
+    download, archive extraction, credentials, or Git dependency export.
+    """
+    v4, engine = (Path(p).resolve(strict=True) for p in (v4, engine))
+    crate_cache = Path(crate_cache).resolve()
+    if crate_cache.exists() and not crate_cache.is_dir():
+        raise ValueError('crate cache must be a directory')
+    with tempfile.TemporaryDirectory(prefix='.vendor-audit-') as tmp:
+        home = Path(tmp)
+        roots, revs, snapshots, pin, registry, _ = capture_plan(home, v4, engine)
+        gaps = []
+        verified = 0
+        for key, expected in sorted(registry.items()):
+            name = key + '.crate'
+            status = registry_archive_status(crate_cache / name, expected)
+            if status == 'verified':
+                verified += 1
+            else:
+                gaps.append({'crate': name, 'status': status, 'expected_sha256': expected})
+        # If a concurrent builder moves either source, no report shall describe
+        # its new lockfile using observations of the previous package plan.
+        recheck_sources(home, roots, revs, snapshots)
+        return {
+            'format': 1, 'kind': 'locked-registry-cache-observation',
+            'v4_revision': revs['v4'], 'engine_revision': pin,
+            'v4_lock_sha256': hashlib.sha256(snapshots['v4']['Cargo.lock']).hexdigest(),
+            'engine_lock_sha256': hashlib.sha256(snapshots['engine']['Cargo.lock']).hexdigest(),
+            'required_registry_archives': len(registry), 'verified_registry_archives': verified,
+            'gaps': gaps, 'registry_checksums_complete': not gaps,
+            'vendor_created': False, 'build_ready': False,
+        }
+
 def prepare(v4, engine, crate_cache, destination):
     v4, engine, crate_cache = (Path(p).resolve(strict=True) for p in (v4, engine, crate_cache))
     destination = Path(destination).absolute()
@@ -152,19 +269,7 @@ def prepare(v4, engine, crate_cache, destination):
         with tempfile.TemporaryDirectory(prefix='.vendor-scratch-', dir=destination.parent) as tmp:
             scratch = Path(tmp)
             home = scratch / 'home'; home.mkdir(mode=0o700)
-            roots = {'v4': v4, 'engine': engine}
-            revs = {name: clean_revision(home, root, name) for name, root in roots.items()}
-            snapshots = {
-                name: {path: committed_bytes(home, root, revs[name], path)
-                       for path in (('Cargo.lock', 'SSDB-GRID-REV') if name == 'v4' else ('Cargo.lock',))}
-                for name, root in roots.items()
-            }
-            pin = snapshots['v4']['SSDB-GRID-REV'].decode('utf-8').strip()
-            if not REV.fullmatch(pin) or revs['engine'] != pin:
-                raise ValueError('engine checkout pin mismatch')
-            registry, (git_key, version) = load_locks(
-                snapshots['v4']['Cargo.lock'], snapshots['engine']['Cargo.lock'], pin)
-            recheck_sources(home, roots, revs, snapshots)
+            roots, revs, snapshots, pin, registry, (git_key, version) = capture_plan(home, v4, engine)
             for key, checksum in sorted(registry.items()):
                 archive = scratch / 'crate'
                 authenticated_copy(crate_cache / (key + '.crate'), checksum, archive)
@@ -223,11 +328,20 @@ def prepare(v4, engine, crate_cache, destination):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    for name in ('v4', 'engine', 'crate_cache', 'destination'): p.add_argument(name)
+    for name in ('v4', 'engine', 'crate_cache'):
+        p.add_argument(name)
+    p.add_argument('destination', nargs='?')
+    p.add_argument('--check-cache', action='store_true', help='read-only report of every locked registry cache gap')
     a = p.parse_args()
+    if a.check_cache == (a.destination is not None):
+        p.error('provide a fresh vendor destination or --check-cache, not both')
     try:
+        if a.check_cache:
+            report = cache_report(a.v4, a.engine, a.crate_cache)
+            print(json.dumps(report, sort_keys=True))
+            raise SystemExit(3 if report['gaps'] else 0)
         path = prepare(a.v4, a.engine, a.crate_cache, a.destination)
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, tarfile.TarError) as exc:
         p.exit(1, f'vendor preparation refused: {exc}\n')
     print(f'Lock-checked directory sources prepared: {path / "config.toml"}; Cargo build remains required.')
 

@@ -367,3 +367,11 @@ Baseline actual renderer synthetic fixture reproduced both false downloads (one 
 - Fix vendor preflight to use exact committed lock bytes and refuse
   observed source changes or missing artifacts; local-only build receipt
   marks all tests not run.
+
+### T4-M08-CACHE-GAPS
+
+- Add exact-lock read-only complete registry archive gap report, with
+  deterministic checksum/missing/invalid reasons, bounded key handling and
+  always-unqualified build readiness.
+- Reuse the same committed plan as existing fail-closed vendor preparation;
+  no download, source reconstruction or archive extraction.

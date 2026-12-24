@@ -52,6 +52,12 @@ Use independently authenticated SHA-256 values and exact revisions for self-cont
 
     python3 installers/import_source.py V4_BUNDLE V4_SHA256 V4_REV ENGINE_BUNDLE ENGINE_SHA256 ENGINE_REV FRESH_SOURCE_PREFIX
 
+Before creating the vendor tree, report the complete locked registry cache gaps without preparing a destination:
+
+    python3 installers/prepare_vendor.py V4_CHECKOUT ENGINE_CHECKOUT CRATE_CACHE --check-cache
+
+This accepts the same exact clean Git checkouts and pinned committed lock plan as normal vendor preparation. It reads only each required ordinary .crate archive, never follows a symlink, never extracts, downloads, accesses credentials or runs Cargo. A missing cache directory is reported as missing archives, not created. JSON includes the captured revisions and lock digests, unique required and checksum-verified registry counts, a sorted list of all gaps (archive filename, locked SHA-256 and reason), and always declares build_ready and vendor_created false. Reasons include missing, checksum-mismatch, not-regular, unreadable, oversized and changed-during-read. The plan is bounded to 4096 unique registry packages with 255-byte filenames and the existing 512 MiB per-archive limit. Exit 0 means no observed registry checksum gaps, exit 3 means gaps remain, and exit 1 means the input/plan was refused; none establishes build qualification. The normal destination-based vendor preparation remains a separate fail-closed operation. Full pinned private source import, compiler, actual dependency extraction, locked build and native tests still remain independently required.
+
 After the Rust/cache archive import from the preceding section, prepare locked local directory sources:
 
     python3 installers/prepare_vendor.py FRESH_SOURCE_PREFIX/v4 FRESH_SOURCE_PREFIX/ssdb-grid CRATE_CACHE_DIR FRESH_VENDOR_DIR

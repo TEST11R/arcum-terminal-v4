@@ -1038,3 +1038,20 @@ directory and explicitly records all tests not run. This is local lab
 build evidence only, not a package signature, install/stage input, platform
 qualification, native browser pass or service activation. No versioned
 manifest format or native authority change.
+
+### T4-M08-CACHE-GAPS deterministic exact-lock registry observations
+
+The existing offline vendor tool supports a non-mutating --check-cache
+diagnostic, using the same captured exact clean source revisions, committed
+engine pin and lock bytes and shared deduplicated package plan as the
+existing fail-closed destination operation. It checks every required
+ordinary archive by locked SHA-256, refuses alias and special-file reads,
+bounds package count, key length, lock sizes and archive bytes, and emits
+only sorted gap filename, expected digest and reason, counts, revisions and
+lock hashes. Conflicting checksums or archive keys, invalid origins and
+observed source moves refuse the report. Exit 0 is complete observed
+registry checksum coverage, 3 indicates gaps, and 1 refuses input.
+No network, credential use, extraction, export, Cargo, source/cache
+mutation or vendor output. Even a complete report marks build_ready false.
+Actual authenticated full source import and compiler/vendor/build
+qualification are independent, unchanged gates.

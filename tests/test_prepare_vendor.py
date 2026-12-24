@@ -148,6 +148,126 @@ class VendorTests(unittest.TestCase):
         self.assertEqual(manifest["v4_lock_sha256"], hashlib.sha256(lock.read_bytes()).hexdigest())
         self.assertEqual(manifest["registry_packages"], 1)
 
+    def audit_cli(self):
+        return subprocess.run([sys.executable, str(Path(vendor.__file__)),
+                               str(self.v4), str(self.engine), str(self.cache), "--check-cache"],
+                              capture_output=True, text=True, timeout=15)
+
+    def add_registry(self, root, name, version, checksum):
+        lock = root / "Cargo.lock"
+        lock.write_text(lock.read_text() + (
+            f'[[package]]\nname="{name}"\nversion="{version}"\n'
+            f'source="{vendor.REGISTRY_SOURCE}"\nchecksum="{checksum}"\n'
+        ))
+        self.git(root, "commit", "-qam", "fixture locked registry addition")
+
+    def test_cache_report_lists_all_gaps_in_sorted_order_and_never_extracts(self):
+        # One correct shared archive (count once), one changed archive,
+        # two absent archives, and an unrelated cache file.
+        self.add_registry(self.v4, "zmissing", "2.0.0", "2"*64)
+        self.add_registry(self.v4, "bad", "3.0.0", "3"*64)
+        self.add_registry(self.v4, "amissing", "1.0.0", "4"*64)
+        bad = self.cache / "bad-3.0.0.crate"
+        bad.write_bytes(b"not the locked archive")
+        (self.cache / "unrelated.crate").write_bytes(b"ignored")
+        before = {p.name: p.read_bytes() for p in self.cache.iterdir()}
+        result = self.audit_cli()
+        self.assertEqual(result.returncode, 3, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["required_registry_archives"], 4)
+        self.assertEqual(report["verified_registry_archives"], 1)
+        self.assertEqual(report["gaps"], [
+            {"crate":"amissing-1.0.0.crate","status":"missing","expected_sha256":"4"*64},
+            {"crate":"bad-3.0.0.crate","status":"checksum-mismatch","expected_sha256":"3"*64},
+            {"crate":"zmissing-2.0.0.crate","status":"missing","expected_sha256":"2"*64},
+        ])
+        self.assertFalse(report["build_ready"])
+        self.assertFalse(report["vendor_created"])
+        self.assertEqual(before,{p.name:p.read_bytes() for p in self.cache.iterdir()})
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(self.audit_cli().stdout, result.stdout)
+        self.refuse()  # original default stays fail-closed
+
+    def test_cache_complete_is_checksum_observation_not_build_readiness(self):
+        result = self.audit_cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["gaps"], [])
+        self.assertEqual(report["required_registry_archives"], 1)
+        self.assertEqual(report["verified_registry_archives"], 1)
+        self.assertFalse(report["build_ready"])
+        self.assertFalse(report["vendor_created"])
+        self.assertEqual(report["v4_revision"], self.git(self.v4,"rev-parse","HEAD").strip())
+        self.assertEqual(report["engine_revision"], self.pin)
+        self.assertEqual(report["v4_lock_sha256"], vendor.digest(self.v4/"Cargo.lock"))
+        self.assertEqual(report["engine_lock_sha256"], vendor.digest(self.engine/"Cargo.lock"))
+        self.assertFalse(self.dest.exists())
+
+    def test_cache_report_rejects_lock_conflict_before_report(self):
+        self.add_registry(self.v4, "fixture", "1.0.0", "9"*64)
+        result = self.audit_cli()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("conflicting package checksums", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_cache_report_does_not_follow_alias_or_block_on_special_file(self):
+        import os
+        self.add_registry(self.v4, "alias", "1.0.0", self.sha)
+        self.add_registry(self.v4, "fifo", "1.0.0", self.sha)
+        (self.cache/"alias-1.0.0.crate").symlink_to(self.crate)
+        os.mkfifo(self.cache/"fifo-1.0.0.crate")
+        result = self.audit_cli()
+        self.assertEqual(result.returncode, 3, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual([(item["crate"],item["status"]) for item in report["gaps"]],
+                         [("alias-1.0.0.crate","not-regular"),("fifo-1.0.0.crate","not-regular")])
+        self.assertFalse(report["build_ready"])
+
+    def test_cache_report_rejects_conflicting_archive_key_and_excessive_plan(self):
+        self.add_registry(self.v4, "a", "1-2.0.0", self.sha)
+        self.add_registry(self.v4, "a-1", "2.0.0", self.sha)
+        result = self.audit_cli()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("conflicting package archive keys", result.stderr)
+        self.assertEqual(result.stdout, "")
+        with patch.object(vendor, "MAX_REGISTRY_PACKAGES", 1):
+            with self.assertRaisesRegex(ValueError, "excessive registry package plan"):
+                vendor.cache_report(self.v4,self.engine,self.cache)
+
+    def test_missing_cache_directory_and_oversized_archive_do_not_write(self):
+        absent = self.root / "absent"
+        with patch.object(vendor, "authenticated_copy", side_effect=AssertionError("no copy")), patch.object(vendor, "extract", side_effect=AssertionError("no extraction")):
+            report = vendor.cache_report(self.v4,self.engine,absent)
+            self.assertFalse(absent.exists())
+            self.assertEqual(report["gaps"][0]["status"], "missing")
+            with patch.object(vendor, "MAX_BUNDLE", 1):
+                report = vendor.cache_report(self.v4,self.engine,self.cache)
+                self.assertEqual(report["gaps"][0]["status"], "oversized")
+
+    def test_cache_report_refuses_source_move_during_observation(self):
+        actual = vendor.registry_archive_status
+        def moved(*args):
+            status = actual(*args)
+            self.advance_v4_lock()
+            return status
+        with patch.object(vendor,"registry_archive_status",side_effect=moved):
+            with self.assertRaisesRegex(ValueError,"source checkout changed"):
+                vendor.cache_report(self.v4,self.engine,self.cache)
+        self.assertFalse(self.dest.exists())
+
+    def test_cache_report_refuses_changed_named_archive(self):
+        actual = vendor.os.read
+        changed = False
+        def change(fd, length):
+            nonlocal changed
+            block = actual(fd, length)
+            if not changed:
+                changed = True
+                self.crate.write_bytes(b"changed during read")
+            return block
+        with patch.object(vendor.os, "read", side_effect=change):
+            self.assertEqual(vendor.registry_archive_status(self.crate,self.sha), "changed-during-read")
+
     def test_existing_vendor_preserved(self):
         self.dest.mkdir();marker=self.dest/'keep';marker.write_text('keep')
         with self.assertRaises(ValueError):self.prepare()

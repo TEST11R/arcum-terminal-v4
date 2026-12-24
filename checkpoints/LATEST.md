@@ -704,3 +704,36 @@ toolchain and the full pinned private SSDB source checkout is unavailable.
 No anonymous private clone or source reconstruction. No listener, actual
 native/browser qualification, live state, signing or deployment.
 AI work, NOT RELEASE, not independently reviewed by a human specialist.
+
+### T4-M08-CACHE-GAPS deterministic exact-lock registry observations
+
+The existing offline vendor tool supports a non-mutating --check-cache
+diagnostic, using the same captured exact clean source revisions, committed
+engine pin and lock bytes and shared deduplicated package plan as the
+existing fail-closed destination operation. It checks every required
+ordinary archive by locked SHA-256, refuses alias and special-file reads,
+bounds package count, key length, lock sizes and archive bytes, and emits
+only sorted gap filename, expected digest and reason, counts, revisions and
+lock hashes. Conflicting checksums or archive keys, invalid origins and
+observed source moves refuse the report. Exit 0 is complete observed
+registry checksum coverage, 3 indicates gaps, and 1 refuses input.
+No network, credential use, extraction, export, Cargo, source/cache
+mutation or vendor output. Even a complete report marks build_ready false.
+Actual authenticated full source import and compiler/vendor/build
+qualification are independent, unchanged gates.
+
+Candidate base `f8e2389e36073fdb48da5c4efd59854b8f4c7669`.
+Four baseline tests failed because the original CLI required a destination
+and rejected --check-cache (exit 2). Corrected diagnostic executed against
+real disposable Git revisions and archive fixtures: one valid shared
+archive counted once, simultaneous missing/checksum mismatch reported in
+sorted order, complete cache explicitly not build-ready, unsafe aliases
+and FIFOs refused, conflicting archive keys/checksums and bounded plans
+refused, absent cache left absent, oversized and observed archive/source
+drift refused. Existing vendor creation remains fail-closed. All 19 vendor
+tests and 98 full Python installer tests passed. Actual full source and
+cache inventory unavailable locally (the private pinned engine checkout
+and Rust compiler remain missing); fixture coverage is not a scan of the
+production dependency inputs. No native/browser qualification, network
+fetch, key use, real artifact compilation, signing or deployment.
+AI work, NOT RELEASE, not independently reviewed by a human specialist.

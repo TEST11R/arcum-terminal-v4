@@ -5,6 +5,28 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M08-CACHE-GAPS",
+      "work": "Check all actual exact-lock registry archives after authorized complete pinned source input recovery; satisfy cache gaps and qualify full vendor and build separately",
+      "status": "pending",
+      "source_revision": "f8e2389e36073fdb48da5c4efd59854b8f4c7669 (candidate base)",
+      "requires": "Complete independently authenticated clean V4 and pinned SSDB source checkouts and their actual archive cache. No credentials exposed. Vendor/build separate.",
+      "command": [
+        "python3",
+        "installers/prepare_vendor.py",
+        "V4_CHECKOUT",
+        "ENGINE_CHECKOUT",
+        "CRATE_CACHE",
+        "--check-cache"
+      ],
+      "local_scope": "Actual disposable Git locks and synthetic archive checksum fixtures, all gaps and bounds; no real private full engine checkout, cache scan, extraction or compilation.",
+      "local_evidence": {
+        "baseline_missing_mode_failures": 4,
+        "vendor_tests_passed": 19,
+        "python_tests_passed": 98,
+        "actual_combined_cache": "not executed"
+      }
+    },
+    {
       "id": "T4-M08-BUILD-ONLY",
       "work": "Run actual build-only locked offline optimized engine plus V4 builds with complete authenticated pinned source and verified toolchain; independently verify artifact receipt, then qualify full native tests separately",
       "status": "pending",
