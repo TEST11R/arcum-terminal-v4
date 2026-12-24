@@ -8,7 +8,8 @@ function element(){
   replaceChildren(){this.children=[];this.textContent='';},append(...nodes){this.children.push(...nodes);},
   addEventListener(type,fn){this[type]=fn;},querySelectorAll(){return [];},setAttribute(){}};
 }
-const document={body:element(),createElement:element,querySelectorAll:()=>[],addEventListener(){},
+const docEvents=new Map();
+const document={body:element(),createElement:element,querySelectorAll:()=>[],addEventListener(type,fn){docEvents.set(type,fn);},
  getElementById(id){if(!elements.has(id))elements.set(id,{...element(),parentElement:element()});return elements.get(id);}};
 let fetcher;
 const ctx=vm.createContext({document,fetch:(...args)=>fetcher(...args),AbortController,DOMException,setTimeout,clearTimeout});
@@ -97,7 +98,7 @@ assert.equal(vm.runInContext("moduleFor(a,'files').id",ctx),'server.file-manager
 assert.equal(vm.runInContext("moduleFor(a,'terminal').id",ctx),'server.xterm');
 assert.equal(vm.runInContext("moduleFor({...a,resource_type:{id:'server',version:2}},'files')",ctx),undefined);
 assert.equal(vm.runInContext("moduleFor({...a,resource_type:{id:'storage',version:1}},'files')",ctx),undefined);
-vm.runInContext("workspaceData={resource:a,tools:[],file_manager:false};setTab('files')",ctx);
+vm.runInContext("workspaceData={resource:a,tools:[],file_manager:false,visibility_expires:Math.floor(Date.now()/1000)+60};setTab('files')",ctx);
 assert.equal(document.getElementById('workspace-tab-note').dataset.inventoryModule,'server.file-manager');
 assert.match(document.getElementById('workspace-tab-note').textContent,/File Manager is unavailable/);
 assert.equal(document.getElementById('file-manager').hidden,true);
@@ -112,7 +113,7 @@ console.log('Inventory module mapping and authorization display checks passed.')
 // A newer Server schema is still Inventory, but must not inherit v1 module tabs.
 const unsupported={...a,id:'future-server',resource_type:{id:'server',version:2},ship_id:'ship'};
 ctx.unsupported=unsupported;
-vm.runInContext("inventoryData={resources:[a,unsupported],relations:[]};workspaceData={resource:a,tools:[],file_manager:false};setTab('files')",ctx);
+vm.runInContext("inventoryData={resources:[a,unsupported],relations:[]};workspaceData={resource:a,tools:[],file_manager:false,visibility_expires:Math.floor(Date.now()/1000)+60};setTab('files')",ctx);
 assert.equal(document.getElementById('workspace-tab-note').dataset.inventoryModule,'server.file-manager');
 fetcher=stalled;
 const pendingUnsupported=ctx.workspace(unsupported,'files');
@@ -150,3 +151,119 @@ assert.equal(document.getElementById('workspace-state').textContent,'Signed devi
 assert.match(document.getElementById('observation').children.at(-1).textContent,/No fresh signed sample/);
 vm.runInContext("clearWork()",ctx);
 console.log('Signed observation expiry display checks passed.');
+
+// A resource workspace cannot remain operational while the navigation hides it.
+// Mock the renderer's File Manager mount only; the actual Bridge lifecycle is executed.
+let mountCalls=0,disposeCalls=0;
+ctx.ArcumFiles={mount(){mountCalls++;return ()=>{disposeCalls++;};}};
+const currentResource={...a,ship_id:'ship'};
+ctx.currentResource=currentResource;
+const liveView=()=>({resource:currentResource,tools:[{id:'read',operation:'FileRead',capability:'FilesRead',version:1,availability:'candidate',grants:[grant],valid_until:Math.floor(Date.now()/1000)+60}],file_manager:true,mode:'ready',origin:'fixture',visibility_expires:Math.floor(Date.now()/1000)+60});
+vm.runInContext("shipId='ship';inventoryData={resources:[currentResource],relations:[]};navigate('servers')",ctx);
+fetcher=async()=>({ok:true,json:async()=>liveView()});
+await ctx.workspace(currentResource,'files');
+assert.equal(mountCalls,1);
+assert.equal(document.getElementById('file-manager').hidden,false);
+ctx.navigate('terminal');
+const hiddenDisposes=disposeCalls,hiddenFileManager=document.getElementById('file-manager').hidden,hiddenView=vm.runInContext('workspaceData',ctx);
+ctx.clearWork();ctx.navigate('servers');
+const beforeExpired=mountCalls;
+fetcher=async()=>({ok:true,json:async()=>({...liveView(),visibility_expires:Math.floor(Date.now()/1000)-1})});
+await ctx.workspace(currentResource,'files');
+const staleMounts=mountCalls-beforeExpired;
+ctx.clearWork();
+assert.deepEqual([hiddenDisposes,hiddenFileManager,hiddenView===null,staleMounts],[1,true,true,0],'Hidden workspace disposed and already-expired reply never mounted');
+console.log('Bridge hidden workspace disposal and expired authority reply refusal passed.');
+
+// A late response from a transport that disregards cancellation must never
+// render or mount while the operator is on a non-workspace page.
+let lateResolve,lateSignal;
+fetcher=(_url,options)=>{lateSignal=options.signal;return new Promise(resolve=>{lateResolve=resolve;});};
+const beforeLate=mountCalls;
+const lateWorkspace=ctx.workspace(currentResource,'files');
+ctx.navigate('activity');
+assert.equal(lateSignal.aborted,true);
+lateResolve({ok:true,json:async()=>liveView()});
+await lateWorkspace;
+assert.equal(mountCalls,beforeLate);
+assert.equal(vm.runInContext('workspaceData',ctx),null);
+assert.equal(document.getElementById('workspace-title').textContent,'Select a resource');
+// Returning to Servers only restores a view after an explicit resource choice.
+ctx.navigate('servers');
+assert.equal(mountCalls,beforeLate);
+
+// Leaving the workspace also cancels pending/open Console lifetime, even
+// though no actual remote transport is used in this fixture.
+let consoleClosed=0;
+ctx.closeTestConsole=()=>{consoleClosed++;};
+vm.runInContext("consoleAbort=new AbortController();consoleDispose=closeTestConsole;globalThis.pendingConsoleSignal=consoleAbort.signal",ctx);
+ctx.navigate('ships');
+assert.equal(ctx.pendingConsoleSignal.aborted,true);
+assert.equal(consoleClosed,1);
+ctx.navigate('servers');
+
+// Virtual clock simulates a suspended browser whose timer has not run yet.
+const nativeDate=Date;let clock=Date.now();
+ctx.Date=class extends nativeDate{static now(){return clock;}};
+let timerKey=0;const fakeTimers=new Map();
+ctx.setTimeout=(fn,ms)=>{const id=++timerKey;fakeTimers.set(id,{fn,ms});return id;};
+ctx.clearTimeout=id=>fakeTimers.delete(id);
+const until=Math.floor(clock/1000)+10;
+const boundedView={...liveView(),visibility_expires:until,tools:[{...liveView().tools[0],valid_until:until}]};
+fetcher=async()=>({ok:true,json:async()=>boundedView});
+await ctx.workspace(currentResource,'files');
+const beforeTab=mountCalls,beforeDispose=disposeCalls;
+clock=(until+1)*1000;
+ctx.setTab('files');
+assert.equal(mountCalls,beforeTab,'Tab activation must re-check expiry even if timer has not fired');
+assert.equal(disposeCalls,beforeDispose+1);
+assert.equal(vm.runInContext('workspaceData',ctx),null);
+assert.match(document.getElementById('workspace-state').textContent,/Authority view expired/);
+
+// Missing/malformed or expired candidate/tool/visibility deadlines never mount.
+const nextExpiry=Math.floor(clock/1000)+60;
+const good={...boundedView,visibility_expires:nextExpiry,tools:[{...boundedView.tools[0],valid_until:nextExpiry}]};
+for(const candidate of [{...good,visibility_expires:'bad'}, {...good,tools:[{...good.tools[0],valid_until:null}]}, {...good,tools:[{...good.tools[0],valid_until:nextExpiry-61}]}, {...good,server:{expires_at:0}}]){
+ const before=mountCalls;
+ fetcher=async()=>({ok:true,json:async()=>candidate});
+ await ctx.workspace(currentResource,'files');
+ assert.equal(mountCalls,before);
+ assert.equal(vm.runInContext('workspaceData',ctx),null);
+}
+
+// Console connect click also checks expiry before dynamic import/open, so a
+// delayed timer cannot enter the native transport path with a stale view.
+const consoleUntil=Math.floor(clock/1000)+1;
+ctx.consoleView={...good,terminal_ready:true,file_manager:false,visibility_expires:consoleUntil,tools:[{...good.tools[0],operation:'TerminalOpen',valid_until:consoleUntil}]};
+vm.runInContext("workspaceData=consoleView;tab='terminal';showConsole(consoleView)",ctx);
+const openConsole=document.getElementById('native-console').children[0];
+clock=(consoleUntil+1)*1000;
+await openConsole.click();
+assert.equal(vm.runInContext('workspaceData',ctx),null);
+assert.equal(document.getElementById('native-console').hidden,true);
+assert.match(document.getElementById('workspace-state').textContent,/Authority view expired/);
+
+// For a long valid deadline, the platform's maximum timer interval is only
+// a checkpoint. It must re-arm without clearing a still-current view.
+const longUntil=Math.floor(clock/1000)+4_000_000;
+const longView={...good,visibility_expires:longUntil,tools:[{...good.tools[0],valid_until:longUntil}]};
+fetcher=async()=>({ok:true,json:async()=>longView});
+await ctx.workspace(currentResource,'files');
+const [longTimer]=[...fakeTimers].filter(([,t])=>t.ms===2147483647);
+assert.ok(longTimer);
+clock+=longTimer[1].ms;fakeTimers.delete(longTimer[0]);longTimer[1].fn();
+assert.equal(vm.runInContext('workspaceData!==null',ctx),true);
+assert.ok([...fakeTimers.values()].some(t=>t.ms<2147483647));
+ctx.clearWork();
+assert.equal(fakeTimers.size,0);
+// Returning to a visible browser tab must also re-check before exposing data.
+const resumeUntil=Math.floor(clock/1000)+5;
+fetcher=async()=>({ok:true,json:async()=>({...longView,visibility_expires:resumeUntil,tools:[{...longView.tools[0],valid_until:resumeUntil}]})});
+await ctx.workspace(currentResource,'files');
+clock=(resumeUntil+1)*1000;
+const beforeVisible=mountCalls;
+docEvents.get('visibilitychange')();
+assert.equal(mountCalls,beforeVisible);
+assert.equal(vm.runInContext('workspaceData',ctx),null);
+assert.equal(fakeTimers.size,0);
+console.log('Bridge late hidden response, Console close, delayed expiry, malformed deadlines and long timer checkpoint passed.');

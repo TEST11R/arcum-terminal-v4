@@ -549,6 +549,7 @@
     "bootstrap": "GET /v4/ship/bootstrap; current member mode and own unexpired grants at one rechecked native fence; separate legacy read routes retained",
     "workspace": "GET /v4/ship/workspace",
     "workspace_loading": "Server tabs render immediately; no operations until a current grant-scoped response. Slow notice after 5 seconds, read timeout after 70 seconds, manual retry on transient failure. No route or response shape change.",
+    "workspace_lifecycle": "Leaving Bridge/Inventory/Servers clears workspace, closes local module lifetimes and cancels pending read. Existing visibility/server/tool deadline checked before render, tab/Console activation and visibility resume; no automatic reload or replay.",
     "server_field": "nullable; only exact server type",
     "operations": [
       "server_describe",

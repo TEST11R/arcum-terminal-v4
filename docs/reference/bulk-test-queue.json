@@ -5,6 +5,28 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M07-WORKSPACE-LIFETIME",
+      "work": "Qualify real authenticated resource workspace navigation, close/cancellation and current authority deadline in native browser",
+      "status": "pending",
+      "source_revision": "61c53c547251d0f787c98dcb859d0f2c0fc9528b (candidate base)",
+      "requires": "Native authenticated browser with exact selected resource grants, hidden page navigation during pending native read/Console open, independent worker closure, deadline expiry/suspension and no replay.",
+      "command": [
+        "npm",
+        "--prefix",
+        "ui/server-components",
+        "test"
+      ],
+      "local_scope": "Actual Bridge renderer in synthetic DOM/virtual clock; no actual listener or worker lifecycle verified.",
+      "local_evidence": {
+        "node_package_exit": 0,
+        "separate_visibility_resume_exit": 0,
+        "locked_offline_operations_release_exit": 0,
+        "operations_sha256": "239977bc9ee492267b48fc455981569cfa02349777a9b40c2b830366ae6023b6",
+        "real_browser": "not executed",
+        "native_worker_closure": "not executed"
+      }
+    },
+    {
       "id": "T4-M07-FILE-DENIAL",
       "work": "Qualify real authenticated File Manager source denial, stale view invalidation and explicit refresh in disposable native browser",
       "status": "pending",
