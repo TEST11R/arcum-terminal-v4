@@ -598,6 +598,7 @@
         "stat_response": "identity",
         "remove_request": "optional signed expected_identity"
       },
+      "download_confirmation": "Fresh positive-length FileRead including empty files; one-byte lookahead below 32 KiB and exact length; at cap independently recheck signed stat size and identity, non-atomic. Mismatch/denial no Blob or automatic retry.",
       "workspace_field": "file_manager: bool; true only with qualified runtime and candidate tools",
       "operations": [
         "directory_list",

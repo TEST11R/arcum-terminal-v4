@@ -5,6 +5,28 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M07-FILE-DOWNLOAD",
+      "work": "Qualify real authenticated browser fresh bounded complete downloads, empty read denial and exact-cap signed stat recheck",
+      "status": "pending",
+      "source_revision": "c1e1b7fa94b53d3becc706dac367c9c9217137c2 (candidate base)",
+      "requires": "Independently authorized native FileRead and FileStat for disposable synthetic files, actual browser download, changed-size/cap metadata refusal, fresh denial, no replay, native worker closure. No atomic multi-operation snapshot claim.",
+      "command": [
+        "npm",
+        "--prefix",
+        "ui/server-components",
+        "test"
+      ],
+      "local_scope": "Actual File Manager renderer synthetic DOM with bounded native-response fixture; real disposable connector filesystem read/stat unit only, not listener/worker grant.",
+      "local_evidence": {
+        "node_package_exit": 0,
+        "connector_filesystem_contract_passed": 1,
+        "locked_offline_operations_release_exit": 0,
+        "operations_sha256": "9a6d2a27abbaf78ffaf3573e43a28aebb2fea05b70f7c44038c00bdc4957fe03",
+        "native_browser": "not executed",
+        "native_worker_grant": "not executed"
+      }
+    },
+    {
       "id": "T4-M07-ADMIN-READSET",
       "work": "Run actual native Administration RACK signed-grant read-set revocation fixture and authenticated browser scope/expiry on a disposable lab",
       "status": "pending",

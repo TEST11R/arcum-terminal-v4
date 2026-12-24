@@ -15,6 +15,9 @@
   const json=bytes=>JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
   const IDLE_MS=5*60*1000;
   const REQUEST_TIMEOUT_MS=90*1000;
+  const MAX_FILE_DOWNLOAD=32768;
+  const validIdentity=id=>Array.isArray(id)&&id.length===32&&id.every(b=>Number.isInteger(b)&&b>=0&&b<=255)&&id.some(b=>b!==0);
+  const sameIdentity=(a,b)=>validIdentity(a)&&validIdentity(b)&&a.every((value,i)=>value===b[i]);
   const activityEvents=['click','keydown','input'];
   function mount(host,view,visibility,reopen,destinations=[]){
     host.replaceChildren();
@@ -121,12 +124,27 @@
     async function readFile(p,save){return run(async seq=>{
       const read=length=>request('FileRead',{operation:'file_read',path:p,offset:0,length});
       if(save){
-        const stat=json(await request('FileStat',{operation:'file_stat',path:p}));
-        if(!Number.isSafeInteger(stat.size_bytes)||stat.size_bytes<0)throw Error('Invalid file size');
-        if(stat.size_bytes>32768)throw Error('This adapter downloads files up to 32 KiB.');
-        const bytes=stat.size_bytes===0?new Uint8Array():await read(stat.size_bytes);
+        const statFile=async()=>json(await request('FileStat',{operation:'file_stat',path:p}));
+        const stat=await statFile();
         if(!active||seq!==serial)return;
-        if(bytes.length!==stat.size_bytes)throw Error('File changed during download');
+        if(!Number.isSafeInteger(stat.size_bytes)||stat.size_bytes<0)throw Error('Invalid file size');
+        if(stat.size_bytes>MAX_FILE_DOWNLOAD)throw Error('This adapter downloads files up to 32 KiB.');
+        const changed=()=>{invalidateListing();throw Error('File changed or could not be confirmed during download. Refresh directory before trying again.');};
+        // FileRead must be freshly admitted even for an empty file. For
+        // smaller files one byte beyond the stat size distinguishes EOF
+        // from content growth; the pinned worker limits reads to 32 KiB.
+        if(stat.size_bytes===MAX_FILE_DOWNLOAD&&!validIdentity(stat.identity))changed();
+        const bytes=await read(Math.min(MAX_FILE_DOWNLOAD,stat.size_bytes+1));
+        if(!active||seq!==serial)return;
+        if(bytes.length!==stat.size_bytes)changed();
+        // At the exact cap there is no room for lookahead. Independently
+        // recheck the signed stat metadata without claiming atomicity between
+        // stat/read/stat operations; never request more than the native cap.
+        if(stat.size_bytes===MAX_FILE_DOWNLOAD){
+          const after=await statFile();
+          if(!active||seq!==serial)return;
+          if(after.size_bytes!==stat.size_bytes||!sameIdentity(stat.identity,after.identity))changed();
+        }
         const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));const a=make('a');a.href=url;a.download=p.split('/').pop();a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);message.textContent='Download prepared';return;
       }
       // Preview needs one fresh, capability-checked read. Only a complete

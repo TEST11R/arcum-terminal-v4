@@ -12,8 +12,11 @@ assert.equal(f.toolFor({tools:[{operation:'FileRead',availability:'candidate',gr
 assert.deepEqual(Array.from(f.decode([0,255,42])),[0,255,42]);assert.throws(()=>f.decode([256]));
 console.log('File Manager helper checks passed.');
 
+let downloadClicks=0;
 class Element extends EventTarget {
+  constructor(tag){super();this.tag=tag;}
   children=[];
+  click(){if(this.tag==='a')downloadClicks++;this.dispatchEvent(new Event('click'));}
   append(...items){this.children.push(...items);}
   replaceChildren(...items){this.children=items;}
   setAttribute(){}
@@ -24,11 +27,11 @@ let timerId=0;
 let reopenCalls=0, fetchCalls=0;
 let finish;
 Object.assign(ctx,{
-  document:{createElement:()=>new Element()},
+  document:{createElement:tag=>new Element(tag)},
   AbortController,
   AbortSignal,
   setTimeout(fn,delay){
-    assert.ok([90000,300000].includes(delay));
+    assert.ok([1000,90000,300000].includes(delay));
     timers.set(++timerId,{fn,delay});
     return timerId;
   },
@@ -134,3 +137,74 @@ for(const status of [401,409,503]){
   close();
 }
 console.log('File Manager source session/authority denial, explicit refresh and independent service failure passed.');
+
+// Mock the exact native bounded-read behavior: return at most requested length,
+// even if the file grew after its independently authorized FileStat.
+const blobs=[];
+ctx.Blob=Blob;
+ctx.URL={createObjectURL(blob){blobs.push(blob);return 'blob:fixture';},revokeObjectURL(){}};
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+const identity=Array(32).fill(7);
+async function downloadCase({size,actual,deny=false,postSize=size,postIdentity=identity,preIdentity=identity,denyPost=false}){
+  const host=new Element('div');
+  const calls=[];let preview=true,statCount=0;
+  ctx.fetch=async(_url,{body})=>{
+    const operation=JSON.parse(body).operation;
+    calls.push(operation);
+    if(operation.operation==='directory_list')return {ok:true,json:async()=>bytes('{"entries":[{"name":"example.txt","kind":"file"}]}')};
+    if(operation.operation==='file_stat'){
+      ++statCount;
+      if(statCount===2&&denyPost)return {ok:false,status:403};
+      const meta={size_bytes:statCount===1?size:postSize,identity:statCount===1?preIdentity:postIdentity};
+      return {ok:true,json:async()=>bytes(JSON.stringify(meta))};
+    }
+    assert.equal(operation.operation,'file_read');
+    if(preview){preview=false;return {ok:true,json:async()=>bytes('synthetic preview')};}
+    if(deny)return {ok:false,status:403};
+    return {ok:true,json:async()=>({bytes:Array.from(actual.slice(0,operation.length))})};
+  };
+  const startBlobs=blobs.length,startClicks=downloadClicks;
+  const close=f.mount(host,readView,'visibility',()=>{});await tick();
+  host.children[4].children[0].dispatchEvent(new Event('click'));await tick();
+  host.children[1].children.find(b=>b.textContent==='Download').dispatchEvent(new Event('click'));await tick();
+  const result={calls:calls.slice(2),blobs:blobs.slice(startBlobs),clicks:downloadClicks-startClicks,message:host.children[3].textContent,listing:host.children[4].children.length};
+  close();
+  for(const [id,t] of [...timers])if(t.delay===1000){timers.delete(id);t.fn();}
+  return result;
+}
+const grown=await downloadCase({size:2,actual:Uint8Array.of(1,2,3)});
+const deniedEmpty=await downloadCase({size:0,actual:new Uint8Array(),deny:true});
+assert.deepEqual([grown.clicks,deniedEmpty.clicks],[0,0],'No falsely complete growing-file download or stat-only empty download on denied read');
+
+const small=await downloadCase({size:2,actual:Uint8Array.of(1,2)});
+assert.equal(small.clicks,1);
+assert.deepEqual(small.calls.map(x=>[x.operation,x.length??null]),[['file_stat',null],['file_read',3]]);
+assert.deepEqual(new Uint8Array(await small.blobs[0].arrayBuffer()),Uint8Array.of(1,2));
+const empty=await downloadCase({size:0,actual:new Uint8Array()});
+assert.equal(empty.clicks,1);assert.equal(empty.blobs[0].size,0);
+assert.deepEqual(empty.calls.map(x=>[x.operation,x.length??null]),[['file_stat',null],['file_read',1]]);
+assert.deepEqual(deniedEmpty.calls.map(x=>[x.operation,x.length??null]),[['file_stat',null],['file_read',1]]);
+assert.equal(deniedEmpty.blobs.length,0);assert.match(deniedEmpty.message,/Access denied/);
+assert.equal(grown.blobs.length,0);assert.equal(grown.listing,0);assert.match(grown.message,/File changed/);
+assert.equal(grown.calls[1].length,3);
+const shrunk=await downloadCase({size:3,actual:Uint8Array.of(1,2)});
+assert.equal(shrunk.clicks,0);assert.equal(shrunk.listing,0);assert.match(shrunk.message,/File changed/);
+const cap=32768,atCap=new Uint8Array(cap).fill(9);
+const belowCap=await downloadCase({size:cap-1,actual:new Uint8Array(cap-1)});
+assert.equal(belowCap.clicks,1);
+assert.deepEqual(belowCap.calls.map(x=>[x.operation,x.length??null]),[['file_stat',null],['file_read',cap]]);
+const exact=await downloadCase({size:cap,actual:atCap});
+assert.equal(exact.clicks,1);assert.deepEqual(new Uint8Array(await exact.blobs[0].arrayBuffer()),atCap);
+assert.deepEqual(exact.calls.map(x=>[x.operation,x.length??null]),[['file_stat',null],['file_read',cap],['file_stat',null]]);
+for(const options of [{size:cap,actual:new Uint8Array(cap+1),postSize:cap+1}, {size:cap,actual:atCap,postIdentity:Array(32).fill(8)}, {size:cap,actual:atCap,postIdentity:null}, {size:cap,actual:atCap,denyPost:true}]){
+  const result=await downloadCase(options);
+  assert.equal(result.clicks,0);assert.equal(result.blobs.length,0);
+  assert.deepEqual(result.calls.map(x=>[x.operation,x.length??null]),[['file_stat',null],['file_read',cap],['file_stat',null]]);
+}
+const exactShrunk=await downloadCase({size:cap,actual:new Uint8Array(cap-1)});
+assert.equal(exactShrunk.clicks,0);assert.equal(exactShrunk.calls.length,2);
+const tooLarge=await downloadCase({size:cap+1,actual:atCap});
+assert.equal(tooLarge.clicks,0);assert.equal(tooLarge.calls.length,1);assert.match(tooLarge.message,/32 KiB/);
+const noIdentity=await downloadCase({size:cap,actual:atCap,preIdentity:null});
+assert.equal(noIdentity.clicks,0);assert.equal(noIdentity.calls.length,1);
+console.log('File Manager download fresh empty grant, lookahead growth/shrink, exact-cap signed stat checks and no false Blob passed.');

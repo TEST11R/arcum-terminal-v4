@@ -846,6 +846,54 @@ mod file_operation_tests {
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};
     #[test]
+    fn bounded_download_lookahead_and_cap_stat_metadata() {
+        let path = std::env::temp_dir().join(format!("arcum-download-test-{}", Uuid::new_v4()));
+        std::fs::create_dir(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(path.clone());
+        let root = root_dir(&path, true).unwrap();
+        let target = path.join("fixture");
+        std::fs::write(&target, b"").unwrap();
+        // Positive-length read is valid for an empty regular file.
+        assert!(bounded_file(&root, "fixture", 0, 1).unwrap().is_empty());
+        std::fs::write(&target, b"ab").unwrap();
+        let initial: serde_json::Value =
+            serde_json::from_slice(&file_stat(&root, "fixture").unwrap()).unwrap();
+        assert_eq!(initial["size_bytes"], 2);
+        assert_eq!(bounded_file(&root, "fixture", 0, 3).unwrap(), b"ab");
+        std::fs::write(&target, b"abc").unwrap();
+        assert_eq!(bounded_file(&root, "fixture", 0, 3).unwrap(), b"abc");
+        std::fs::write(&target, b"a").unwrap();
+        assert_eq!(bounded_file(&root, "fixture", 0, 3).unwrap(), b"a");
+        let limit = arcum_domain::typed_read::MAX_FILE_READ;
+        std::fs::write(&target, vec![7; limit as usize]).unwrap();
+        let capped: serde_json::Value =
+            serde_json::from_slice(&file_stat(&root, "fixture").unwrap()).unwrap();
+        let stable: serde_json::Value =
+            serde_json::from_slice(&file_stat(&root, "fixture").unwrap()).unwrap();
+        assert_eq!(capped["identity"], stable["identity"]);
+        assert_eq!(
+            bounded_file(&root, "fixture", 0, limit).unwrap().len(),
+            limit as usize
+        );
+        std::fs::write(&target, vec![7; limit as usize + 1]).unwrap();
+        // At the cap bytes alone cannot distinguish growth; native stat metadata changes.
+        assert_eq!(
+            bounded_file(&root, "fixture", 0, limit).unwrap().len(),
+            limit as usize
+        );
+        let grown: serde_json::Value =
+            serde_json::from_slice(&file_stat(&root, "fixture").unwrap()).unwrap();
+        assert_eq!(grown["size_bytes"], limit + 1);
+        assert_ne!(capped["identity"], grown["identity"]);
+    }
+    #[test]
     fn actual_directory_and_file_operations() {
         let path = std::env::temp_dir().join(format!("arcum-file-test-{}", Uuid::new_v4()));
         std::fs::create_dir(&path).unwrap();
