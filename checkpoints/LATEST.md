@@ -352,3 +352,47 @@ Documentation and whitespace guards passed. Native authenticated mapper,
 real HTTP cancellation under native blocking open, independent closure,
 20-cycle Chromium, and all previous deployment/qualification gates remain
 open; no listener, browser, live data or production changes in this batch.
+
+
+### T4-M07-INVENTORY-DISPLAY-LIFETIME selected visibility and module responses
+
+Three actual renderer baseline regressions failed (exit 1): at exact
+InventoryRead expiry the old view/card and selected grant remained
+visible; a delayed File Manager response left six stale controls; a
+delayed HTTP Console exchange emitted an extra output chunk after the
+enclosing scope ceased to be current. Bridge now retains only valid
+exact InventoryRead grant IDs and positive bootstrap expiry deadlines,
+and binds each Inventory request, display and derived workspace to its
+captured selected scope. Scheduled expiry, browser resume, navigation,
+resource selection and delayed replies refuse expired or superseded
+views. Selected expiry clears resource cards, type/relationship lists,
+derived counts, workspace, menu and stale renewal choices, aborts
+display work and does not auto-select or query a surviving grant.
+A current sibling remains explicitly selectable; expiry of another
+sibling preserves the current view. Long deadlines checkpoint at the
+platform timer limit.
+
+The existing File Manager and Console mounts check the enclosing view
+at asynchronous boundaries. File Manager refuses a new read or
+returned body after the view ceases to be current; detached controls
+cannot issue another read. Console checks scope and native session
+deadline before and after exchange, drops stale output and queued input
+and uses the existing single best-effort local close for a known late
+session without readiness exchange. No extra inventory polling, replay,
+new authority, native concurrency/lease change, schema, route or wire
+change. Existing independently admitted writes remain subject to their
+native checks and uncertain outcomes; client disposal is not proof of
+server-side cancellation, grant revocation or worker closure.
+
+All eight Node suites passed, including scheduled/resume expiry,
+preserved current sibling, explicit survivor selection, malformed
+bootstrap deadlines, long-timer checkpoint, cancellation-ignoring late
+Inventory/workspace replies, detached action refusal, delayed file body
+and Console input/open race. All eight staged Console asset digests
+matched. Actual locked offline Rust 1.89 optimized Operations binary
+built in 39.51 s, SHA-256
+`1e17142c443c7648c1becec4f4b799256f9eb66c1aca5af9d52e28696b276c95`.
+Documentation and whitespace guards passed. Real authenticated browser,
+native cancellation/worker exit and independent closure, twenty-cycle
+Console and cross-host gates remain open. No listener, production or live
+state change.

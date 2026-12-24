@@ -28,10 +28,13 @@ fetcher=(_url,opts)=>Promise.resolve({ok:true,json:()=>stalled('',opts)});
 await assert.rejects(read('/read',{timeout:10}),{name:'TimeoutError'});
 fetcher=async()=>({ok:false,status:504});
 await assert.rejects(read('/read'),/Bridge read timed out/);
+const grant='11111111-1111-4111-8111-111111111111';
+ctx.fixtureGrant=grant;
+const bindFixture=()=>vm.runInContext("el('grant').value=fixtureGrant;inventoryGrants.set(fixtureGrant,{id:fixtureGrant,capability:'InventoryRead',target:'Ship',expires:Math.floor(Date.now()/1000)+8_000_000});inventoryScope={ship:shipId,grant:fixtureGrant,expires:inventoryGrants.get(fixtureGrant).expires}",ctx);
 const a={id:'first',name:'First',revision:1,resource_type:{id:'server',version:1}};
 const b={...a,id:'second',name:'Second'};
 ctx.a=a;ctx.b=b;
-vm.runInContext("shipId='ship';inventoryData={resources:[a,b],relations:[]}",ctx);
+vm.runInContext("shipId='ship';inventoryData={resources:[a,b],relations:[]}",ctx);bindFixture();
 fetcher=stalled;
 const first=ctx.workspace(a,'files');
 assert.equal(document.getElementById('server-tabs').hidden,false);
@@ -57,9 +60,9 @@ await oldRefresh;
 assert.ok(oldSignal.aborted);
 assert.match(document.getElementById('status').textContent,/Native authority temporarily unavailable/);
 assert.equal(document.getElementById('reload').disabled,false);
-const grant='11111111-1111-4111-8111-111111111111';
 document.getElementById('grant').value=grant;
-vm.runInContext("shipId='ship'",ctx);
+document.getElementById('search').value='';
+vm.runInContext("shipId='ship'",ctx);bindFixture();
 let oldInventorySignal;
 fetcher=(_url,opts)=>{oldInventorySignal=opts.signal;return stalled('',opts);};
 const oldInventory=ctx.inventory();
@@ -70,7 +73,7 @@ assert.ok(oldInventorySignal.aborted);
 assert.match(document.getElementById('inventory-state').textContent,/Bridge read timed out/);
 console.log('Superseded dashboard and inventory request cancellation passed.');
 
-vm.runInContext("shipId='ship';selected='11111111-1111-4111-8111-111111111111';inventoryData={resources:[a,b],relations:[]}",ctx);
+vm.runInContext("shipId='ship';selected='11111111-1111-4111-8111-111111111111';inventoryData={resources:[a,b],relations:[]}",ctx);bindFixture();
 let oldJobsSignal;
 fetcher=(path,options)=>{assert.equal(path,'/v4/ship/jobs');oldJobsSignal=options.signal;return stalled(path,options);};
 const oldJobs=ctx.refreshJobs(true);
@@ -265,5 +268,156 @@ const beforeVisible=mountCalls;
 docEvents.get('visibilitychange')();
 assert.equal(mountCalls,beforeVisible);
 assert.equal(vm.runInContext('workspaceData',ctx),null);
-assert.equal(fakeTimers.size,0);
+assert.deepEqual([...fakeTimers.keys()],[vm.runInContext('inventoryGrantTimer',ctx)]);
 console.log('Bridge late hidden response, Console close, delayed expiry, malformed deadlines and long timer checkpoint passed.');
+
+// Real bootstrap + Inventory response lifecycle: a selected grant is
+// short-lived even when the browser's timer callback has not run.
+const expiryShip='55555555-5555-4555-8555-555555555555';
+const secondaryGrant='66666666-6666-4666-8666-666666666666';
+const expiryResource={...a,id:'77777777-7777-4777-8777-777777777777',ship_id:expiryShip};
+const boot=(expires,extra=[])=>({ship:expiryShip,role:'Pilot',mode:'ready',membership_revision:1,policy_revision:1,fence:1,grants:[{id:grant,capability:'InventoryRead',target:'Ship',expires},...extra]});
+const inv={ship:expiryShip,fence:1,resources:[expiryResource],relations:[]};
+const response=v=>({ok:true,json:async()=>v});
+const untilInventory=Math.floor(clock/1000)+5;
+const other={id:secondaryGrant,capability:'InventoryRead',target:'Ship',expires:untilInventory+60};
+document.getElementById('grant').value=grant;
+document.getElementById('search').value='';
+let invCalls=0;
+fetcher=async path=>{
+ if(path==='/v4/ship/bootstrap')return response(boot(untilInventory,[other]));
+ if(path.startsWith('/v4/ship/inventory')){invCalls++;return response(inv);}
+ if(path==='/v4/ship/jobs')return response({ship:expiryShip,jobs:[]});
+ if(path==='/v4/terminal/orders')return response({ship:expiryShip,orders:[]});
+ throw Error(path);
+};
+await ctx.refresh();
+assert.equal(invCalls,1);
+assert.equal(vm.runInContext('inventoryData.resources.length',ctx),1);
+const detachedCard=document.getElementById('resources').children[0].children[0];
+const savedFetcher=fetcher;
+let workspaceCalls=0;
+fetcher=async(path,options)=>{
+ if(path.startsWith('/v4/ship/workspace')){workspaceCalls++;return response({...liveView(),resource:expiryResource,visibility_expires:untilInventory+50,tools:[{...liveView().tools[0],valid_until:untilInventory+50}]});}
+ return savedFetcher(path,options);
+};
+await ctx.workspace(expiryResource,'files');
+const expiryDisposals=disposeCalls;
+assert.ok(vm.runInContext('workspaceData!==null',ctx));
+clock=untilInventory*1000;
+docEvents.get('visibilitychange')();
+const staleView=vm.runInContext('inventoryData!==null',ctx);
+const staleCards=document.getElementById('resources').children.length;
+const staleGrant=document.getElementById('grant').value;
+assert.deepEqual([staleView,staleCards,staleGrant,invCalls],[false,0,'',1],'Expired selected Inventory grant must remove data and selection without automatically switching scope or issuing a new request');
+
+assert.equal(disposeCalls,expiryDisposals+1);
+assert.equal(vm.runInContext('workspaceData',ctx),null);
+assert.equal(document.getElementById('file-manager').hidden,true);
+assert.equal(document.getElementById('types').children.length,0);
+assert.equal(document.getElementById('relations').children.length,0);
+assert.equal(document.getElementById('server-total').textContent,'—');
+detachedCard.click();
+assert.equal(workspaceCalls,1,'detached expired card must not issue a read');
+assert.deepEqual(document.getElementById('grant').children.map(x=>x.value),[secondaryGrant]);
+// Choosing the surviving scope is an explicit new selection, not a retry.
+document.getElementById('grant').value=secondaryGrant;
+await ctx.inventory();
+assert.equal(invCalls,2);
+assert.equal(vm.runInContext('inventoryData.resources.length',ctx),1);
+detachedCard.click();
+assert.equal(workspaceCalls,1,'an old card cannot be reused under a different captured grant');
+
+// Expiring a sibling preserves the selected current view without a read.
+let primaryEnd=Math.floor(clock/1000)+100, siblingEnd=Math.floor(clock/1000)+3;
+fetcher=async path=>{
+ if(path==='/v4/ship/bootstrap')return response(boot(primaryEnd,[{...other,expires:siblingEnd}]));
+ if(path.startsWith('/v4/ship/inventory')){invCalls++;return response(inv);}
+ if(path==='/v4/ship/jobs')return response({ship:expiryShip,jobs:[]});
+ if(path==='/v4/terminal/orders')return response({ship:expiryShip,orders:[]});
+ throw Error(path);
+};
+await ctx.refresh();
+const siblingBaseline=invCalls;
+const previousScope=vm.runInContext('inventoryScope',ctx);
+clock=siblingEnd*1000;docEvents.get('visibilitychange')();
+assert.equal(document.getElementById('grant').value,grant);
+assert.deepEqual(document.getElementById('grant').children.map(x=>x.value),[grant]);
+assert.equal(vm.runInContext('inventoryScope',ctx),previousScope);
+assert.equal(invCalls,siblingBaseline);
+
+// A transport that ignores abort cannot resurrect Inventory after expiry.
+let ignoredResolve,ignoredSignal;
+const lateEnd=Math.floor(clock/1000)+2;
+fetcher=async(path,opts)=>{
+ if(path==='/v4/ship/bootstrap')return response(boot(lateEnd));
+ if(path.startsWith('/v4/ship/inventory'))return new Promise(resolve=>{ignoredResolve=resolve;ignoredSignal=opts.signal;});
+ if(path==='/v4/ship/jobs')return response({ship:expiryShip,jobs:[]});
+ if(path==='/v4/terminal/orders')return response({ship:expiryShip,orders:[]});
+ throw Error(path);
+};
+const lateInventory=ctx.refresh();
+while(!ignoredResolve)await new Promise(resolve=>setImmediate(resolve));
+clock=lateEnd*1000;
+docEvents.get('visibilitychange')();
+assert.equal(ignoredSignal.aborted,true);
+ignoredResolve(response(inv));await lateInventory;
+assert.equal(vm.runInContext('inventoryData',ctx),null);
+assert.equal(document.getElementById('resources').children.length,0);
+
+// An already-expired or malformed bootstrap deadline cannot cause a read.
+let invalidReads=0;
+fetcher=async path=>{
+ if(path==='/v4/ship/bootstrap')return response(boot(Math.floor(clock/1000),[{...other,expires:'bad'}]));
+ if(path.startsWith('/v4/ship/inventory')){invalidReads++;return response(inv);}
+ if(path==='/v4/ship/jobs')return response({ship:expiryShip,jobs:[]});
+ if(path==='/v4/terminal/orders')return response({ship:expiryShip,orders:[]});
+ throw Error(path);
+};
+await ctx.refresh();
+assert.equal(invalidReads,0);
+assert.equal(document.getElementById('grant').disabled,true);
+assert.equal(document.getElementById('grant').value,'');
+// A real scheduled expiry clears a held workspace response, even if its
+// response carries an unexpectedly later (synthetic) workspace deadline.
+const pendingEnd=Math.floor(clock/1000)+3;
+fetcher=async path=>{
+ if(path==='/v4/ship/bootstrap')return response(boot(pendingEnd));
+ if(path.startsWith('/v4/ship/inventory'))return response(inv);
+ if(path==='/v4/ship/jobs')return response({ship:expiryShip,jobs:[]});
+ if(path==='/v4/terminal/orders')return response({ship:expiryShip,orders:[]});
+ throw Error(path);
+};
+await ctx.refresh();
+let workspaceResolve,workspaceSignal;
+fetcher=(_path,opts)=>new Promise(resolve=>{workspaceResolve=resolve;workspaceSignal=opts.signal;});
+const previousMounts=mountCalls;
+const pendingWorkspace=ctx.workspace(expiryResource,'files');
+const expiryTimerId=vm.runInContext('inventoryGrantTimer',ctx);
+const grantTick=fakeTimers.get(expiryTimerId);
+assert.ok(grantTick);
+clock=pendingEnd*1000;fakeTimers.delete(expiryTimerId);grantTick.fn();
+assert.equal(workspaceSignal.aborted,true);
+workspaceResolve(response({...liveView(),resource:expiryResource,visibility_expires:pendingEnd+50}));await pendingWorkspace;
+assert.equal(mountCalls,previousMounts);
+assert.equal(vm.runInContext('workspaceData',ctx),null);
+assert.equal(vm.runInContext('inventoryData',ctx),null);
+
+// A long browser grant duration must re-arm, not expire early at the
+// platform's maximum timer interval.
+const farEnd=Math.floor(clock/1000)+4_000_000;
+fetcher=async path=>{
+ if(path==='/v4/ship/bootstrap')return response(boot(farEnd));
+ if(path.startsWith('/v4/ship/inventory'))return response(inv);
+ if(path==='/v4/ship/jobs')return response({ship:expiryShip,jobs:[]});
+ if(path==='/v4/terminal/orders')return response({ship:expiryShip,orders:[]});
+ throw Error(path);
+};
+await ctx.refresh();
+const farTimer=vm.runInContext('inventoryGrantTimer',ctx),farTick=fakeTimers.get(farTimer);
+assert.equal(farTick.ms,2147483647);
+clock+=farTick.ms;fakeTimers.delete(farTimer);farTick.fn();
+assert.ok(vm.runInContext('inventoryData!==null',ctx));
+assert.ok(fakeTimers.get(vm.runInContext('inventoryGrantTimer',ctx)).ms<2147483647);
+ctx.clear();assert.equal(fakeTimers.size,0);
+console.log("Selected Inventory expiry disposes visible and pending work, blocks detached cards and late replies, preserves the surviving explicit scope and rejects malformed deadlines.");

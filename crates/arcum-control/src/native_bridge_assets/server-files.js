@@ -19,12 +19,13 @@
   const validIdentity=id=>Array.isArray(id)&&id.length===32&&id.every(b=>Number.isInteger(b)&&b>=0&&b<=255)&&id.some(b=>b!==0);
   const sameIdentity=(a,b)=>validIdentity(a)&&validIdentity(b)&&a.every((value,i)=>value===b[i]);
   const activityEvents=['click','keydown','input'];
-  function mount(host,view,visibility,reopen,destinations=[]){
+  function mount(host,view,visibility,reopen,destinations=[],checkCurrent=()=>true){
     host.replaceChildren();
     let path='',active=true,busy=false,listingReady=false,serial=0,selected=null,selectedBytes=null,selectedText=null;
     const abort=new AbortController(), buttons=[];
     let idleTimer;
     function armIdle(){
+      if(!ensureCurrent())return;
       clearTimeout(idleTimer);
       if(active&&!busy)idleTimer=setTimeout(pause,IDLE_MS);
     }
@@ -35,7 +36,16 @@
       list.replaceChildren();preview.replaceChildren();
       for(const event of activityEvents)host.removeEventListener(event,armIdle,true);
     }
+    // Production Bridge supplies the exact enclosing view check. A timer
+    // may be suspended while a fetch/body completes; never render that
+    // response or start another request after the view is no longer current.
+    function ensureCurrent(){
+      if(!active)return false;
+      if(checkCurrent())return true;
+      panel.abort();dispose();host.replaceChildren();return false;
+    }
     function pause(){
+      if(!ensureCurrent())return;
       dispose();
       const status=make('p','File Manager paused after inactivity.');
       status.setAttribute('role','status');
@@ -48,11 +58,11 @@
     const title=make('h2','File Manager'),crumb=make('div','/','fm-path'),message=make('p','','fm-status');
     message.setAttribute('role','status');
     const bar=make('div',undefined,'fm-toolbar'),list=make('div',undefined,'fm-list'),preview=make('div',undefined,'fm-preview');
-    const button=(label,fn)=>{const b=make('button',label);b.type='button';b.addEventListener('click',fn);buttons.push(b);return b;};
+    const button=(label,fn)=>{const b=make('button',label);b.type='button';b.addEventListener('click',e=>{if(ensureCurrent())fn(e);});buttons.push(b);return b;};
     const up=button('↑ Parent',()=>load(parent(path))),reload=button('Refresh',()=>load(path));
     const newDir=button('+ Folder',()=>create('directory')),newFile=button('+ File',()=>create('file'));
     const upload=make('input');upload.type='file';upload.hidden=true;
-    const pick=button('Upload',()=>upload.click());upload.addEventListener('change',()=>{const f=upload.files[0];upload.value='';if(!f||!active||busy||!listingReady)return;if(f.size>2048){message.textContent='This adapter accepts new files up to 2 KiB.';return;}try{const p=join(path,f.name);run(async seq=>{const bytes=new Uint8Array(await f.arrayBuffer());if(!active||seq!==serial)return;await submitCreate(p,bytes);await mutationDone(seq,'File uploaded.');});}catch(e){message.textContent=e.message;}});
+    const pick=button('Upload',()=>upload.click());upload.addEventListener('change',()=>{const f=upload.files[0];upload.value='';if(!f||!ensureCurrent()||busy||!listingReady)return;if(f.size>2048){message.textContent='This adapter accepts new files up to 2 KiB.';return;}try{const p=join(path,f.name);run(async seq=>{const bytes=new Uint8Array(await f.arrayBuffer());if(!active||seq!==serial)return;await submitCreate(p,bytes);await mutationDone(seq,'File uploaded.');});}catch(e){message.textContent=e.message;}});
     const move=button('Rename / move',()=>moveSelected());
     const edit=button('Edit text',()=>changeSelected(false)),remove=button('Delete file',()=>changeSelected(true));
     const download=button('Download',()=>{if(!selected)return;readFile(selected,true);});
@@ -77,13 +87,17 @@
       list.replaceChildren();preview.replaceChildren();update();
     }
     async function fileFetch(url, options){
+      if(!ensureCurrent())throw Error('File workspace closed.');
       const deadline=new AbortController();
       const timer=setTimeout(()=>deadline.abort(),REQUEST_TIMEOUT_MS);
       try{
         const signal=AbortSignal.any([abort.signal,deadline.signal]);
         const res=await fetch(url,{credentials:'same-origin',cache:'no-store',redirect:'error',signal,...options});
+        if(!ensureCurrent())throw Error('File workspace closed.');
         if(!res.ok)throw Object.assign(Error(res.status===401?'Session expired':res.status===403?'Access denied':res.status===409?'Authority changed; reselect server. Check operation history before retrying a write.':res.status===413?'Transfer is limited to 2 KiB.':'Server operation unavailable or unconfirmed. No automatic retry.'),{status:res.status});
-        return await res.json();
+        const data=await res.json();
+        if(!ensureCurrent())throw Error('File workspace closed.');
+        return data;
       }catch(error){
         if(deadline.signal.aborted)throw Error('Server operation timed out. Check operation history before trying again.');
         throw error;
@@ -106,16 +120,16 @@
         throw e;
       }
     }
-    async function run(fn){if(busy||!active)return;busy=true;clearTimeout(idleTimer);update();message.textContent='Working…';const seq=++serial;try{await fn(seq);}catch(e){if(active&&seq===serial)message.textContent=e.message;}finally{if(active){busy=false;update();armIdle();}}}
+    async function run(fn){if(busy||!ensureCurrent())return;busy=true;clearTimeout(idleTimer);update();message.textContent='Working…';const seq=++serial;try{await fn(seq);}catch(e){if(active&&seq===serial)message.textContent=e.message;}finally{if(active){busy=false;update();armIdle();}}}
     function render(data){
       list.replaceChildren();preview.replaceChildren();selected=null;selectedBytes=null;selectedText=null;
       if(!Array.isArray(data.entries))throw Error('Server returned no typed directory entries');
       for(const e of data.entries){if(!e||!['directory','file','symlink','other'].includes(e.kind))throw Error('Invalid directory entry');const p=join(path,e.name);const row=make('button',undefined,'fm-entry');row.type='button';
         row.append(make('span',e.kind==='directory'?'▣':e.kind==='file'?'▤':'↗','fm-icon'),make('span',e.name),make('span',e.kind,'meta'));
         if(e.kind==='file'&&destinations.length&&toolFor(view,'FileRead')){
-          row.addEventListener('contextmenu',event=>{event.preventDefault();openTransfer(p);});
+          row.addEventListener('contextmenu',event=>{event.preventDefault();if(ensureCurrent())openTransfer(p);});
         }
-        row.disabled=!['directory','file'].includes(e.kind);row.addEventListener('click',()=>{if(busy)return;if(e.kind==='directory')load(p);else{selected=p;selectedBytes=null;selectedText=null;preview.replaceChildren();for(const r of list.children)r.removeAttribute('aria-current');row.setAttribute('aria-current','true');update();readFile(p,false);}});list.append(row);}
+        row.disabled=!['directory','file'].includes(e.kind);row.addEventListener('click',()=>{if(busy||!ensureCurrent())return;if(e.kind==='directory')load(p);else{selected=p;selectedBytes=null;selectedText=null;preview.replaceChildren();for(const r of list.children)r.removeAttribute('aria-current');row.setAttribute('aria-current','true');update();readFile(p,false);}});list.append(row);}
       if(!data.entries.length)list.append(make('p','This directory is empty.','meta'));
       listingReady=true;
       message.textContent=data.truncated?'Directory preview limited to 32 entries.':data.omitted_names?'Some unsupported names were omitted.':data.entries.length+' entries';

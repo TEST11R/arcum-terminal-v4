@@ -845,3 +845,36 @@ These changes close local logical defects. Qualified native transport,
 dropped-open behavior at the real HTTP boundary, actual RACK expiry,
 independent worker closure and the repeated browser gate need their
 own live disposable evidence.
+
+
+### Client Inventory visibility and derived module lifetime
+
+Bridge retains the exact InventoryRead grant identifier and positive
+bootstrap expiry for its current display projection. Invalid or expired
+bootstrap deadlines are not selectable. A scheduled expiration checkpoint,
+browser visibility resume, resource selection and delayed Inventory or
+workspace reply all check that same scope. A selected expired scope is
+cleared: resource cards, type/relationship lists, derived counts,
+workspace and File Manager/Console lifetimes are discarded, outstanding
+display reads aborted and stale detached actions ignored. Renewal choices
+derived from the invalidated list are also dismissed. No server-side
+enrollment revocation is implied. Remaining current sibling grants are
+still offered for explicit selection; no silent selection change, new
+Inventory query or operation replay. Expiry of an unrelated sibling does
+not discard a current view. Long timer intervals re-arm at the platform
+limit. These are display fences, not new authority or a synchronized
+server-side revocation notification.
+
+The actual File Manager and Console mounts receive the enclosing
+workspace lifetime check. File Manager checks before native fetch and
+after both response and body awaits, so an expired delayed response
+cannot repopulate a disposed view or prepare a download; detached
+controls cannot issue a new request. Console additionally checks the
+enclosing scope and native session deadline before and after an exchange.
+Late returned output is discarded, queued input is not replayed, and a
+known late-open session receives only the existing best-effort local
+close, without a readiness exchange. The existing safe Console input
+queue limits, polling cadence, route/authentication, transfer bounds,
+native grant admission and independent closure requirements are unchanged.
+The synthetic tests prove local renderer behavior, not native
+cancellation or independent worker completion.

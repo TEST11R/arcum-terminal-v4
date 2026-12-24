@@ -5,6 +5,16 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M07-INVENTORY-DISPLAY-LIFETIME",
+      "work": "Qualify actual authenticated browser Inventory grant expiry with current sibling scopes and native File Manager/Console delayed response and teardown",
+      "status": "pending",
+      "source_revision": "60453f230b6a39751d5edc11b0aec49bfbef549e (candidate base)",
+      "requires": "Disposable independently granted native InventoryRead, FileRead and TerminalOpen, exact short visibility expiry and current sibling grant, qualified browser and native worker closure observation. No simulated completion or automatic replay.",
+      "command": ["npm", "--prefix", "ui/server-components", "test"],
+      "local_scope": "Actual embedded Bridge, File Manager and HTTP Console synthetic DOM/virtual clock. No listener, actual browser, network or native closure exercised.",
+      "local_evidence": {"baseline_renderer_failures":3,"node_suites_passed":8,"staged_console_assets_verified":8,"operations_release_exit":0,"operations_sha256":"1e17142c443c7648c1becec4f4b799256f9eb66c1aca5af9d52e28696b276c95","actual_browser":"not executed"}
+    },
+    {
       "id": "T4-M07-NATIVE-LIFETIME",
       "work": "Qualify real native HTTP abandoned Console open, original local cap retention through cleanup, and exact-scope Inventory grant expiry after a delayed read",
       "status": "pending",

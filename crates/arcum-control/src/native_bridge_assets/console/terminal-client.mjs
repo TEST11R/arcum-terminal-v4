@@ -12,8 +12,8 @@ async function post(path,body,timeout=45000){
   return await r.json();
  }finally{clearTimeout(timer);}
 }
-export async function connectConsole(host,view,visibility,signal){
- if(signal?.aborted)throw Error("Console selection closed");
+export async function connectConsole(host,view,visibility,signal,current=()=>true){
+ if(signal?.aborted||!current())throw Error("Console selection closed");
  const tool=view.tools.find(t=>t.operation==='TerminalOpen'&&t.availability==='candidate'&&Array.isArray(t.grants)&&t.grants.length&&uuid(t.id)&&uuid(t.grants[0]));
  if(!view.terminal_ready||!tool||!uuid(visibility)||!uuid(view.resource.id))throw Error('Current terminal authority unavailable');
  return mountTerminal(host,async({cols,rows,lifetimeSignal,onBytes,onClose})=>{
@@ -36,19 +36,20 @@ export async function connectConsole(host,view,visibility,signal){
   const abort=()=>stop('Console selection closed',false);
   // Allow the open request to return its ID; a late result is closed
   // without an extra readiness exchange.
-  if(lifetimeSignal?.aborted){abort();throw Error('Console selection closed');}
+  if(lifetimeSignal?.aborted||!current()){abort();throw Error('Console selection closed');}
   lifetimeSignal?.addEventListener('abort',abort,{once:true});
   async function exchange(input){
-   if(!active||Date.now()/1000>=open.expires)throw Error('Terminal session expired');
+   if(!active||!current()||Date.now()/1000>=open.expires)throw Error('Terminal session expired');
    const r=await post('exchange',{session:open.session,input});
    if(!active)return false;
+   if(!current()||Date.now()/1000>=open.expires)throw Error('Terminal session expired');
    if(typeof r.closed!=='boolean'||!Array.isArray(r.bytes)||r.bytes.length>32768||r.bytes.some(x=>!Number.isInteger(x)||x<0||x>255))throw Error('Invalid terminal response');
    if(r.bytes.length)onBytes(Uint8Array.from(r.bytes));
    if(r.closed){stop('Remote terminal closed');return false;}
    return r.bytes.length>0;
   }
   function enqueue(input){
-   if(!active)return Promise.reject(Error('Terminal closed'));
+   if(!active||!current()){stop('Terminal transport closed');return Promise.reject(Error('Terminal closed'));}
    clearTimeout(timer);timer=null;
    pending++;
    if(input?.type==='input')needsOutputPoll=true;

@@ -208,3 +208,32 @@ assert.equal(tooLarge.clicks,0);assert.equal(tooLarge.calls.length,1);assert.mat
 const noIdentity=await downloadCase({size:cap,actual:atCap,preIdentity:null});
 assert.equal(noIdentity.clicks,0);assert.equal(noIdentity.calls.length,1);
 console.log('File Manager download fresh empty grant, lookahead growth/shrink, exact-cap signed stat checks and no false Blob passed.');
+
+// A suspended Bridge timer cannot let a delayed file reply render data
+// after the enclosing Inventory/Workspace lifetime ceases to be current.
+const lifetimeHost=new Element('div');
+let scopeCurrent=true,scopeCalls=0,scopeReply;
+ctx.fetch=async(_url,{body})=>{
+ scopeCalls++;
+ if(JSON.parse(body).operation.operation==='directory_list')return {ok:true,json:async()=>bytes('{"entries":[{"name":"scope.txt","kind":"file"}]}')};
+ return {ok:true,json:()=>new Promise(resolve=>{scopeReply=resolve;})};
+};
+const scopeDispose=f.mount(lifetimeHost,readView,'visibility',()=>{},[],()=>scopeCurrent);
+await tick();
+const staleRow=lifetimeHost.children[4].children[0];
+staleRow.click();await tick();assert.equal(scopeCalls,2);
+scopeCurrent=false;
+scopeReply(bytes('must not render after expiry'));await tick();
+assert.equal(lifetimeHost.children.length,0,'expired response must remove stale File Manager');
+staleRow.click();await tick();assert.equal(scopeCalls,2,'detached expired row must not issue a new read');
+scopeDispose();assert.equal(timers.size,0);
+scopeCurrent=true;
+const beforeNew=scopeCalls;
+const scopeDispose2=f.mount(lifetimeHost,readView,'visibility',()=>{},[],()=>scopeCurrent);
+await tick();
+const nextRow=lifetimeHost.children[4].children[0];
+scopeCurrent=false;nextRow.click();await tick();
+assert.equal(scopeCalls,beforeNew+1,'expired workspace must not issue a newly selected file read');
+assert.equal(lifetimeHost.children.length,0);
+scopeDispose2();assert.equal(timers.size,0);
+console.log('File Manager enclosing view expiry refuses a delayed body and detached actions.');

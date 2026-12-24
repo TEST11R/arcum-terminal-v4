@@ -5,14 +5,14 @@ import vm from 'node:vm';
 const source=(await readFile(new URL('../../crates/arcum-control/src/native_bridge_assets/console/terminal-client.mjs',import.meta.url),'utf8'))
  .replace(/^import .*;$/gm,'').replace('export async function connectConsole','async function connectConsole');
 const id='00000000-0000-0000-0000-000000000013';
-const pendingTimers=new Map(), calls=[], held=[], delayedOpens=[], delays=[];
+const pendingTimers=new Map(), calls=[], held=[], delayedOpens=[], delays=[], delivered=[];
 let next=0, firstExchange=true, holdInputs=true, holdOpen=false, invalidExpiry=false, notified=0;
 const result=(bytes=[],closed=false)=>({ok:true,async json(){return {bytes,closed};}});
 const context=vm.createContext({
  AbortController,Uint8Array,Number,Date,Promise,Array,Error,
  setTimeout(fn,ms){const token=++next;pendingTimers.set(token,{fn,ms});delays.push(ms);return token;},
  clearTimeout(token){pendingTimers.delete(token);},
- async mountTerminal(host,open,options){return open({cols:80,rows:24,lifetimeSignal:options.signal,onBytes(){},onClose(){notified++;}});},
+ async mountTerminal(host,open,options){return open({cols:80,rows:24,lifetimeSignal:options.signal,onBytes(bytes){delivered.push(Array.from(bytes));},onClose(){notified++;}});},
  async fetch(url,opts){
   const path=url.split('/').at(-1),body=JSON.parse(opts.body);
   calls.push({path,input:body.input});
@@ -113,6 +113,30 @@ const invalidStart=calls.length;
 await assert.rejects(connect({},view,id),/Invalid terminal session/);
 await tick();
 assert.deepEqual(calls.slice(invalidStart).map(x=>x.path),['open','close']);
+assert.equal(idle().length,0);
+
+// A pending exchange can return after the enclosing view deadline even
+// when the browser has not delivered its abort or timer callback.
+invalidExpiry=false;firstExchange=true;holdInputs=true;
+let current=true;
+const scoped=await connect({},view,id,undefined,()=>current), startScoped=calls.length;
+const late=scoped.send(Uint8Array.of(71)), later=scoped.send(Uint8Array.of(72));
+const lateOutcome=Promise.allSettled([late,later]);
+await tick();assert.equal(held.length,1);
+const beforeOutput=delivered.length;
+current=false;held.shift()(result([88]));assert.deepEqual((await lateOutcome).map(x=>x.status),['rejected','rejected']);await tick();
+assert.equal(delivered.length,beforeOutput,'late output under an expired enclosing scope must not render');
+assert.deepEqual(calls.slice(startScoped).map(x=>x.path),['exchange','close']);
+assert.equal(idle().length,0);
+// Late open with a known ID after the enclosing scope expires must never
+// send a readiness exchange and uses the existing one local close.
+holdOpen=true;firstExchange=true;current=true;
+const staleStart=calls.length;
+const lateOpen=connect({},view,id,undefined,()=>current);
+const lateOpenCheck=assert.rejects(lateOpen,/selection closed/);
+await tick();assert.equal(delayedOpens.length,1);
+current=false;delayedOpens.shift()();await lateOpenCheck;await tick();
+assert.deepEqual(calls.slice(staleStart).map(x=>x.path),['open','close']);
 assert.equal(idle().length,0);
 
 }
