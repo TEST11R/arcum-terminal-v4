@@ -635,3 +635,36 @@ unchanged binary rebuild. Actual signed stage, reconnect, authenticated
 application row readback and real browser remain pending. No listener, live
 state, production or signing.
 AI work, NOT RELEASE, not independently reviewed by a human specialist.
+
+### T4-M08-VENDOR-CUSTODY exact committed lock plan and receipt
+
+Offline vendor preparation now captures the clean Terminal and engine
+revisions first, reads the exact committed pin and lockfile bytes from Git,
+and checks those regular checkout files agree. Package resolution consumes
+those captured bytes, and the existing manifest hashes the same bytes
+(including original line endings), not a later mutable path. Both clean
+revisions and exact pinned files are rechecked after planning and before
+publication. An observed new clean commit or changed lockfile refuses the
+candidate and publishes no mislabeled vendor tree. The existing native
+libssdb export remains pinned to its exact engine revision. The caller must
+still keep checkout sources exclusively managed; these are observations,
+not a lock on other developers or independent authenticity of untrusted Git
+material. No manifest format, dependency-source rule, signature or runtime
+authority change. Full pinned production-source import and locked build
+qualification remain separately required.
+
+Candidate base `3246e0f8d91bf8d6d33f7a9a45a049b50c922a1a`.
+The original offline vendor implementation gave successful publication
+when a real second disposable Git commit changed the lock after planning,
+and again when it changed the lock during package copy (two regressions
+failed, exit 1). Corrected implementation refuses both, with the original
+destination absent and staging/locks cleaned; exact Git source and
+registry checksum controls pass, including original CRLF lock bytes in
+the receipt. All 11 focused vendor tests and all 83 installer Python tests
+passed (0 failures). Tests used real disposable Git histories and package
+archives, no code from those archives executed. No Rust source or package
+compatibility change, no unnecessary unchanged binary rebuild. Full real
+pinned engine source import/vendor preparation and locked source build
+remain pending; previous binary evidence is not a new qualification.
+No service, listener, live state, signing or deployment.
+AI work, NOT RELEASE, not independently reviewed by a human specialist.

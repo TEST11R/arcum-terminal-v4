@@ -8,6 +8,7 @@ import tarfile
 import tempfile
 import tomllib
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'installers'))
 import prepare_vendor as vendor
@@ -82,6 +83,9 @@ class VendorTests(unittest.TestCase):
         manifest=json.loads((self.dest/'manifest.json').read_text())
         self.assertEqual(manifest['registry_packages'],1)
         self.assertEqual(manifest['engine_revision'],self.pin)
+        self.assertEqual(manifest['v4_revision'],self.git(self.v4,'rev-parse','HEAD').strip())
+        self.assertEqual(manifest['v4_lock_sha256'],vendor.digest(self.v4/'Cargo.lock'))
+        self.assertEqual(manifest['engine_lock_sha256'],vendor.digest(self.engine/'Cargo.lock'))
         for root in (reg,lib):
             for name,sha in json.loads((root/'.cargo-checksum.json').read_text())['files'].items():
                 self.assertEqual(vendor.digest(root/name),sha)
@@ -102,6 +106,47 @@ class VendorTests(unittest.TestCase):
     def test_wrong_git_origin_refused(self):
         lock=self.v4/'Cargo.lock';lock.write_text(lock.read_text().replace(vendor.ENGINE_URL,'https://example.invalid/other'))
         self.git(self.v4,'commit','-qam','wrong source');self.refuse()
+
+    def advance_v4_lock(self):
+        # A real second builder updates the lock and commits a clean new HEAD.
+        # The original vendor plan must not be labelled with this new commit.
+        lock = self.v4 / "Cargo.lock"
+        lock.write_text(lock.read_text() + (
+            '[[package]]\nname="extra"\nversion="2.0.0"\n'
+            f'source="{vendor.REGISTRY_SOURCE}"\nchecksum="{"2"*64}"\n'
+        ))
+        self.git(self.v4, "commit", "-qam", "another builder lock change")
+        self.assertEqual(self.git(self.v4, "status", "--porcelain").strip(), "")
+
+    def test_commit_after_lock_plan_cannot_produce_mislabeled_vendor(self):
+        actual = vendor.load_locks
+        def moved(*args, **kwargs):
+            result = actual(*args, **kwargs)
+            self.advance_v4_lock()
+            return result
+        with patch.object(vendor, "load_locks", side_effect=moved):
+            self.refuse()
+
+    def test_commit_during_vendor_copy_cannot_publish_stale_receipt(self):
+        actual = vendor.write_checksums
+        advanced = False
+        def moved(*args, **kwargs):
+            nonlocal advanced
+            actual(*args, **kwargs)
+            if not advanced:
+                advanced = True
+                self.advance_v4_lock()
+        with patch.object(vendor, "write_checksums", side_effect=moved):
+            self.refuse()
+
+    def test_receipt_uses_exact_committed_lock_bytes(self):
+        lock = self.v4 / "Cargo.lock"
+        lock.write_bytes(lock.read_bytes().replace(b"\n", b"\r\n"))
+        self.git(self.v4, "commit", "-qam", "exact CRLF lock bytes")
+        self.prepare()
+        manifest = json.loads((self.dest / "manifest.json").read_text())
+        self.assertEqual(manifest["v4_lock_sha256"], hashlib.sha256(lock.read_bytes()).hexdigest())
+        self.assertEqual(manifest["registry_packages"], 1)
 
     def test_existing_vendor_preserved(self):
         self.dest.mkdir();marker=self.dest/'keep';marker.write_text('keep')

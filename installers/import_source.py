@@ -34,7 +34,7 @@ def authenticated_copy(source, digest, target):
         raise ValueError('bundle SHA-256 mismatch')
 
 
-def git(home, *args):
+def git(home, *args, raw=False):
     # Do not inherit credentials, repository overrides, hooks or URL rewrites.
     env = {'PATH': os.environ['PATH'], 'HOME': str(home), 'LC_ALL': 'C',
            'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull,
@@ -43,7 +43,7 @@ def git(home, *args):
     return subprocess.run(['git', '-c', 'core.hooksPath=/dev/null',
                            '-c', 'fetch.fsckObjects=true', *map(str, args)],
                           env=env, check=True, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, text=True, timeout=300).stdout
+                          stderr=subprocess.PIPE, text=not raw, timeout=300).stdout
 
 
 def checkout(bundle, revision, destination, home):

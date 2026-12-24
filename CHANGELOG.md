@@ -353,3 +353,9 @@ Baseline actual renderer synthetic fixture reproduced both false downloads (one 
   return; refuse late changes to its catalogue, identity, epoch, committed
   root or private key file metadata without reading key contents.
 - Keep partial targets and the original backup unchanged for inspection.
+
+### T4-M08-VENDOR-CUSTODY
+
+- Read exact committed pin and lock bytes at the captured clean revisions,
+  use them for both package plan and receipt, and refuse observed source
+  changes before vendor publication. Preserve existing checked Git export.

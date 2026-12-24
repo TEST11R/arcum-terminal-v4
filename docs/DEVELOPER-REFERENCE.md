@@ -1003,3 +1003,20 @@ signed-stage checks and authority remain unchanged. This is offline observed
 consistency, not an atomic snapshot, independent native row readback,
 key integrity proof or protection against concurrent unauthorized writers.
 Exclusive stopped writers and a separately qualified reconnect remain required.
+
+### T4-M08-VENDOR-CUSTODY exact committed lock plan and receipt
+
+Offline vendor preparation now captures the clean Terminal and engine
+revisions first, reads the exact committed pin and lockfile bytes from Git,
+and checks those regular checkout files agree. Package resolution consumes
+those captured bytes, and the existing manifest hashes the same bytes
+(including original line endings), not a later mutable path. Both clean
+revisions and exact pinned files are rechecked after planning and before
+publication. An observed new clean commit or changed lockfile refuses the
+candidate and publishes no mislabeled vendor tree. The existing native
+libssdb export remains pinned to its exact engine revision. The caller must
+still keep checkout sources exclusively managed; these are observations,
+not a lock on other developers or independent authenticity of untrusted Git
+material. No manifest format, dependency-source rule, signature or runtime
+authority change. Full pinned production-source import and locked build
+qualification remain separately required.

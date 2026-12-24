@@ -27,12 +27,12 @@ def digest(path):
         return hashlib.file_digest(src, 'sha256').hexdigest()
 
 
-def load_locks(v4, engine, pin):
+def load_locks(v4_lock, engine_lock, pin):
     registry = {}
     git_package = None
     expected_git = f'git+{ENGINE_URL}?rev={pin}#{pin}'
-    for root in (v4, engine):
-        for pkg in tomllib.loads((root / 'Cargo.lock').read_text())['package']:
+    for name_of_source, lock in (('v4', v4_lock), ('engine', engine_lock)):
+        for pkg in tomllib.loads(lock.decode('utf-8'))['package']:
             origin = pkg.get('source')
             if origin is None:
                 continue
@@ -47,7 +47,7 @@ def load_locks(v4, engine, pin):
                 if key in registry and registry[key] != checksum:
                     raise ValueError('conflicting package checksums')
                 registry[key] = checksum
-            elif origin == expected_git and name == 'libssdb' and root == v4:
+            elif origin == expected_git and name == 'libssdb' and name_of_source == 'v4':
                 if git_package is not None:
                     raise ValueError('duplicate private Git dependency')
                 git_package = (key, version)
@@ -105,6 +105,36 @@ def config_text(destination, pin):
             '[net]\noffline = true\n')
 
 
+
+def clean_revision(home, root, name):
+    revision = git(home, '-C', root, 'rev-parse', 'HEAD').strip()
+    if not REV.fullmatch(revision):
+        raise ValueError('invalid source checkout revision: ' + name)
+    if git(home, '-C', root, 'status', '--porcelain', '--untracked-files=all'):
+        raise ValueError('source checkout is dirty: ' + name)
+    return revision
+
+
+def committed_bytes(home, root, revision, path):
+    # Git owns the exact object bytes, including original line endings.
+    # A receipt never hashes a different working file after consuming a plan.
+    content = git(home, '-C', root, 'cat-file', 'blob', revision + ':' + path, raw=True)
+    work = root / path
+    if not work.is_file() or work.is_symlink() or work.read_bytes() != content:
+        raise ValueError('source checkout does not match committed file: ' + path)
+    return content
+
+
+def recheck_sources(home, roots, revisions, snapshots):
+    for name, root in roots.items():
+        if clean_revision(home, root, name) != revisions[name]:
+            raise ValueError('source checkout changed during vendor preparation: ' + name)
+        for path, content in snapshots[name].items():
+            # Inspect only the same ordinary non-secret pin/lock files.
+            work = root / path
+            if not work.is_file() or work.is_symlink() or work.read_bytes() != content:
+                raise ValueError('source checkout changed during vendor preparation: ' + name)
+
 def prepare(v4, engine, crate_cache, destination):
     v4, engine, crate_cache = (Path(p).resolve(strict=True) for p in (v4, engine, crate_cache))
     destination = Path(destination).absolute()
@@ -112,10 +142,6 @@ def prepare(v4, engine, crate_cache, destination):
             or destination.parent.resolve() != destination.parent
             or any(destination.is_relative_to(p) for p in (v4, engine, crate_cache))):
         raise ValueError('fresh separate destination in trusted parent required')
-    pin = (v4 / 'SSDB-GRID-REV').read_text().strip()
-    if not REV.fullmatch(pin):
-        raise ValueError('invalid engine revision')
-    registry, (git_key, version) = load_locks(v4, engine, pin)
     lock = destination.parent / ('.' + destination.name + '.vendor-lock')
     lock.mkdir(mode=0o700)
     stage = None
@@ -126,13 +152,19 @@ def prepare(v4, engine, crate_cache, destination):
         with tempfile.TemporaryDirectory(prefix='.vendor-scratch-', dir=destination.parent) as tmp:
             scratch = Path(tmp)
             home = scratch / 'home'; home.mkdir(mode=0o700)
-            revs = {}
-            for name, root in (('v4', v4), ('engine', engine)):
-                revs[name] = git(home, '-C', root, 'rev-parse', 'HEAD').strip()
-                if git(home, '-C', root, 'status', '--porcelain', '--untracked-files=all'):
-                    raise ValueError('source checkout is dirty: ' + name)
-            if revs['engine'] != pin:
+            roots = {'v4': v4, 'engine': engine}
+            revs = {name: clean_revision(home, root, name) for name, root in roots.items()}
+            snapshots = {
+                name: {path: committed_bytes(home, root, revs[name], path)
+                       for path in (('Cargo.lock', 'SSDB-GRID-REV') if name == 'v4' else ('Cargo.lock',))}
+                for name, root in roots.items()
+            }
+            pin = snapshots['v4']['SSDB-GRID-REV'].decode('utf-8').strip()
+            if not REV.fullmatch(pin) or revs['engine'] != pin:
                 raise ValueError('engine checkout pin mismatch')
+            registry, (git_key, version) = load_locks(
+                snapshots['v4']['Cargo.lock'], snapshots['engine']['Cargo.lock'], pin)
+            recheck_sources(home, roots, revs, snapshots)
             for key, checksum in sorted(registry.items()):
                 archive = scratch / 'crate'
                 authenticated_copy(crate_cache / (key + '.crate'), checksum, archive)
@@ -168,12 +200,17 @@ def prepare(v4, engine, crate_cache, destination):
             check(manifest)
             write_checksums(package, None)
             package.rename(stage / 'git' / git_key)
-        (stage / 'config.toml').write_text(config_text(destination, pin))
-        (stage / 'manifest.json').write_text(json.dumps({
-            'format': 1, 'v4_revision': revs['v4'], 'engine_revision': pin,
-            'v4_lock_sha256': digest(v4 / 'Cargo.lock'), 'engine_lock_sha256': digest(engine / 'Cargo.lock'),
-            'registry_packages': len(registry), 'git_package': git_key,
-        }, indent=2) + '\n')
+            (stage / 'config.toml').write_text(config_text(destination, pin))
+            (stage / 'manifest.json').write_text(json.dumps({
+                'format': 1, 'v4_revision': revs['v4'], 'engine_revision': pin,
+                'v4_lock_sha256': hashlib.sha256(snapshots['v4']['Cargo.lock']).hexdigest(),
+                'engine_lock_sha256': hashlib.sha256(snapshots['engine']['Cargo.lock']).hexdigest(),
+                'registry_packages': len(registry), 'git_package': git_key,
+            }, indent=2) + '\n')
+            # The checkout owner must keep the source exclusive; this rejects
+            # observed changes and binds even a later moved ref to the captured
+            # committed bytes, not an unrelated mutable lockfile hash.
+            recheck_sources(home, roots, revs, snapshots)
         if destination.exists() or destination.is_symlink():
             raise ValueError('destination appeared')
         stage.rename(destination)

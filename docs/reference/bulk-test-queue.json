@@ -5,6 +5,30 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M08-VENDOR-CUSTODY",
+      "work": "Qualify actual authenticated V4 and pinned full SSDB source imports, exact committed dependency plan, vendor receipt and locked offline build on qualified host",
+      "status": "pending",
+      "source_revision": "3246e0f8d91bf8d6d33f7a9a45a049b50c922a1a (candidate base)",
+      "requires": "Trusted exact V4 and full pinned SSDB Git bundles, independent source digests, complete locked crate cache and Rust 1.89.0, fresh private output with exclusive source management. No real signing keys.",
+      "command": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "test_prepare_vendor.py"
+      ],
+      "local_scope": "Real disposable Git lock changes and archive/checksum fixtures; exact receipt CRLF bytes, no actual complete pinned production source import or native build claimed.",
+      "local_evidence": {
+        "baseline_false_receipt_failures": 2,
+        "vendor_tests_passed": 11,
+        "python_tests_passed": 83,
+        "full_pinned_build": "not executed"
+      }
+    },
+    {
       "id": "T4-M08-RESTORED-PAIR",
       "work": "Qualify exact signed staged application restore, independent native reconnect and authenticated row readback after checking retained restore-pair observations",
       "status": "pending",
