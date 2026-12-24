@@ -1,14 +1,34 @@
 import assert from 'node:assert/strict';
 import {assessCycle,assessRun,TARGET_CYCLES} from './console-acceptance.mjs';
 const prefix='/v4/ship/console/';
-const row={cycle:1,open_ms:400,echo_ms:999,close_ms:300,statuses:[['open',200],['exchange',200],['close',200]].map(([p,s])=>[prefix+p,s]),local_worker_exit:true,storage_within_budget:true,visible_echo:true,csp_violations:0,transport_failures:0};
-assert.equal(assessCycle(row),true);
+const baseline={regular_files:2,apparent_bytes:512,allocated_bytes:4096};
+const row={storage:baseline,cycle:1,open_ms:400,echo_ms:999,close_ms:300,statuses:[['open',200],['exchange',200],['close',200]].map(([p,s])=>[prefix+p,s]),local_worker_exit:true,storage_within_budget:true,visible_echo:true,csp_violations:0,transport_failures:0};
+assert.equal(assessCycle(row,baseline),true);
 for(const patch of [{echo_ms:1000},{echo_ms:NaN},{local_worker_exit:false},{storage_within_budget:false},{visible_echo:false},{csp_violations:1},{transport_failures:1},{statuses:[...row.statuses,[prefix+'exchange',403]]},{statuses:[...row.statuses,[prefix+'close',409]]},{statuses:[...row.statuses,[prefix+'open',200]]}])
-  assert.equal(assessCycle({...row,...patch}),false);
+  assert.equal(assessCycle({...row,...patch},baseline),false);
 const rows=Array.from({length:TARGET_CYCLES},(_,i)=>({...row,cycle:i+1}));
-assert.deepEqual(assessRun(rows),{browser_target_met:true,qualified:false,independent_closure:'UNQUALIFIED'});
-assert.equal(assessRun(rows.slice(0,19)).browser_target_met,false);
-assert.equal(assessRun([...rows.slice(0,19),rows[0]]).browser_target_met,false);
+assert.deepEqual(assessRun(rows,baseline),{browser_target_met:true,qualified:false,independent_closure:'UNQUALIFIED'});
+assert.equal(assessRun(rows.slice(0,19),baseline).browser_target_met,false);
+assert.equal(assessRun([...rows.slice(0,19),rows[0]],baseline).browser_target_met,false);
+const [opened,exchange,closed]=row.statuses;
+for(const statuses of [[closed,exchange,opened],[opened,exchange,closed,exchange],
+  [opened,[prefix+'unknown',200],exchange,closed],[opened,,closed],[opened,null,closed]])
+  assert.equal(assessCycle({...row,statuses},baseline),false);
+assert.equal(assessCycle({...row,statuses:[opened,exchange,exchange,closed]},baseline),true);
+assert.equal(assessRun(Array(20),baseline).browser_target_met,false);
+assert.equal(assessRun(rows).browser_target_met,false);
+for(const key of ['allocated_bytes','apparent_bytes']) {
+  const measured=n=>({...row,storage:{...baseline,[key]:n}});
+  const cap=baseline[key]+64*1024*1024;
+  assert.equal(assessCycle(measured(cap),baseline),true);
+  for(const n of [cap+1,-1,0.5,null,NaN,undefined])
+    assert.equal(assessCycle(measured(n),baseline),false);
+  const high={...baseline,[key]:256*1024*1024};
+  assert.equal(assessCycle(measured(high[key]+1),high),false);
+  assert.equal(assessCycle(row,{...high,[key]:high[key]+1}),false);
+  const growing=rows.map(r=>({...r,storage:{...baseline,[key]:r.cycle*4*1024*1024}}));
+  assert.equal(assessRun(growing,baseline).browser_target_met,false);
+}
 console.log('Repeated Console acceptance evaluator passed: incomplete/slow/denied/duplicate/unobserved cases refused; no independent closure claim.');
 import {createCycleEchoMatcher} from './console-acceptance.mjs';
 const session='11111111-1111-4111-8111-111111111111';

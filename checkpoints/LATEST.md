@@ -836,3 +836,13 @@ No Rust edits/build, actual native run, browser-cycle stdout retention,
 actual closure, signing or production changes. Native repeated browser
 and independent worker closure remain unqualified. AI work, NOT RELEASE,
 not independently reviewed by a human specialist.
+
+Repeated Console evaluator on base abcf698 accepted reversed close,
+exchange, open with no storage sample. It now checks ordered successful
+responses and both measured byte limits against one supervisor baseline.
+Local npm test passed after correcting a duplicate test declaration.
+The wrapper --preflight-only passed with locked packages and decompressed
+Chromium ELF, without launch. Local Rust 1.89.0 installed. Locked Cargo
+fetch encountered HTTP 401 on pinned private SSDB. No native browser,
+independent closure, install or release claim. AI work, NOT RELEASE,
+not independently reviewed by a human specialist.

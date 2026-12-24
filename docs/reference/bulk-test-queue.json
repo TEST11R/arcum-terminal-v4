@@ -5,6 +5,15 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M07-CONSOLE-ORDER-STORAGE",
+      "work": "Verify ordered Console responses and measured storage against one supervisor baseline across 20 cycles",
+      "status": "pending",
+      "source_revision": "abcf698e0985870dc3d3e7e2f80ba3cb5c774c30 (candidate base)",
+      "requires": "Non-root native Linux lab with locked browser, pinned SSDB, qualified independent closure and slot recovery",
+      "command": ["env", "ARCUM_CONSOLE_REPEATED=1", "sh", "scripts/verify-native-bridge.sh"],
+      "local_scope": "Synthetic evaluator controls and browser preflight only. Native qualification outstanding."
+    },
+    {
       "id": "T4-M07-CONSOLE-SUPERVISOR-RECEIPT",
       "work": "Qualify real repeated native browser Console failure/teardown with independent native closure and optional late supervisor observations exported before cleanup",
       "status": "pending",

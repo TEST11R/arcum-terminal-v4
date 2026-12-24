@@ -1119,3 +1119,13 @@ wrapper exit is preserved, including export failure, and normal lab cleanup
 still occurs. A successful export only means sanitized observations saved,
 not successful native execution or qualified closure; if no receipt is
 requested, normal cleanup still retains nothing.
+
+### Repeated Console browser evaluation
+
+The repeated lane reads the supervisor's original storage_baseline once from
+console-acceptance/identity.json. Each cycle requires one successful open,
+one or more successful exchanges and one successful close in that order.
+Missing or malformed measurements fail evaluation. Apparent and allocated
+bytes must each remain within 256 MiB and grow by at most 64 MiB relative
+to that initial sample, even if the supervisor reports a positive budget flag.
+The browser result never qualifies independent closure or slot recovery.

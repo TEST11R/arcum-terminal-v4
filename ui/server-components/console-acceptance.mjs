@@ -1,19 +1,34 @@
 // Pure acceptance evaluation for the repeated synthetic Console lab.
 export const TARGET_CYCLES=20;
-export function assessCycle(row) {
-  const statuses=row.statuses;
-  const count=path=>statuses.filter(([p])=>p===path).length;
-  const prefix='/v4/ship/console/';
-  return Number.isFinite(row.open_ms)&&row.open_ms>=0 &&
+// Mirror the native supervisor limits. Never promote a positive flag
+// without both measurements relative to the original disposable DB.
+const ABSOLUTE=256*1024*1024, GROWTH=64*1024*1024;
+function validSample(sample) {
+  return sample!=null && ['regular_files','apparent_bytes','allocated_bytes'].every(key=>
+    Number.isSafeInteger(sample[key]) && sample[key]>=0 &&
+    (key==='regular_files'||sample[key]<=ABSOLUTE));
+}
+function orderedResponses(statuses) {
+  if(!Array.isArray(statuses)||statuses.length<3)return false;
+  for(const [i,pair] of statuses.entries()) {
+    const operation=i===0?'open':i===statuses.length-1?'close':'exchange';
+    if(!Array.isArray(pair)||pair.length!==2||pair[0]!=='/v4/ship/console/'+operation||pair[1]!==200)return false;
+  }
+  return true;
+}
+export function assessCycle(row,baseline) {
+  return validSample(baseline)&&validSample(row?.storage)&&
+    ['apparent_bytes','allocated_bytes'].every(key=>row.storage[key]-baseline[key]<=GROWTH)&&
+    orderedResponses(row.statuses)&&
+    Number.isFinite(row.open_ms)&&row.open_ms>=0 &&
     Number.isFinite(row.echo_ms)&&row.echo_ms>=0&&row.echo_ms<1000&&
     Number.isFinite(row.close_ms)&&row.close_ms>=0&&
-    Array.isArray(statuses)&&statuses.every(([path,status])=>path.startsWith(prefix)&&status===200)&&
-    count(prefix+'open')===1&&count(prefix+'close')===1&&count(prefix+'exchange')>=1&&
     row.local_worker_exit===true&&row.storage_within_budget===true&&
     row.visible_echo===true&&row.csp_violations===0&&row.transport_failures===0;
 }
-export function assessRun(rows) {
-  const browserTargetMet=rows.length===TARGET_CYCLES&&rows.every((r,i)=>r.cycle===i+1&&assessCycle(r));
+export function assessRun(rows,baseline) {
+  const browserTargetMet=Array.isArray(rows)&&rows.length===TARGET_CYCLES&&
+    Array.from(rows).every((r,i)=>r?.cycle===i+1&&assessCycle(r,baseline));
   return {browser_target_met:browserTargetMet,qualified:false,independent_closure:'UNQUALIFIED'};
 }
 

@@ -117,6 +117,7 @@ try {
     const tab='#server-tabs:not([hidden]) button[data-tab="terminal"]';
     const prefix='/v4/ship/console/';
     const rows=[];
+    const {storage_baseline:baseline}=JSON.parse(await readFile(join(dir,'console-acceptance','identity.json'),'utf8'));
     const started=performance.now();
     // The whole original provider fixture, database, session and resource
     // stay fixed. No fresh engine and no forced native slot release.
@@ -178,13 +179,13 @@ try {
           row.transport_failures=transportFailures.length-failureStart;
           row.csp_violations=(await page.evaluate(()=>window.fixtureViolations).catch(()=>['unavailable'])).length;
           rows.push(row);
-          console.log('CONSOLE_ACCEPTANCE_CYCLE '+JSON.stringify({...row,meets_cycle_target:assessCycle(row)}));
+          console.log('CONSOLE_ACCEPTANCE_CYCLE '+JSON.stringify({...row,meets_cycle_target:assessCycle(row,baseline)}));
         }
       }
     } finally {
-      console.log('CONSOLE_ACCEPTANCE_BROWSER '+JSON.stringify(assessRun(rows)));
+      console.log('CONSOLE_ACCEPTANCE_BROWSER '+JSON.stringify(assessRun(rows,baseline)));
     }
-    assert.ok(assessRun(rows).browser_target_met,'repeated browser target unmet');
+    assert.ok(assessRun(rows,baseline).browser_target_met,'repeated browser target unmet');
   } else if (mode === 'console') {
     const tab = '#server-tabs:not([hidden]) button[data-tab="terminal"]';
     await page.waitForSelector(tab, {visible:true, timeout:30000});
