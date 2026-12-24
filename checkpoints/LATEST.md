@@ -226,3 +226,8 @@ M08 recovery verification at 812414a against the signed 0c077f9 lab binaries. Al
 V4-011 M08 restored row verification on 9a083e4. Initial smoke attempt failed to compile because native row buffers use Zeroizing. The revised test compares them in place. A second attempt exposed SSDB reconnect advancing the policy epoch of existing applications. Never use reconnect on the original lab state for inspection. The smoke test now uses a separate new engine and requires explicit stale-route denial before reading bootstrap data. The operator restore-check remains offline and disconnected. Run T4-M08-READBACK, ordinary packaged smoke, Python tests and the live all-target check.
 
 Local 72fefd3 verified with signed lab binaries 0c077f9. Restored records and versions matched all five authority rows and the commercial fence in a second disposable engine. Old policy epoch descriptors and crossed app descriptors returned Denied. The first engine retained its route and session files, passed authenticated LOCKED Master and order views on both starts and refused the revoked credential. Extracted toolkit smoke, 67 Python tests, 170 default workspace tests, live all-target compilation and documentation guards passed. Full-state recovery, deployment and the five remaining bulk checks stay open.
+
+## Bridge history refresh
+
+Bridge clears the Ship header on bootstrap failure. A failed operation history refresh clears both history views and shows an unavailable Server count until a successful read. An empty history shows zero active jobs.
+Local regression and bundle verification pending under T4-HISTORY-11. Remote qualification remains open.

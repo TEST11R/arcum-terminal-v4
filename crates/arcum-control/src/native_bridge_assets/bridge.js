@@ -15,7 +15,7 @@ function freshObservation(view,now=Date.now()/1000){
 }
 const el=id=>document.getElementById(id);
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=String(text);if(cls)e.className=cls;return e;};
-let gen=0, invGen=0, workGen=0, shipId=null, inventoryData=null, jobData=[], selected=null, selectedType='all';
+let gen=0, invGen=0, workGen=0, shipId=null, inventoryData=null, jobData=null, selected=null, selectedType='all';
 let generatedCommand='';
 let disposeFileManager=null;
 let consoleDispose=null,consoleEpoch=0,consoleAbort=null;
@@ -67,8 +67,13 @@ async function get(path,{controller=new AbortController(),timeout=READ_TIMEOUT_M
 }
 function field(target,label,value){el(target).append(node('dt',label),node('dd',value));}
 function clearWork(){clearTimeout(observationTimer);observationTimer=null;workspaceRequest?.abort();workspaceRequest=null;clearFileManager();++workGen;selected=null;workspaceData=null;el('server-tabs').hidden=true;el('observation').hidden=true;el('observation').replaceChildren();el('server-related').parentElement.hidden=false;el('workspace-tab-note').replaceChildren();delete el('workspace-tab-note').dataset.inventoryModule;el('resource-detail').hidden=false;el('tools').hidden=false;clearTimeout(expiryTimer);el('resource-detail').replaceChildren();el('tools').replaceChildren();el('resource-jobs').replaceChildren();el('resource-jobs-refresh').hidden=true;el('resource-jobs-state').textContent='';el('server-related').replaceChildren();el('workspace-title').textContent='Select a resource';el('workspace-state').textContent='Only operations registered for the selected type are shown.';}
-function clearInventory(){if(inventoryRequest){inventoryRequest.abort();inventoryRequest=null;}inventoryData=null;selectedType='all';el('resources').replaceChildren();el('relations').replaceChildren();el('types').replaceChildren();el('boxes').replaceChildren();el('server-total').textContent='—';clearWork();}
-function clear(){el('enroll-open').hidden=true;clearEnrollment();el('enroll-panel').hidden=true;shipId=null;clearInventory();jobData=[];el('ship').replaceChildren();el('grant').replaceChildren();el('grant').disabled=true;el('jobs').replaceChildren();el('orders').replaceChildren();el('orders-state').textContent='';el('inventory-state').textContent='';el('jobs-state').textContent='';}
+function clearInventory(){if(inventoryRequest){inventoryRequest.abort();inventoryRequest=null;}inventoryData=null;el('server-jobs').textContent='—';selectedType='all';el('resources').replaceChildren();el('relations').replaceChildren();el('types').replaceChildren();el('boxes').replaceChildren();el('server-total').textContent='—';clearWork();}
+function clear(){
+ el('ship-name').textContent='Active Ship';
+ el('hero-name').textContent='Your Ship';
+ el('ship-role').textContent='Account unavailable';
+ el('ship-mode').textContent='Mode not loaded';
+ el('enroll-open').hidden=true;clearEnrollment();el('enroll-panel').hidden=true;shipId=null;clearInventory();jobData=null;el('ship').replaceChildren();el('grant').replaceChildren();el('grant').disabled=true;el('jobs').replaceChildren();el('orders').replaceChildren();el('orders-state').textContent='';el('inventory-state').textContent='';el('jobs-state').textContent='';}
 function status(text,error=false){el('status').textContent=text;el('status').className=error?'error':'';}
 function grantTitle(g){let t=g.target;return (typeof t==='string'?t:t.Resource?'Resource '+t.Resource:t.Group?'Group '+t.Group.id:'Scoped')+' · '+date(g.expires);}
 function isServer(r){return r.resource_type.id==='server';}
@@ -77,7 +82,11 @@ function navigate(p){closeMenu();page=p;el('server-summary').hidden=p!=='servers
 function renderTypes(){el('server-total').textContent=inventoryData?inventoryData.resources.filter(isServer).length:'—';el('types').replaceChildren();el('boxes').replaceChildren();if(!inventoryData)return;const counts=new Map();for(const r of inventoryData.resources)counts.set(key(r),(counts.get(key(r))||0)+1);for(const [t,count] of [['all',inventoryData.resources.length],...counts.entries()]){const name=t==='all'?'All resources':t;const select=()=>{selectedType=t;renderTypes();renderResources();};const b=node('button',name+' · '+count,t===selectedType?'selected':'');b.type='button';b.setAttribute('aria-pressed',String(t===selectedType));b.addEventListener('click',select);el('types').append(b);if(t!=='all'){const box=node('button',undefined,'box-type'+(t===selectedType?' selected':''));box.append(node('span','▧','cube'),node('strong',t.split(' / ')[0]),node('span',count+' resources','meta'));box.addEventListener('click',select);el('boxes').append(box);}}}
 function quickActions(r,wrap){closeMenu();const m=node('div',undefined,'quick-menu');menu=m;m.append(node('strong',r.name),node('p',key(r),'meta'),node('h3','WORKSPACE'));const open=node('button','↗ Open workspace');open.addEventListener('click',()=>{closeMenu();workspace(r);});m.append(open);for(const {tab:t,label,id} of modulesFor(r)){const b=node('button',label);b.dataset.inventoryModule=id;b.addEventListener('click',()=>{closeMenu();workspace(r,t);el('workspace-title').scrollIntoView({block:'nearest'});});m.append(b);}const copy=node('button','▧ Copy resource name');copy.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(r.name);copy.textContent='Copied';}catch(e){copy.textContent='Clipboard unavailable';}});m.append(copy);if(isServer(r)&&!el('enroll-open').hidden){const renew=node('button','Renew access token');renew.addEventListener('click',()=>{closeMenu();el('enroll-open').click();el('enroll-target').value=r.id;});m.append(renew);}wrap.append(m);}
 function renderResources(){closeMenu();el('resources').replaceChildren();if(!inventoryData)return;const q=el('search').value.trim().toLowerCase();const rows=inventoryData.resources.filter(r=>(page!=='servers'||isServer(r))&&(selectedType==='all'||key(r)===selectedType)&&(!q||(r.name+' '+key(r)).toLowerCase().includes(q)));for(const r of rows){const wrap=node('div',undefined,'resource-wrap'+(selected===r.id?' selected':''));const card=node('button',undefined,'resource');card.type='button';card.setAttribute('aria-pressed',String(selected===r.id));card.append(node('span','▥','cube'),node('strong',r.name),node('div',key(r),'meta'),node('div','Revision '+r.revision,'meta'));card.addEventListener('click',()=>workspace(r));const quick=node('button','…','quick');quick.setAttribute('aria-label','Quick options for '+r.name);quick.addEventListener('click',e=>{e.stopPropagation();quickActions(r,wrap);});wrap.append(card,quick);el('resources').append(wrap);}if(!rows.length)el('resources').append(node('p','No matching visible resources.'));}
-function renderResourceJobs(){el('resource-jobs-refresh').hidden=!selected;el('resource-jobs').replaceChildren();el('server-jobs').textContent=inventoryData?jobData.filter(j=>['DispatchClaimed','CancelRequested','Admitted'].includes(j.phase)&&inventoryData.resources.some(r=>isServer(r)&&r.id===j.resource)).length:'—';if(!selected)return;const rows=jobData.filter(j=>j.resource===selected);for(const j of rows.slice(0,10))el('resource-jobs').append(node('li',j.capability+' · '+j.phase+' · '+date(j.admitted_at)));if(!rows.length)el('resource-jobs').append(node('li','No recorded own operations for this resource.','meta'));}
+function renderResourceJobs(){el('resource-jobs-refresh').hidden=!selected;el('resource-jobs').replaceChildren();el('server-jobs').textContent=inventoryData&&jobData?jobData.filter(j=>['DispatchClaimed','CancelRequested','Admitted'].includes(j.phase)&&inventoryData.resources.some(r=>isServer(r)&&r.id===j.resource)).length:'—';if(!selected)return;if(!jobData){
+ el('resource-jobs').append(node('li','Operation history unavailable.','meta'));
+ return;
+}
+const rows=jobData.filter(j=>j.resource===selected);for(const j of rows.slice(0,10))el('resource-jobs').append(node('li',j.capability+' · '+j.phase+' · '+date(j.admitted_at)));if(!rows.length)el('resource-jobs').append(node('li','No recorded own operations for this resource.','meta'));}
 async function workspace(r,requestedTab='overview'){clearWork();selected=r.id;const seq=++workGen,ship=shipId,grant=el('grant').value;renderResources();el('workspace-title').textContent=r.name;el('workspace-state').textContent='Resolving registered operations…';renderResourceJobs();
  const controller=new AbortController();workspaceRequest=controller;
  const supported=modulesFor(r).length>0;el('server-tabs').hidden=!supported;setTab(moduleFor(r,requestedTab)?requestedTab:'overview');
@@ -126,10 +135,17 @@ async function refreshJobs(announce=false){
   const result=await get('/v4/ship/jobs',{controller});
   if(!current())return;
   if(result.ship!==ship)throw Error('Ship changed; refresh');
+  if(!Array.isArray(result.jobs)||!result.jobs.every(j=>
+   uuid(j?.id)&&uuid(j.resource)&&typeof j.capability==='string'&&typeof j.phase==='string'&&
+   Number.isSafeInteger(j.admitted_at)&&(j.ended_at==null||Number.isSafeInteger(j.ended_at))
+  ))throw Error('Invalid operation history');
   showJobs(result);
   if(announce&&selected)status.textContent='Operation history updated.';
  }catch(error){
   if(current()){
+   jobData=null;
+   el('jobs').replaceChildren();
+   renderResourceJobs();
    el('jobs-state').textContent=error.message;
    if(announce&&selected)status.textContent=error.message;
   }

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bridge clears the Ship header on bootstrap failure. A failed operation history refresh clears both history views and shows an unavailable Server count until a successful read. An empty history shows zero active jobs.
+
 - Added authenticated restart and revocation checks plus optional restored row verification in a separate disposable SSDB engine.
 
 - Added offline paired Ship and commercial backups with an isolated SSDB restore check for signed lab installations.

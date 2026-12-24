@@ -708,3 +708,7 @@ memory. Reconnected copies require the same building and flat, distinct
 principals and incremented storage epochs. Old and crossed descriptors
 must be denied. The comparison uses zeroizing client buffers and does
 not print authority rows. This covers bootstrap state only.
+
+## Bridge history refresh
+
+Bridge clears the Ship header on bootstrap failure. A failed operation history refresh clears both history views and shows an unavailable Server count until a successful read. An empty history shows zero active jobs.

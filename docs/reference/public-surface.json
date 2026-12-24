@@ -1,4 +1,5 @@
 {
+  "bridge_history_refresh": "Bridge clears the Ship header on bootstrap failure. A failed operation history refresh clears both history views and shows an unavailable Server count until a successful read. An empty history shows zero active jobs.",
   "name": "arcum-terminal",
   "version": "0.1.0",
   "file_transfer_feedback": "Copy and move display the confirmed copied_bytes value (0 through 2048). An unconfirmed source removal is shown separately.",

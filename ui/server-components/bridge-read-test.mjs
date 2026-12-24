@@ -69,13 +69,13 @@ assert.ok(oldInventorySignal.aborted);
 assert.match(document.getElementById('inventory-state').textContent,/Bridge read timed out/);
 console.log('Superseded dashboard and inventory request cancellation passed.');
 
-vm.runInContext("shipId='ship';selected='first';inventoryData={resources:[a,b],relations:[]}",ctx);
+vm.runInContext("shipId='ship';selected='11111111-1111-4111-8111-111111111111';inventoryData={resources:[a,b],relations:[]}",ctx);
 let oldJobsSignal;
 fetcher=(path,options)=>{assert.equal(path,'/v4/ship/jobs');oldJobsSignal=options.signal;return stalled(path,options);};
 const oldJobs=ctx.refreshJobs(true);
 fetcher=async()=>({ok:true,json:async()=>({ship:'ship',jobs:[
- {id:'job-first',resource:'first',capability:'FilesRead',phase:'Succeeded',admitted_at:1,ended_at:2},
- {id:'job-second',resource:'second',capability:'FilesWrite',phase:'Admitted',admitted_at:3},
+ {id:'33333333-3333-4333-8333-333333333333',resource:grant,capability:'FilesRead',phase:'Succeeded',admitted_at:1,ended_at:2},
+ {id:'44444444-4444-4444-8444-444444444444',resource:'22222222-2222-4222-8222-222222222222',capability:'FilesWrite',phase:'Admitted',admitted_at:3},
 ]})});
 await ctx.refreshJobs(true);
 await oldJobs;
@@ -88,6 +88,9 @@ fetcher=async()=>({ok:false,status:503});
 await ctx.refreshJobs(true);
 assert.match(document.getElementById('resource-jobs-state').textContent,/temporarily unavailable/);
 assert.equal(document.getElementById('resource-jobs').children.length,1);
+assert.match(document.getElementById('resource-jobs').children[0].textContent,/unavailable/);
+assert.equal(document.getElementById('jobs').children.length,0);
+assert.equal(document.getElementById('server-jobs').textContent,'—');
 console.log('Resource operation history refresh checks passed.');
 
 assert.equal(vm.runInContext("moduleFor(a,'files').id",ctx),'server.file-manager');

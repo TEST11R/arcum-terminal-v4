@@ -5,6 +5,12 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-HISTORY-11",
+      "work": "Bridge history invalidation and bootstrap identity reset",
+      "status": "pending",
+      "requires": "Supersession, denial, malformed and wrong Ship history, recovery, empty results and expired session in disposable UI tests. Rebuild embedded assets and verify the local bundle."
+    },
+    {
       "id": "T4-B08",
       "work": "real remote File Manager, xterm and MCP handover",
       "status": "blocked",
