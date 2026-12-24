@@ -957,3 +957,18 @@ append operation is unchanged. No raw evidence, secret, broad query,
 new write capability, schema, route or response shape was introduced.
 The native grants, different-RACK boundaries and actual projector,
 browser and immutable-source custody qualification remain separate.
+
+### T4-M07-ADMIN-SIGNAL-HISTORY exact committed decision projection
+
+Signal review reads and subsequent existing review/appeal transitions now
+require their exact native immutable decision event in the same Cases RACK
+fence. An upheld or dismissed current decision must equal its event, including
+the row revision. An appealed current record must retain the immediately
+preceding decision, its subject and reviewer, and new nonzero evidence.
+Reviews occupy odd positive revisions; appeals occupy even positive revisions.
+Missing, mismatched, crossed or impossible records fail closed, and storage
+errors are propagated. The existing appeal request ID is not present in the
+current record, so this guard verifies the retained predecessor, not the
+appeal request receipt or an independent human's source evidence.
+No new grant, route, record class, native schema, sanction or authority
+transition is introduced.

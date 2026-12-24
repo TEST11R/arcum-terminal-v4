@@ -536,3 +536,35 @@ execution, real authenticated Administration browser, source-projector
 custody, all native worker/remote and release qualification remain
 unexecuted. No actual operator signing, listener, live state or
 production activation in this batch.
+
+### T4-M07-ADMIN-SIGNAL-HISTORY exact committed decision projection
+
+Signal review reads and subsequent existing review/appeal transitions now
+require their exact native immutable decision event in the same Cases RACK
+fence. An upheld or dismissed current decision must equal its event, including
+the row revision. An appealed current record must retain the immediately
+preceding decision, its subject and reviewer, and new nonzero evidence.
+Reviews occupy odd positive revisions; appeals occupy even positive revisions.
+Missing, mismatched, crossed or impossible records fail closed, and storage
+errors are propagated. The existing appeal request ID is not present in the
+current record, so this guard verifies the retained predecessor, not the
+appeal request receipt or an independent human's source evidence.
+No new grant, route, record class, native schema, sanction or authority
+transition is introduced.
+
+On candidate base `8b7ae09bf7a7135cc7a4ef1d8d96c1b177c32a40`,
+Rust 1.89.0 locked offline extracted baseline production predicate accepted a
+missing decision and an appeal with no retained predecessor (both regressions
+failed, exit 101). After fixing the shared existing projection path, all
+three focused tests passed and the complete relevant `arcum-store --lib`
+suite passed 37/37, no ignored/filtered. Optimized Admin and Operations
+binaries built in 37.85s; SHA-256, respectively
+`72dec506860face382fea7abe82154cb5e7137a068c2c0537345c8ac97688618` and
+`766e95edca61904e4750b942a98abb07980380cc86711e5500a68affe2eb37a2`.
+The disposable Platform/Cases native fixture `native_admin_signal_history`
+compiled in 20.29s (not executed). It covers record, review, appeal, same
+reviewer refusal, independent re-review and exact readback. Qualified native
+SSDB execution, authenticated browser, independently supplied source evidence
+and appeal receipt custody remain pending; no remote, listener, live state,
+release or signing work was performed.
+AI work, NOT RELEASE, not independently reviewed by a human specialist.

@@ -726,6 +726,183 @@ pub struct SignalDecision {
     pub evidence: [u8; 32],
     pub revision: u64,
 }
+fn validate_signal_decision(
+    v: &Signal,
+    decision: &SignalDecision,
+    rev: u64,
+    event: impl FnOnce(&str) -> Result<Option<(u64, SignalDecision)>, StoreError>,
+) -> Result<(), StoreError> {
+    if rev == 0
+        || rev != decision.revision
+        || decision.signal != v.id
+        || decision.subject != v.subject
+        || decision.reviewer.is_nil()
+        || decision.reviewer == v.observer
+        || decision.reviewer == v.subject
+        || decision.decision.is_nil()
+        || decision.evidence == [0; 32]
+        || !matches!(
+            decision.state,
+            ReviewState::Upheld | ReviewState::Dismissed | ReviewState::Appealed
+        )
+    {
+        return Err(StoreError::Decode);
+    }
+    // Native review starts at revision one. An appeal changes evidence and
+    // advances the revision while retaining the exact preceding decision ID.
+    let appealed = decision.state == ReviewState::Appealed;
+    if (rev % 2 == 0) != appealed {
+        return Err(StoreError::Decode);
+    }
+    let (event_rev, committed) =
+        event(&format!("@signal-decision/{}", decision.decision))?.ok_or(StoreError::Decode)?;
+    if !appealed {
+        if event_rev != rev || committed != *decision {
+            return Err(StoreError::Decode);
+        }
+    } else {
+        // The appeal request ID is not part of the current record; this
+        // verifies the retained decision predecessor, not the appeal receipt.
+        if event_rev != rev - 1
+            || committed.revision != event_rev
+            || committed.signal != decision.signal
+            || committed.subject != decision.subject
+            || committed.reviewer != decision.reviewer
+            || committed.decision != decision.decision
+            || !matches!(
+                committed.state,
+                ReviewState::Upheld | ReviewState::Dismissed
+            )
+            || committed.evidence == [0; 32]
+            || committed.evidence == decision.evidence
+        {
+            return Err(StoreError::Decode);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod signal_history_tests {
+    use super::*;
+    fn fixture() -> (Signal, SignalDecision) {
+        let signal = Signal {
+            id: Uuid::from_u128(1),
+            observer: Uuid::from_u128(2),
+            subject: Uuid::from_u128(3),
+            allocation: Uuid::from_u128(4),
+            rule_version: 1,
+            observed_at: 10,
+            evidence: [5; 32],
+        };
+        let decision = SignalDecision {
+            signal: signal.id,
+            subject: signal.subject,
+            reviewer: Uuid::from_u128(6),
+            decision: Uuid::from_u128(7),
+            state: ReviewState::Upheld,
+            evidence: [8; 32],
+            revision: 1,
+        };
+        (signal, decision)
+    }
+    #[test]
+    fn signal_review_requires_exact_committed_decision() {
+        let (signal, decision) = fixture();
+        let result = validate_signal_decision(&signal, &decision, 1, |_| Ok(None));
+        assert!(matches!(result, Err(StoreError::Decode)));
+        let mut crossed = decision.clone();
+        crossed.signal = Uuid::from_u128(42);
+        assert!(matches!(
+            validate_signal_decision(&signal, &decision, 1, |_| Ok(Some((1, crossed)))),
+            Err(StoreError::Decode)
+        ));
+        validate_signal_decision(&signal, &decision, 1, |key| {
+            assert_eq!(key, format!("@signal-decision/{}", decision.decision));
+            Ok(Some((1, decision.clone())))
+        })
+        .unwrap();
+        assert!(matches!(
+            validate_signal_decision(&signal, &decision, 1, |_| Ok(Some((2, decision.clone())))),
+            Err(StoreError::Decode)
+        ));
+        assert!(matches!(
+            validate_signal_decision(&signal, &decision, 1, |_| Err(StoreError::Conflict)),
+            Err(StoreError::Conflict)
+        ));
+    }
+    #[test]
+    fn signal_review_after_appeal_uses_new_exact_decision() {
+        let (signal, mut decision) = fixture();
+        let prior = decision.clone();
+        decision.revision = 3;
+        decision.reviewer = Uuid::from_u128(10);
+        decision.decision = Uuid::from_u128(11);
+        decision.evidence = [12; 32];
+        decision.state = ReviewState::Dismissed;
+        validate_signal_decision(&signal, &decision, 3, |_| Ok(Some((3, decision.clone()))))
+            .unwrap();
+        assert!(matches!(
+            validate_signal_decision(&signal, &decision, 3, |_| Ok(Some((1, prior)))),
+            Err(StoreError::Decode)
+        ));
+        let mut next_appeal = decision.clone();
+        next_appeal.revision = 4;
+        next_appeal.state = ReviewState::Appealed;
+        next_appeal.evidence = [13; 32];
+        validate_signal_decision(&signal, &next_appeal, 4, |_| {
+            Ok(Some((3, decision.clone())))
+        })
+        .unwrap();
+        decision.state = ReviewState::Appealed;
+        assert!(matches!(
+            validate_signal_decision(&signal, &next_appeal, 4, |_| Ok(Some((3, decision)))),
+            Err(StoreError::Decode)
+        ));
+    }
+    #[test]
+    fn signal_appeal_requires_previous_decision_and_new_evidence() {
+        let (signal, prior) = fixture();
+        let mut appealed = prior.clone();
+        appealed.state = ReviewState::Appealed;
+        appealed.revision = 2;
+        appealed.evidence = [9; 32];
+        validate_signal_decision(&signal, &appealed, 2, |_| Ok(Some((1, prior.clone())))).unwrap();
+        assert!(matches!(
+            validate_signal_decision(&signal, &appealed, 2, |_| Ok(None)),
+            Err(StoreError::Decode)
+        ));
+        appealed.evidence = prior.evidence;
+        assert!(matches!(
+            validate_signal_decision(&signal, &appealed, 2, |_| Ok(Some((1, prior.clone())))),
+            Err(StoreError::Decode)
+        ));
+        appealed.evidence = [9; 32];
+        appealed.reviewer = Uuid::from_u128(12);
+        assert!(matches!(
+            validate_signal_decision(&signal, &appealed, 2, |_| Ok(Some((1, prior.clone())))),
+            Err(StoreError::Decode)
+        ));
+        let mut impossible = prior.clone();
+        impossible.revision = 2;
+        assert!(matches!(
+            validate_signal_decision(&signal, &impossible, 2, |_| Ok(Some((
+                2,
+                impossible.clone()
+            )))),
+            Err(StoreError::Decode)
+        ));
+        impossible.revision = 0;
+        assert!(matches!(
+            validate_signal_decision(&signal, &impossible, 0, |_| Ok(Some((
+                0,
+                impossible.clone()
+            )))),
+            Err(StoreError::Decode)
+        ));
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct SignalView {
     pub signal: Signal,
@@ -818,21 +995,12 @@ impl Cases {
             &format!("@signal-review/{}", v.id),
             "SIGNAL_REVIEW",
         )?;
-        if r.as_ref().is_some_and(|r| {
-            r.rev != r.value.revision
-                || r.value.signal != v.id
-                || r.value.subject != v.subject
-                || r.value.reviewer.is_nil()
-                || r.value.reviewer == v.observer
-                || r.value.reviewer == v.subject
-                || r.value.decision.is_nil()
-                || r.value.evidence == [0; 32]
-                || !matches!(
-                    r.value.state,
-                    ReviewState::Upheld | ReviewState::Dismissed | ReviewState::Appealed
-                )
-        }) {
-            return Err(StoreError::Decode);
+        if let Some(r) = &r {
+            validate_signal_decision(v, &r.value, r.rev, |key| {
+                self.0
+                    .get::<SignalDecision>(f, key, "SIGNAL_DECISION")
+                    .map(|r| r.map(|r| (r.rev, r.value)))
+            })?;
         }
         Ok(r)
     }

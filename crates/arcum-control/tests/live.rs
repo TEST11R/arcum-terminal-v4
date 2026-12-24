@@ -1422,3 +1422,193 @@ fn native_admin_audit_source_pair() {
     assert_eq!(audit.read(&auth, &read, 10).unwrap(), record);
     println!("PASS native Audit exact source pair, idempotent acknowledgement and duplicate source refusal");
 }
+
+/// Disposable two-RACK fixture for exact existing signal review provenance.
+/// No real account, operator, allocation, or sanction is introduced.
+#[test]
+fn native_admin_signal_history() {
+    use arcum_domain::administration::{Action, Grant, Module};
+    use arcum_domain::finance::ReviewState;
+    use arcum_store::{
+        commercial::{
+            administration::{AdminAuthority, Cases, Signal, SignalDecision},
+            COLUMNS, TABLE,
+        },
+        mapper::{Purpose, RackRoute},
+        route_registry::RouteRegistry,
+    };
+    use ed25519_dalek::Signer;
+    use uuid::Uuid;
+
+    struct LabEngine {
+        bin: PathBuf,
+        db: PathBuf,
+        child: Child,
+    }
+    impl Drop for LabEngine {
+        fn drop(&mut self) {
+            stop(&self.bin, &self.db, &mut self.child);
+        }
+    }
+    let bin = ssdb_bin();
+    let lab = PathBuf::from(std::env::var_os("ARCUM_MAP_LAB").expect("ARCUM_MAP_LAB"));
+    let root = lab.join(format!(
+        "sig-{}",
+        &Uuid::new_v4().simple().to_string()[..10]
+    ));
+    fs::create_dir(&root).unwrap();
+    let db = root.join("db");
+    let db_arg = db.to_str().unwrap();
+    run(&bin, &["init", db_arg]);
+    for name in ["platform", "cases"] {
+        let mut enroll = vec![
+            "enroll".into(),
+            db_arg.into(),
+            name.into(),
+            "private".into(),
+        ];
+        enroll.extend(ENROLL_POLICY.iter().map(|(k, v)| format!("{k}={v}")));
+        run_owned(&bin, &enroll);
+        let mut table = vec!["table", db_arg, name, "create", TABLE];
+        table.extend(COLUMNS);
+        run(&bin, &table);
+    }
+    let _engine = LabEngine {
+        child: serve(&bin, &db),
+        bin,
+        db: db.clone(),
+    };
+    let platform = Uuid::new_v4();
+    let schema = PathBuf::from(std::env::var_os("ARCUM_SCHEMA_BIN").expect("ARCUM_SCHEMA_BIN"));
+    let initialize = |name: &str| {
+        let app = db.join("apps").join(name);
+        let connection = app.join("connection");
+        wait_for(&app.join("nsoe.sock"));
+        let output = Command::new(&schema)
+            .args(["native-admin-init", "--fresh-exclusive"])
+            .arg(&connection)
+            .arg(platform.to_string())
+            .arg(name)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "native synthetic initialization refused"
+        );
+        let route: RackRoute = serde_json::from_slice(&output.stdout).unwrap();
+        (route, connection)
+    };
+    let (platform_route, platform_conn) = initialize("platform");
+    let (case_route, case_conn) = initialize("cases");
+    assert_eq!(platform_route.scope.purpose, Purpose::Platform);
+    assert_eq!(case_route.scope.purpose, Purpose::PlatformCases);
+    let platform_scope = platform_route.scope;
+    let case_scope = case_route.scope;
+    let registry = RouteRegistry::validate_admin_lab(vec![platform_route, case_route]).unwrap();
+    let key = SigningKey::from_bytes(&[12u8; 32]); // synthetic fixture only
+    let auth = AdminAuthority::open(
+        &registry,
+        platform_scope,
+        &platform_conn,
+        key.verifying_key().to_bytes(),
+    )
+    .unwrap();
+    let cases = Cases::open(&registry, case_scope, &case_conn).unwrap();
+    let observer = Uuid::new_v4();
+    let subject = Uuid::new_v4();
+    let signal = Signal {
+        id: Uuid::new_v4(),
+        observer,
+        subject,
+        allocation: Uuid::new_v4(),
+        rule_version: 1,
+        observed_at: 9,
+        evidence: [7; 32],
+    };
+    let grant = |operator, action| {
+        let g = Grant {
+            id: Uuid::new_v4(),
+            operator,
+            platform,
+            module: Module::AntiCheat,
+            action,
+            subject,
+            object: signal.id,
+            revision: 1,
+            policy_revision: platform_scope.policy_revision,
+            expires: 100,
+            active: true,
+        };
+        auth.install_grant(g.clone(), key.sign(&g.signing_bytes()).to_bytes(), 10)
+            .unwrap();
+        auth.authorize(operator, g.id, 10).unwrap()
+    };
+    let write = grant(observer, Action::Record);
+    let read = grant(Uuid::new_v4(), Action::Read);
+    let reviewer = grant(Uuid::new_v4(), Action::Review);
+    let second_reviewer = grant(Uuid::new_v4(), Action::Review);
+    cases
+        .record_signal(&auth, &write, signal.clone(), 10)
+        .unwrap();
+    assert!(cases
+        .read_signal(&auth, &read, 10)
+        .unwrap()
+        .review
+        .is_none());
+    let decision = Uuid::new_v4();
+    let reviewed = cases
+        .review_signal(&auth, &reviewer, decision, None, true, [8; 32], true, 10)
+        .unwrap();
+    assert_eq!(reviewed.state, ReviewState::Upheld);
+    assert_eq!(
+        cases.read_signal(&auth, &read, 10).unwrap().review,
+        Some(reviewed.clone())
+    );
+    let appealed = cases
+        .appeal_signal(signal.id, subject, 1, [9; 32], Uuid::new_v4())
+        .unwrap();
+    assert_eq!(
+        appealed,
+        SignalDecision {
+            state: ReviewState::Appealed,
+            evidence: [9; 32],
+            revision: 2,
+            ..reviewed
+        }
+    );
+    assert_eq!(
+        cases.read_signal(&auth, &read, 10).unwrap().review,
+        Some(appealed)
+    );
+    assert!(cases
+        .review_signal(
+            &auth,
+            &reviewer,
+            Uuid::new_v4(),
+            Some(2),
+            false,
+            [10; 32],
+            true,
+            10
+        )
+        .is_err());
+    let final_decision = cases
+        .review_signal(
+            &auth,
+            &second_reviewer,
+            Uuid::new_v4(),
+            Some(2),
+            false,
+            [10; 32],
+            true,
+            10,
+        )
+        .unwrap();
+    assert_eq!(final_decision.revision, 3);
+    assert_eq!(final_decision.state, ReviewState::Dismissed);
+    assert_eq!(
+        cases.read_signal(&auth, &read, 10).unwrap().review,
+        Some(final_decision)
+    );
+    println!("PASS native Signal reviewed decision, appeal predecessor, and independent re-review");
+}
