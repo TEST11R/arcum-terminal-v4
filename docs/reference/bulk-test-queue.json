@@ -5,6 +5,19 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M07-RESIZE-UI",
+      "work": "Qualify canonical renderer adjacent unsent resize coalescing under real authenticated browser and separate native terminal worker",
+      "status": "pending",
+      "source_revision": "d3af472331062da60e221e1c8c7d4a34298014fd (candidate base)",
+      "requires": "Scoped signed native console, protected worker, ordered input/output and resize, disconnect behavior; no queue expansion, no replay.",
+      "command": [
+        "node",
+        "ui/server-components/terminal-resize-test.mjs"
+      ],
+      "local_scope": "Test actual canonical UI source and embedded renderer through synthetic DOM; actual browser/native and remote closure separately pending.",
+      "local_evidence": {"node_package_exit": 0, "locked_offline_workspace_release_exit": 0, "operations_sha256": "f727af4e1216cf68b34d8ff4bb6f51a699bc2de61b2f5deac1c78394fd53fb6e", "real_browser": "not executed", "native_worker_latency": "not executed"}
+    },
+    {
       "id": "T4-M07-ADMIN-UI",
       "work": "Verify real authenticated Administration UI scope and keyboard access on disposable native data",
       "status": "pending",

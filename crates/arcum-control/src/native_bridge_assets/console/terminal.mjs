@@ -17,6 +17,7 @@ export async function mountTerminal(host, openTransport, options={}){
   const term=new Terminal({fontFamily:'ui-monospace, SFMono-Regular, Consolas, monospace',fontSize:14,scrollback:2000,cursorBlink:true,disableStdin:true,allowProposedApi:false,theme:{background:'#09142e',foreground:'#bcf4ff',cursor:'#4af2df',selectionBackground:'#315c9b',black:'#071126',red:'#ff759d',green:'#4af2df',yellow:'#ffdf87',blue:'#65a7ff',magenta:'#d399ff',cyan:'#72f2ff',white:'#d8e9ff',brightBlack:'#37568a'}});
   const fit=new FitAddon();term.loadAddon(fit);term.open(viewport);
   let active=true,channel=null,resizeObserver=null,input=null,binary=null,size=null,queue=Promise.resolve(),queuedInput=0,queuedOutput=0,queuedEvents=0;
+  let pendingResize=null;
   function closeChannel(ch){
     try{Promise.resolve(ch?.close()).catch(()=>{});}catch{}
   }
@@ -24,7 +25,7 @@ export async function mountTerminal(host, openTransport, options={}){
     if(!active)return;active=false;options.signal?.removeEventListener("abort",abort);term.options.disableStdin=true;
     status.textContent=typeof reason==='string'?reason.slice(0,160):'Remote terminal closed';
     input?.dispose();binary?.dispose();size?.dispose();resizeObserver?.disconnect();
-    close.disabled=true;const old=channel;channel=null;closeChannel(old);
+    close.disabled=true;pendingResize=null;const old=channel;channel=null;closeChannel(old);
     term.dispose();viewport.replaceChildren();
     if(mounts.get(host)===stop)mounts.delete(host);
   }
@@ -39,13 +40,25 @@ export async function mountTerminal(host, openTransport, options={}){
     const cols=Math.max(1,Math.min(500,Math.floor(dims.cols))),rows=Math.max(1,Math.min(200,Math.floor(dims.rows)));
     if(cols!==term.cols||rows!==term.rows)term.resize(cols,rows);
   }
-  function enqueue(work,bytes=0){
+  function enqueue(work,bytes=0,resize=null){
     if(!active||!channel)return;
     if(queuedEvents>=EVENT_QUEUE||queuedInput+bytes>INPUT_QUEUE){stop('Terminal input queue exceeded');return;}
-    queuedEvents++;queuedInput+=bytes;
-    queue=queue.then(async()=>{if(active&&channel)await work(channel);})
+    queuedEvents++;queuedInput+=bytes;pendingResize=resize;
+    queue=queue.then(async()=>{
+      // Once dispatched this entry is immutable, even if still in flight.
+      if(pendingResize===resize)pendingResize=null;
+      if(active&&channel)await work(channel);
+    })
       .catch(()=>stop('Terminal transport closed'))
       .finally(()=>{queuedEvents--;queuedInput-=bytes;});
+  }
+  function enqueueResize(cols,rows){
+    if(!active||!channel)return;
+    // Only adjacent unsent resizes may be superseded. Input enqueues
+    // its own bounded event and clears the previous resize candidate.
+    if(pendingResize){pendingResize.cols=cols;pendingResize.rows=rows;return;}
+    const resize={cols,rows};
+    enqueue(ch=>ch.resize(resize.cols,resize.rows),0,resize);
   }
   function send(bytes){
     if(!active||!bytes.length)return;
@@ -71,7 +84,7 @@ export async function mountTerminal(host, openTransport, options={}){
     const encoder=new TextEncoder();
     input=term.onData(data=>{if(data.length>INPUT_QUEUE){stop('Terminal input queue exceeded');return;}send(encoder.encode(data));});
     binary=term.onBinary(data=>{if(data.length>INPUT_QUEUE){stop('Terminal input queue exceeded');return;}send(Uint8Array.from(data,c=>c.charCodeAt(0)&255));});
-    size=term.onResize(({cols,rows})=>enqueue(ch=>ch.resize(cols,rows)));
+    size=term.onResize(({cols,rows})=>enqueueResize(cols,rows));
     resizeObserver=new ResizeObserver(()=>{try{fitSize();}catch{stop('Terminal resize failed');}});resizeObserver.observe(viewport);
     fitSize();term.focus();
   }catch{stop('Terminal connection failed');}
