@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import stat
 import subprocess
@@ -44,6 +45,47 @@ def fingerprint(path, *, metadata_only=False):
 
 def storage_identity(directory):
     return {name: fingerprint(directory / name) for name in ("flat.id", "profile", "limits")}
+
+
+# Pinned SSDB c271 emits source tables as name, id, two grant IDs,
+# column count, revision, while restored `names` contains name and ID only.
+# Do not export or use the other fields; the native engine owns the grants.
+CATALOGUE_LIMIT = 262144
+
+
+def catalogue_bytes(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or info.st_uid != os.geteuid() or info.st_mode & 0o077
+                or not 0 < info.st_size <= CATALOGUE_LIMIT):
+            raise ValueError("private bounded table catalogue required")
+        raw = stream.read(CATALOGUE_LIMIT + 1)
+        if len(raw) != info.st_size or len(raw) > CATALOGUE_LIMIT:
+            raise ValueError("table catalogue changed or exceeds bound")
+    return raw
+
+
+def table_names(path, expected):
+    raw = catalogue_bytes(path)
+    if hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError("source table catalogue changed")
+    projection = []
+    names, ids = set(), set()
+    for line in raw.splitlines():
+        fields = line.split(b" ")
+        if len(fields) != 6 or not re.fullmatch(rb"[a-z][a-z0-9-]{0,31}", fields[0]):
+            raise ValueError("invalid source table catalogue")
+        name, raw_id = fields[:2]
+        if not re.fullmatch(rb"[1-9][0-9]{0,19}", raw_id) or int(raw_id) > 2**64 - 1:
+            raise ValueError("invalid source table ID")
+        if name in names or raw_id in ids:
+            raise ValueError("duplicate source table name or ID")
+        names.add(name)
+        ids.add(raw_id)
+        projection.append(name + b" " + raw_id + b"\n")
+    return b"".join(projection)
 
 
 def epoch(directory):
@@ -108,6 +150,12 @@ def restore_check(binary, engine, directory, scope, expected):
         if (fingerprint(directory / "manifest.json") != expected
                 or hashlib.sha256(manifest(directory, scope)).hexdigest() != expected):
             raise ValueError("backup integrity or scope mismatch")
+        # Validate both pinned source projections before any native mutation.
+        # The manifest format stays unchanged; only existing table digests are used.
+        expected_names = {
+            name: table_names(engine / "apps" / name / "tables", scope["sources"][name]["tables"])
+            for name in APPS
+        }
         tag = uuid.uuid4().hex[:20]
         restored = []
         for name in APPS:
@@ -121,6 +169,8 @@ def restore_check(binary, engine, directory, scope, expected):
             if (storage_identity(target) != source["identity"]
                     or epoch(target) != source["epoch"] + 1):
                 raise ValueError("restored storage identity or epoch mismatch")
+            if catalogue_bytes(target / "names") != expected_names[name]:
+                raise ValueError("restored table catalogue mismatch")
             restored.append(label)
         return restored
 

@@ -100,3 +100,83 @@ class NativeRecoveryTests(unittest.TestCase):
         digest = self.prepare()
         with recovery.locked_parent(self.snapshot / "manifest.json", ".backup-lock"):
             self.refused(digest)
+
+    def catalogues(self):
+        (self.root / "apps").mkdir(mode=0o700)
+        (self.root / "restores").mkdir(mode=0o700)
+        self.expected_names = {}
+        for app, table, number in (("ship", "ship-memberships", 1), ("commercial", "commercial-v1", 2)):
+            directory = self.root / "apps" / app
+            directory.mkdir(mode=0o700)
+            for name in ("flat.id", "profile", "limits"):
+                self.write(directory / name, (app + name).encode())
+            self.write(directory / "epoch", (4).to_bytes(8, "little"))
+            self.write(directory / "tables", f"{table} {number} {'1'*32} {'2'*32} 6 1\n".encode())
+            self.scope["sources"][app] = {"identity": recovery.storage_identity(directory),
+                                          "epoch": 4, "tables": recovery.fingerprint(directory / "tables")}
+            self.expected_names[app] = f"{table} {number}\n".encode()
+
+    def restore_fixture(self, wrong_app=None):
+        def restore(binary, action, engine, name, source, label):
+            self.assertEqual(action, "restore")
+            target = engine / "restores" / label
+            target.mkdir(mode=0o700)
+            (target / "flat").mkdir(mode=0o700)
+            self.write(target / "flat" / "root", b"synthetic-root")
+            self.write(target / "flat.key", b"synthetic-key-placeholder")
+            self.write(target / "epoch", (5).to_bytes(8, "little"))
+            for field in ("flat.id", "profile", "limits"):
+                self.write(target / field, (engine / "apps" / name / field).read_bytes())
+            self.write(target / "names", b"unrelated-table 9\n" if name == wrong_app else self.expected_names[name])
+        return restore
+
+    def test_wrong_restored_catalogue_refused(self):
+        self.catalogues()
+        digest = self.prepare()
+        with patch.object(recovery, "run", side_effect=self.restore_fixture("ship")) as run:
+            with self.assertRaisesRegex(ValueError, "restored table catalogue"):
+                recovery.restore_check(*self.params, digest)
+            self.assertEqual(run.call_count, 1)
+        self.assertEqual(len(list((self.root / "restores").iterdir())), 1)
+
+    def test_matching_catalogues_and_original_manifest_return_two_labels(self):
+        self.catalogues()
+        digest = self.prepare()
+        with patch.object(recovery, "run", side_effect=self.restore_fixture()) as run:
+            labels = recovery.restore_check(*self.params, digest)
+            self.assertEqual(run.call_count, 2)
+        self.assertEqual(len(labels), 2)
+        self.assertEqual(len(list((self.root / "restores").iterdir())), 2)
+        self.assertEqual(hashlib.sha256((self.snapshot / "manifest.json").read_bytes()).hexdigest(), digest)
+
+    def test_second_source_catalogue_change_blocks_both_restores(self):
+        self.catalogues()
+        digest = self.prepare()
+        path = self.root / "apps" / "commercial" / "tables"
+        self.write(path, path.read_bytes().replace(b"commercial-v1", b"unexpected"))
+        with patch.object(recovery, "run") as run:
+            with self.assertRaisesRegex(ValueError, "source table catalogue changed"):
+                recovery.restore_check(*self.params, digest)
+            run.assert_not_called()
+
+    def test_second_restored_catalogue_failure_never_returns_pair(self):
+        self.catalogues()
+        digest = self.prepare()
+        with patch.object(recovery, "run", side_effect=self.restore_fixture("commercial")) as run:
+            with self.assertRaisesRegex(ValueError, "restored table catalogue"):
+                recovery.restore_check(*self.params, digest)
+            self.assertEqual(run.call_count, 2)
+        self.assertEqual(len(list((self.root / "restores").iterdir())), 2)
+
+    def test_invalid_or_aliased_catalogue_refused(self):
+        self.catalogues()
+        path = self.root / "apps" / "ship" / "tables"
+        original = path.read_bytes()
+        for raw in (original * 2, original.replace(b" 1 ", b" 0 ", 1), original.replace(b" 1 ", b" 18446744073709551616 ", 1), b"x" * (recovery.CATALOGUE_LIMIT+1)):
+            self.write(path, raw)
+            with self.assertRaises(ValueError):
+                recovery.table_names(path, hashlib.sha256(raw).hexdigest())
+        self.write(path, original)
+        os.link(path, self.root / "catalogue-alias")
+        with self.assertRaises(ValueError):
+            recovery.table_names(path, hashlib.sha256(original).hexdigest())

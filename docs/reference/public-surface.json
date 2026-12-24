@@ -14,6 +14,7 @@
     "backup_result": "manifest_sha256",
     "restore_result": "isolated_restores",
     "restore_parent": "STATE/db/restores",
+    "table_catalogue_check": "Both private source catalogue digests verified before either restore, 256 KiB maximum, exact restored names and native table IDs before success receipt; no format change or reconnect",
     "activates": false
   },
   "upgrade_journal_backup": {

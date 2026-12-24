@@ -193,10 +193,24 @@ epochs, profiles, limits and table metadata. The backup contains no account
 session file, engine keys or connection files. Protect all three files.
 
 Restore-check validates both exports before starting the first restore.
+It also verifies both original table catalogue digests and checks that each
+restored `names` catalogue exactly matches the original ordered names and native
+table IDs. Catalogue files must be private, single-linked and at most 256 KiB.
+A mismatch stops the pair without a success receipt; partial isolated copies
+stay available for inspection. The format-1 backup manifest is unchanged.
 On success it prints two labels for private directories beneath
 STATE/db/restores. The original app connections and routes stay in place.
 The drill does not reconnect these copies, migrate schemas, start services
 or prove application-level recovery. Each run consumes additional storage.
+
+For an offline native metadata-only regression, use the exact pinned SSDB
+executable and an independently checked digest, with a fresh private fixture
+parent. This creates synthetic state, never opens a listener or reconnects:
+
+```sh
+python3 tests/native_recovery_catalogue_offline.py --ssdb "$SSDB" \
+  --engine-sha256 "$SSDB_SHA256" --fixture-parent "$PRIVATE_PARENT"
+```
 
 A failure may leave partial backup or restore directories. Preserve them
 for inspection. Do not reuse a failed destination or treat an existing

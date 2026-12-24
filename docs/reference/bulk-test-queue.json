@@ -5,6 +5,24 @@
   "policy": "Implement first; compile candidate, then consolidate regression and qualification tests. Never claim a deferred test passed.",
   "pending": [
     {
+      "id": "T4-M08-RESTORE-CATALOGUE",
+      "work": "Rerun signed native release smoke and independent restored row readback with exact table catalogue validation",
+      "status": "pending",
+      "source_revision": "43a86105334d8ce97a826e1566eb3ef3cac231e1 (candidate base)",
+      "requires": "Real signed release, pinned executable, distinct private fixture engines, native browser/application and row readback in qualified lab; no production or active route replacement.",
+      "local_scope": "Actual offline pinned SSDB CLI synthetic two-app table catalogue restore and refusal, no native listener or reconnect; Python tests passed.",
+      "local_evidence": {
+        "python_total_passed": 72,
+        "recovery_tests_passed": 12,
+        "offline_pinned_native_catalogue_exit": 0,
+        "engine_sha256": "8a42010b752c8963d49d4a7069c51c1c374744d5c09618541c595cc357ce3d52",
+        "native_fixture": "tests/native_recovery_catalogue_offline.py",
+        "actual_native_listener": "not executed",
+        "row_readback": "not executed",
+        "signed_release_smoke": "not executed"
+      }
+    },
+    {
       "id": "T4-M07-ADMIN-EXPIRY",
       "work": "Qualify actual authenticated Administration grant/session expiry, scoped read and keyboard lifecycle in native browser",
       "status": "pending",
